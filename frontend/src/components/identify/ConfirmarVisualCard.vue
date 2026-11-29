@@ -214,17 +214,18 @@ function openLightbox() {
 
     <div class="border-b border-border px-3.5 py-3">
       <div class="flex flex-wrap items-center gap-1.5 text-xs">
+        <!-- Badges are fills with no outline (they are not controls): the outlined Enlarge button is the row's one action. -->
         <span class="rounded bg-brand-soft px-2 py-0.5 font-semibold text-brand-text">{{ copy.badge }}</span>
         <span
           v-if="match.regionBadge && !hasRegionSwitcher && !regionSaid"
-          class="rounded border border-border-strong bg-surface-sunken px-2 py-0.5 font-medium text-fg"
+          class="rounded bg-surface-sunken px-2 py-0.5 font-medium text-fg"
           data-testid="confirmar-region-badge"
         >
           {{ match.regionBadge }}
         </span>
         <span
           v-if="match.viewBadge"
-          class="rounded border border-brand/40 bg-surface px-2 py-0.5 font-medium text-brand-text"
+          class="rounded bg-surface-sunken px-2 py-0.5 font-medium text-fg"
           data-testid="confirmar-view-badge"
         >
           {{ match.viewBadge }}
