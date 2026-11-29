@@ -226,10 +226,10 @@ const restOf = (name: string) => name.split(' ').slice(1).join(' ')
         </div>
         <!-- A phone held upright: the arrows join the zoom buttons along the bottom edge, off a full-width photo's or guide's middle. -->
         <template v-if="photos.length > 1 && !zoomed">
-          <button class="absolute top-1/2 left-2 grid size-12 -translate-y-1/2 place-items-center rounded-full bg-black/55 hover:bg-black/75 ring-1 ring-white/20 focus-visible:outline-2 focus-visible:outline-white max-sm:portrait:top-auto max-sm:portrait:bottom-2 max-sm:portrait:translate-y-0" :aria-label="$t('Foto anterior')" data-testid="viewer-prev" @click="step(-1)">
+          <button class="absolute top-1/2 left-2 z-[2] grid size-12 -translate-y-1/2 place-items-center rounded-full bg-black/55 hover:bg-black/75 ring-1 ring-white/20 focus-visible:outline-2 focus-visible:outline-white max-sm:portrait:top-auto max-sm:portrait:bottom-2 max-sm:portrait:translate-y-0" :aria-label="$t('Foto anterior')" data-testid="viewer-prev" @click="step(-1)">
             <ChevronLeft :size="26" />
           </button>
-          <button class="absolute top-1/2 right-2 grid size-12 -translate-y-1/2 place-items-center rounded-full bg-black/55 hover:bg-black/75 ring-1 ring-white/20 focus-visible:outline-2 focus-visible:outline-white max-sm:portrait:top-auto max-sm:portrait:right-auto max-sm:portrait:bottom-2 max-sm:portrait:left-16 max-sm:portrait:translate-y-0" :aria-label="$t('Foto siguiente')" data-testid="viewer-next" @click="step(1)">
+          <button class="absolute top-1/2 right-2 z-[2] grid size-12 -translate-y-1/2 place-items-center rounded-full bg-black/55 hover:bg-black/75 ring-1 ring-white/20 focus-visible:outline-2 focus-visible:outline-white max-sm:portrait:top-auto max-sm:portrait:right-auto max-sm:portrait:bottom-2 max-sm:portrait:left-16 max-sm:portrait:translate-y-0" :aria-label="$t('Foto siguiente')" data-testid="viewer-next" @click="step(1)">
             <ChevronRight :size="26" />
           </button>
         </template>
