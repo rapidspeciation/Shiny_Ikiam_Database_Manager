@@ -233,7 +233,7 @@ const restOf = (name: string) => name.split(' ').slice(1).join(' ')
             <ChevronRight :size="26" />
           </button>
         </template>
-        <div class="absolute right-2 bottom-2 flex gap-2">
+        <div class="absolute right-2 bottom-2 z-[2] flex gap-2">
           <button class="grid size-12 place-items-center rounded-full bg-black/55 hover:bg-black/75 ring-1 ring-white/20 focus-visible:outline-2 focus-visible:outline-white disabled:cursor-default disabled:opacity-40" :aria-label="$t('Alejar')" :disabled="!zoomed" data-testid="viewer-zoom-out" @click="zoomBy(1 / 1.5)">
             <Minus :size="24" />
           </button>
@@ -284,6 +284,8 @@ const restOf = (name: string) => name.split(' ').slice(1).join(' ')
     position: absolute;
     inset: auto 0 0 0;
     padding-top: 2.5rem;
+    /* The zoom buttons sit above this bar's bottom right corner: the name wraps before reaching them. */
+    padding-right: 7.5rem;
     background: linear-gradient(to top, rgb(0 0 0 / 0.85), rgb(0 0 0 / 0.55) 60%, transparent);
     pointer-events: none;
   }
