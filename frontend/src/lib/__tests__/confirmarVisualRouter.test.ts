@@ -26,7 +26,7 @@ describe('confirmarVisualRouter — bundle integrity & feature flag', () => {
     expect(confirmVisualCardsEnabled(false)).toBe(false)
   })
 
-  it('ships 100 unified pairs, 73 active cards, 146 SHA-256 verified 1400px ES/EN WebP assets, 17 verified overrides, and locked_overlap=0 across all 8 waves', () => {
+  it('ships 101 unified pairs, 74 active cards, 148 SHA-256 verified 1400px ES/EN WebP assets, 17 verified overrides, and locked_overlap=0 across all 9 waves', () => {
     expect(manifest.schema).toBe('confirmar-visual-cards/1')
     expect(manifest.waves.map(w => w.wave)).toEqual([
       'wave2_regional',
@@ -37,14 +37,15 @@ describe('confirmarVisualRouter — bundle integrity & feature flag', () => {
       'wave6_dv',
       'wave7_dv',
       'wave7_2_dv',
+      'wave7_3_dv',
     ])
     expect(manifest.verification?.all_wave_receipts_passed).toBe(true)
     expect(manifest.verification?.locked_or_blind_overlap).toBe(0)
     expect(manifest.verification?.verified_override_cards_applied).toBe(17)
-    expect(manifest.counts.total_pairs).toBe(100)
-    expect(manifest.counts.active_pairs).toBe(72)
-    expect(manifest.counts.active_cards).toBe(73)
-    expect(manifest.counts.assets_total).toBe(146)
+    expect(manifest.counts.total_pairs).toBe(101)
+    expect(manifest.counts.active_pairs).toBe(73)
+    expect(manifest.counts.active_cards).toBe(74)
+    expect(manifest.counts.assets_total).toBe(148)
     expect(manifest.counts.non_active_pairs).toBe(28)
     expect(manifest.counts.superseded_pairs).toBe(2)
     expect(manifest.counts.deferred_routes).toBe(2)
@@ -77,7 +78,7 @@ describe('confirmarVisualRouter — bundle integrity & feature flag', () => {
         }
       }
     }
-    expect(checkedAssets).toBe(146)
+    expect(checkedAssets).toBe(148)
   })
 })
 
@@ -613,7 +614,7 @@ describe('confirmarVisualRouter — subspecies names as the head sends them reac
     expect(aliases).toBeGreaterThan(250)
     // The builder checked every active side against the subspecies the head names.
     expect(manifest.verification?.head_subspecies_checked).toBe(true)
-    expect(manifest.verification?.subspecies_sides_reachable).toBe(117)
+    expect(manifest.verification?.subspecies_sides_reachable).toBe(119)
     expect(manifest.verification?.subspecies_sides_without_head_subspecies).toBe(5)
   })
 
@@ -707,7 +708,7 @@ describe('confirmarVisualRouter — no side known (audit 25 Nov 2026, 3.2)', () 
     expect(ecuadorSideLeanFromGps(Number.NaN, -78.6)).toBeNull()
   })
 
-  it('counts what a photo with no side shows: 72 pairs, 61 of them a guide for one side only', () => {
+  it('counts what a photo with no side shows: 73 pairs, 62 of them a guide for one side only', () => {
     let shown = 0
     let oneSide = 0
     for (const pair of Object.values(manifest.pairs)) {
@@ -717,8 +718,8 @@ describe('confirmarVisualRouter — no side known (audit 25 Nov 2026, 3.2)', () 
       expect(r.regionFallback).toBe(true)
       if (r.guideSide && !r.canSwitchRegion) oneSide++
     }
-    expect(shown).toBe(72)
-    expect(oneSide).toBe(61)
+    expect(shown).toBe(73)
+    expect(oneSide).toBe(62)
   })
 
   it('Tandayapa: a guide for the East alone is hidden, a guide for the West is shown as a fallback, a guide for both stays', () => {
@@ -761,8 +762,8 @@ describe('confirmarVisualRouter — no side known (audit 25 Nov 2026, 3.2)', () 
           expect(leaned, pair.pair_id).toEqual(plain)
         }
       }
-      // 48 pairs have a guide for the East alone, 13 for the West alone.
-      expect(hidden).toBe(lean === 'West' ? 48 : 13)
+      // 49 pairs have a guide for the East alone, 13 for the West alone.
+      expect(hidden).toBe(lean === 'West' ? 49 : 13)
     }
     // A side the person chose, or the GPS gave, is the answer; the lean is not asked.
     expect(resolveRegionalRoute(manifest, { pairId: 'w6_05', sideAndes: 'East', sideLean: 'West', locale: 'es', rootUrl: ROOT_URL }).cardId).toBe('w6_05')
@@ -1559,5 +1560,117 @@ describe('confirmarVisualRouter — runner-up pair & compared fallback guides (p
     const speciesOnlyEastW717 = resolveRegionalRoute(manifest, { pairId: 'w7_17', sideAndes: 'East', locale: 'es', rootUrl: ROOT_URL })
     expect(speciesOnlyEastW717.status).toBe('active')
     expect(speciesOnlyEastW717.cardId).toBe('w7_17')
+  })
+
+  it('routes Wave 7.3 East Ecuador pair w7_21 (Hypothyris euclea vs Mechanitis polymnia) on East and excludes West / West-leaning GPS', () => {
+    const sspsA = ['Hypothyris euclea intermedia', 'Hypothyris euclea peruviana'] as const
+    const sspsB = ['Mechanitis polymnia proceriformis', 'Mechanitis polymnia eurydice'] as const
+
+    // Direct East route (ES & EN) with subspecies and species-only East fallback
+    const eastEs = resolveRegionalRoute(manifest, {
+      pairId: 'w7_21',
+      sideAndes: 'East',
+      subspeciesA: sspsA[0],
+      subspeciesB: sspsB[0],
+      locale: 'es',
+      rootUrl: ROOT_URL,
+    })
+    expect(eastEs.status).toBe('active')
+    expect(eastEs.cardId).toBe('w7_21')
+    expect(eastEs.regionBadge).toBe('Oriente')
+    expect(eastEs.viewBadge).toBe('Cara superior')
+    expect(eastEs.imageUrl).toContain('/cards/es/w7_21.webp?v=')
+
+    const eastEn = resolveRegionalRoute(manifest, {
+      pairId: 'w7_21',
+      sideAndes: 'East',
+      locale: 'en',
+      rootUrl: ROOT_URL,
+    })
+    expect(eastEn.status).toBe('active')
+    expect(eastEn.cardId).toBe('w7_21')
+    expect(eastEn.regionBadge).toBe('East Ecuador')
+    expect(eastEn.viewBadge).toBe('Upperside')
+    expect(eastEn.imageUrl).toContain('/cards/en/w7_21.webp?v=')
+
+    // Each A-side and B-side head alias matches independently (no regionFallback) and conflicts with West
+    for (const aliasA of sspsA) {
+      const matchA = resolveRegionalRoute(manifest, { pairId: 'w7_21', subspeciesA: aliasA, locale: 'en', rootUrl: ROOT_URL })
+      expect(matchA.status, `w7_21 A=${aliasA}`).toBe('active')
+      expect(matchA.cardId).toBe('w7_21')
+      expect(matchA.regionFallback).toBe(false)
+
+      const conflictA = resolveRegionalRoute(manifest, { pairId: 'w7_21', sideAndes: 'West', subspeciesA: aliasA, locale: 'en' })
+      expect(conflictA.cardId).toBeNull()
+      expect(conflictA.status, `w7_21 West+A=${aliasA}`).toBe('conflicting_side_and_subspecies')
+    }
+    for (const aliasB of sspsB) {
+      const matchB = resolveRegionalRoute(manifest, { pairId: 'w7_21', subspeciesB: aliasB, locale: 'en', rootUrl: ROOT_URL })
+      expect(matchB.status, `w7_21 B=${aliasB}`).toBe('active')
+      expect(matchB.cardId).toBe('w7_21')
+      expect(matchB.regionFallback).toBe(false)
+
+      const conflictB = resolveRegionalRoute(manifest, { pairId: 'w7_21', sideAndes: 'West', subspeciesB: aliasB, locale: 'en' })
+      expect(conflictB.cardId).toBeNull()
+      expect(conflictB.status, `w7_21 West+B=${aliasB}`).toBe('conflicting_side_and_subspecies')
+    }
+
+    // Non-East exclusion: West side and West-leaning ridge GPS must never show East-only w7_21
+    const westSide = resolveRegionalRoute(manifest, {
+      pairId: 'w7_21',
+      sideAndes: 'West',
+      locale: 'es',
+    })
+    expect(westSide.cardId).toBeNull()
+    expect(westSide.status).toBe('no_card_for_side')
+
+    const westLean = resolveRegionalRoute(manifest, {
+      pairId: 'w7_21',
+      sideLean: 'West',
+      subspeciesA: sspsA[0],
+      locale: 'en',
+    })
+    expect(westLean.cardId).toBeNull()
+    expect(westLean.status).toBe('no_card_for_side')
+
+    // Prediction matching on East (reversed species order) resolves w7_21 cleanly; West hides it
+    const matchedEast = resolveConfirmarVisualCard(manifest, {
+      topPredictions: [
+        { name: 'Mechanitis polymnia', p: 0.57, subspecies: [{ name: sspsB[0], p: 0.51 }] },
+        { name: 'Hypothyris euclea', p: 0.35, subspecies: [{ name: sspsA[0], p: 0.3 }] },
+      ],
+      sideAndes: 'East',
+      locale: 'es',
+      rootUrl: ROOT_URL,
+    })
+    expect(matchedEast?.displayKind).toBe('card')
+    expect(matchedEast?.cardId).toBe('w7_21')
+    expect(matchedEast?.imageUrl).toContain('/cards/es/w7_21.webp?v=')
+
+    const matchedWest = resolveConfirmarVisualCard(manifest, {
+      topPredictions: [
+        { name: 'Mechanitis polymnia', p: 0.57, subspecies: [{ name: sspsB[0], p: 0.51 }] },
+        { name: 'Hypothyris euclea', p: 0.35, subspecies: [{ name: sspsA[0], p: 0.3 }] },
+      ],
+      sideAndes: 'West',
+      locale: 'es',
+    })
+    expect(matchedWest?.cardId ?? null).not.toBe('w7_21')
+
+    // Compare-tap routing on East surfaces w7_21 when tapped as runner-up
+    const comparedW721 = resolveConfirmarVisualCard(manifest, {
+      topPredictions: [
+        { name: 'Hypothyris euclea', p: 0.52, subspecies: [{ name: sspsA[1], p: 0.44 }] },
+        { name: 'Hypothyris anastasia', p: 0.25 },
+        { name: 'Mechanitis polymnia', p: 0.16, subspecies: [{ name: sspsB[1], p: 0.12 }] },
+      ],
+      comparedSpecies: 'Mechanitis polymnia',
+      sideAndes: 'East',
+      locale: 'en',
+      rootUrl: ROOT_URL,
+    })
+    expect(comparedW721?.displayKind).toBe('card')
+    expect(comparedW721?.cardId).toBe('w7_21')
+    expect(comparedW721?.source).toBe('compared')
   })
 })

@@ -72,6 +72,15 @@
       "active_cards": 4,
       "non_active_pairs": 0,
       "audit_status": "PASS"
+    },
+    {
+      "wave": "wave7_3_dv",
+      "routing_mode": "subspecies_and_side",
+      "map_version": "confirmar_regional_map_w7_3_v1",
+      "pairs": 1,
+      "active_cards": 1,
+      "non_active_pairs": 0,
+      "audit_status": "PASS"
     }
   ],
   "verification": {
@@ -83,19 +92,19 @@
     "verified_override_cards_applied": 17,
     "webp_quality": 92,
     "head_subspecies_checked": true,
-    "subspecies_sides_reachable": 117,
+    "subspecies_sides_reachable": 119,
     "subspecies_sides_without_head_subspecies": 5
   },
   "counts": {
-    "total_pairs": 100,
-    "active_pairs": 72,
-    "active_cards": 73,
+    "total_pairs": 101,
+    "active_pairs": 73,
+    "active_cards": 74,
     "non_active_pairs": 28,
     "superseded_pairs": 2,
     "deferred_routes": 2,
-    "assets_total": 146,
-    "source_png_bytes": 119630458,
-    "webp_bytes": 29622414
+    "assets_total": 148,
+    "source_png_bytes": 121158447,
+    "webp_bytes": 30015620
   },
   "superseded_pairs": {
     "w3a_01": "w5_01",
@@ -5089,6 +5098,64 @@
               "bytes": 210502,
               "sha256": "13cc9d4112bd17815e0b0528f6481bde9fb8f8306875c7931a5307605bc2f75b",
               "source_png_sha256": "daa585755153fd7b74e87640bebac9fa0ccef45494c808a0fccdc839efe1418c"
+            }
+          }
+        }
+      ]
+    },
+    "w7_21": {
+      "pair_id": "w7_21",
+      "wave": "wave7_3_dv",
+      "routing_mode": "subspecies_and_side",
+      "species_a": "Hypothyris euclea",
+      "species_b": "Mechanitis polymnia",
+      "classification": "single_region",
+      "default_card_id": "w7_21",
+      "routes": [
+        {
+          "card_id": "w7_21",
+          "status": "active",
+          "side_andes": [
+            "East"
+          ],
+          "side_default_for": [
+            "East"
+          ],
+          "region_bucket": "oriente",
+          "region_es": "Oriente",
+          "region_en": "East Ecuador",
+          "taxon_a": "Hypothyris euclea",
+          "taxon_b": "Mechanitis polymnia",
+          "subspecies_a_aliases": [
+            "intermedia",
+            "peruviana",
+            "Hypothyris euclea intermedia",
+            "Hypothyris euclea peruviana"
+          ],
+          "subspecies_b_aliases": [
+            "proceriformis",
+            "eurydice",
+            "Mechanitis polymnia proceriformis",
+            "Mechanitis polymnia eurydice"
+          ],
+          "view_badge_es": "Cara superior",
+          "view_badge_en": "Upperside",
+          "assets": {
+            "es": {
+              "path": "identificar/confirmar/cards/es/w7_21.webp",
+              "width": 1400,
+              "height": 1449,
+              "bytes": 200390,
+              "sha256": "89a16f0d6e7577387735e2c7d4fbb29ae712613d99cc03be0eff047b2814b77b",
+              "source_png_sha256": "a29e10a18fd5cbe698d697278de2b380816ed6ce673e863805fe8c922554e2d5"
+            },
+            "en": {
+              "path": "identificar/confirmar/cards/en/w7_21.webp",
+              "width": 1400,
+              "height": 1424,
+              "bytes": 192816,
+              "sha256": "304bcac1a6edfe9e8ead94594a5a851df154d888bb62252ee87b91b9d3dfa1e7",
+              "source_png_sha256": "792e5761564f7be3879ffed4b8c2a426681f6b68e1319b4e4896125334f7aa10"
             }
           }
         }

@@ -81,6 +81,11 @@ DEFAULT_WAVES = [
         WINGS_REPORTS / "confirmar_wave7_2_20261127" / "unified_w7_2_20261127",
         "REGIONAL_MAP_W7_2.json",
     ),
+    (
+        "wave7_3_dv",
+        WINGS_REPORTS / "confirmar_wave7_3_20261128" / "unified_w7_3_20261128",
+        "REGIONAL_MAP_W7_3.json",
+    ),
 ]
 
 OPUS_AUDIT_20261127 = WINGS_REPORTS / "confirmar_opus_audit_20261127"
@@ -299,10 +304,16 @@ KNOWN_WAVE_REQUIRED_OVERLAP_KEY = {
     "wave6_dv": "leakage_hits_count",
     "wave7_dv": "leakage_hits_count",
     "wave7_2_dv": "leakage_hits_count",
+    "wave7_3_dv": "leakage_hits_count",
 }
 
-WAVE7_GUARDED_WAVES = ("wave7_dv", "wave7_2_dv")
+WAVE7_GUARDED_WAVES = ("wave7_dv", "wave7_2_dv", "wave7_3_dv")
+# Wave 7.3 staged WebPs were encoded with Pillow's default method=4 (all earlier waves used method=6).
+WAVE_WEBP_METHOD: dict[str, int] = {
+    "wave7_3_dv": 4,
+}
 CAM_ID_RE = re.compile(r"^CAM\d{5,7}$")
+SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 
 def _validate_cam_id_list(values: Any, field_name: str, wave_id: str) -> set[str]:
@@ -314,6 +325,70 @@ def _validate_cam_id_list(values: Any, field_name: str, wave_id: str) -> set[str
             raise RuntimeError(f"[{wave_id}] AUDIT_RECEIPT '{field_name}[{idx}]' is not a valid CAM ID: {item!r}")
         parsed.add(item.strip().upper())
     return parsed
+
+
+def _validate_locked_cams_checked(receipt: dict[str, Any], wave_id: str) -> int:
+    has_top = "locked_cams_checked" in receipt
+    has_nested = "prior_exclusion_cohorts" in receipt
+    checked_values: list[int] = []
+    if has_top:
+        locked_cams_n = receipt["locked_cams_checked"]
+        if isinstance(locked_cams_n, bool) or not isinstance(locked_cams_n, int) or locked_cams_n < 1583:
+            raise RuntimeError(f"[{wave_id}] locked_cams_checked must be >= 1583, got {locked_cams_n!r}")
+        checked_values.append(locked_cams_n)
+    if has_nested:
+        cohorts = receipt["prior_exclusion_cohorts"]
+        if not isinstance(cohorts, dict):
+            raise RuntimeError(f"[{wave_id}] prior_exclusion_cohorts must be a dict, got {cohorts!r}")
+        nested_n = cohorts.get("locked_cams")
+        if isinstance(nested_n, bool) or not isinstance(nested_n, int) or nested_n < 1583:
+            raise RuntimeError(f"[{wave_id}] prior_exclusion_cohorts.locked_cams must be >= 1583, got {nested_n!r}")
+        checked_values.append(nested_n)
+    if not has_top and (wave_id != "wave7_3_dv" or not has_nested):
+        raise RuntimeError(f"[{wave_id}] locked_cams_checked must be >= 1583, got {receipt.get('locked_cams_checked')!r}")
+    return min(checked_values)
+
+
+def _extract_receipt_cams_used(receipt: dict[str, Any], wave_id: str, strict: bool) -> set[str]:
+    fields = ["cams_used"]
+    if wave_id == "wave7_3_dv" or "card_cams_used" in receipt:
+        fields.append("card_cams_used")
+    present = [f for f in fields if f in receipt]
+    if not present:
+        expected = "'card_cams_used' or 'cams_used'" if wave_id == "wave7_3_dv" else "'cams_used'"
+        raise RuntimeError(f"[{wave_id}] AUDIT_RECEIPT missing non-empty {expected} list")
+    combined: set[str] = set()
+    for field_name in present:
+        raw = receipt[field_name]
+        if strict:
+            combined |= _validate_cam_id_list(raw, field_name, wave_id)
+        else:
+            if not isinstance(raw, list) or not raw:
+                raise RuntimeError(f"[{wave_id}] AUDIT_RECEIPT missing non-empty '{field_name}' list")
+            combined |= {str(c).strip().upper() for c in raw}
+    return combined
+
+
+def _lookup_receipt_asset_sha(
+    sha_map: dict[str, Any], card_id: str, lang: str, ext: str, label: str, field_name: str
+) -> str:
+    candidate_keys = (f"{card_id}_{lang}", f"cards/{lang}/{card_id}.{ext}")
+    found: dict[str, str] = {}
+    for key in candidate_keys:
+        if key not in sha_map:
+            continue
+        raw = sha_map[key]
+        if not isinstance(raw, str) or not SHA256_HEX_RE.fullmatch(raw.strip()):
+            raise RuntimeError(f"[{label}] Invalid SHA-256 for {key!r} in AUDIT_RECEIPT.json {field_name}: {raw!r}")
+        found[key] = raw.strip().lower()
+    if not found:
+        raise RuntimeError(
+            f"[{label}] Missing {card_id}_{lang} (or cards/{lang}/{card_id}.{ext}) in AUDIT_RECEIPT.json {field_name}"
+        )
+    digests = set(found.values())
+    if len(digests) != 1:
+        raise RuntimeError(f"[{label}] Conflicting SHA-256 entries in AUDIT_RECEIPT.json {field_name}: {found}")
+    return next(iter(digests))
 
 
 def load_sha256sums(sums_path: Path) -> dict[str, str]:
@@ -399,8 +474,13 @@ def verify_receipt_dict(
     for cross_key in ("locked_or_blind_or_curation_overlap", "leakage_or_integrity_errors", "leakage_hits_count"):
         if cross_key in receipt:
             measured_overlap += _require_zero_int(receipt, cross_key, f"[{wave_id}] AUDIT_RECEIPT")
+    for key, val in receipt.items():
+        if key.startswith("reserved_blind_jpegs"):
+            if not isinstance(val, list) or len(val) != 0:
+                raise RuntimeError(f"[{wave_id}] Non-empty '{key}': {val!r}")
 
     receipt_locked = receipt.get("locked_cohorts")
+    museum_cams_used: set[str] | None = None
 
     if isinstance(receipt_locked, dict):
         if wave_id in KNOWN_WAVE_REQUIRED_OVERLAP_KEY:
@@ -434,7 +514,7 @@ def verify_receipt_dict(
     else:
         if wave_id in KNOWN_INAT_COHORT_WAVES:
             raise RuntimeError(f"[{wave_id}] Missing required 'locked_cohorts' object")
-        # Wave 2 / 3A / 4 / 6 museum schema: explicit leakage_hits + exact overlap/integrity counter mandatory
+        # Wave 2 / 3A / 4 / 6 / 7 museum schema: explicit leakage_hits + exact overlap/integrity counter mandatory
         if "leakage_hits" not in receipt:
             raise RuntimeError(f"[{wave_id}] AUDIT_RECEIPT must have empty list 'leakage_hits'")
         required_key = KNOWN_WAVE_REQUIRED_OVERLAP_KEY.get(wave_id)
@@ -451,30 +531,35 @@ def verify_receipt_dict(
                     f"[{wave_id}] AUDIT_RECEIPT missing required zero-overlap field "
                     "('locked_or_blind_or_curation_overlap', 'leakage_or_integrity_errors', or 'leakage_hits_count')"
                 )
-        locked_cams_n = receipt.get("locked_cams_checked")
-        if isinstance(locked_cams_n, bool) or not isinstance(locked_cams_n, int) or locked_cams_n < 1583:
-            raise RuntimeError(f"[{wave_id}] locked_cams_checked must be >= 1583, got {locked_cams_n!r}")
-        if not isinstance(receipt.get("cams_used"), list) or not receipt["cams_used"]:
-            raise RuntimeError(f"[{wave_id}] AUDIT_RECEIPT missing non-empty 'cams_used' list")
+        _validate_locked_cams_checked(receipt, wave_id)
+        museum_cams_used = _extract_receipt_cams_used(receipt, wave_id, strict=wave_id in WAVE7_GUARDED_WAVES)
 
     if wave_id in WAVE7_GUARDED_WAVES:
         map_sha = receipt.get("regional_map_sha256")
-        if not isinstance(map_sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", map_sha):
+        if not isinstance(map_sha, str) or not SHA256_HEX_RE.fullmatch(map_sha):
             raise RuntimeError(f"[{wave_id}] AUDIT_RECEIPT missing required 64-hex 'regional_map_sha256'")
         if map_bytes is None:
             raise RuntimeError(f"[{wave_id}] Regional map bytes are required to verify 'regional_map_sha256'")
-        used_w7 = _validate_cam_id_list(receipt.get("cams_used"), "cams_used", wave_id)
-        reserved_w7 = _validate_cam_id_list(
-            receipt.get("wave7_reserved_blind_cams_checked"),
-            "wave7_reserved_blind_cams_checked",
-            wave_id,
-        )
+        used_w7 = museum_cams_used if museum_cams_used is not None else _extract_receipt_cams_used(receipt, wave_id, strict=True)
+        required_blind_fields = ["wave7_reserved_blind_cams_checked"]
+        if wave_id == "wave7_3_dv":
+            required_blind_fields.extend(["wave7_2_reserved_blind_cams_checked", "wave7_3_reserved_blind_cams"])
+            if "reserved_blind_jpegs_in_wave7_3_dir" not in receipt:
+                raise RuntimeError(f"[{wave_id}] AUDIT_RECEIPT missing required empty list 'reserved_blind_jpegs_in_wave7_3_dir'")
+        reserved_w7: set[str] = set()
+        for blind_field in required_blind_fields:
+            reserved_w7 |= _validate_cam_id_list(receipt.get(blind_field), blind_field, wave_id)
+        for extra_blind_field in ("wave7_2_reserved_blind_cams_checked", "wave7_3_reserved_blind_cams"):
+            if extra_blind_field not in required_blind_fields and extra_blind_field in receipt:
+                reserved_w7 |= _validate_cam_id_list(receipt.get(extra_blind_field), extra_blind_field, wave_id)
         blind_overlap = sorted(used_w7 & reserved_w7)
         measured_overlap += len(blind_overlap)
         if blind_overlap:
             raise RuntimeError(f"[{wave_id}] Reserved blind CAM overlap detected: {blind_overlap}")
-    elif isinstance(receipt.get("wave7_reserved_blind_cams_checked"), list) and isinstance(receipt.get("cams_used"), list):
-        used = _validate_cam_id_list(receipt["cams_used"], "cams_used", wave_id)
+    elif isinstance(receipt.get("wave7_reserved_blind_cams_checked"), list) and (
+        isinstance(receipt.get("cams_used"), list) or isinstance(receipt.get("card_cams_used"), list)
+    ):
+        used = _extract_receipt_cams_used(receipt, wave_id, strict=True)
         reserved = _validate_cam_id_list(
             receipt["wave7_reserved_blind_cams_checked"],
             "wave7_reserved_blind_cams_checked",
@@ -496,9 +581,12 @@ def verify_receipt_dict(
 
     if locked_cohorts is not None:
         locked_cams, locked_obs, locked_photos = locked_cohorts
-        if isinstance(receipt.get("cams_used"), list):
-            used = {str(c).strip().upper() for c in receipt["cams_used"]}
-            overlap = sorted(used & locked_cams)
+        cams_to_check: set[str] = set()
+        for cam_field in ("cams_used", "card_cams_used"):
+            if isinstance(receipt.get(cam_field), list):
+                cams_to_check |= {str(c).strip().upper() for c in receipt[cam_field]}
+        if cams_to_check:
+            overlap = sorted(cams_to_check & locked_cams)
             measured_overlap += len(overlap)
             if overlap:
                 raise RuntimeError(f"[{wave_id}] Locked CAM overlap detected: {overlap}")
@@ -668,21 +756,21 @@ def resolve_species_pair_collision(
     return "supersede_prev"
 
 
-def encode_png_to_webp_bytes(src_png: Path, quality: int) -> tuple[int, int, bytes, str]:
+def encode_png_to_webp_bytes(src_png: Path, quality: int, method: int = 6) -> tuple[int, int, bytes, str]:
     with Image.open(src_png) as im:
         if im.mode not in ("RGB", "RGBA"):
             im = im.convert("RGB")
         width, height = im.size
         buf = io.BytesIO()
-        im.save(buf, format="WEBP", quality=quality, method=6)
+        im.save(buf, format="WEBP", quality=quality, method=method)
         data = buf.getvalue()
         return width, height, data, hashlib.sha256(data).hexdigest()
 
 
 def optimize_png_to_webp(
-    src_png: Path, dst_webp: Path, quality: int, dry_run: bool
+    src_png: Path, dst_webp: Path, quality: int, dry_run: bool, method: int = 6
 ) -> tuple[int, int, int, str]:
-    width, height, data, digest = encode_png_to_webp_bytes(src_png, quality=quality)
+    width, height, data, digest = encode_png_to_webp_bytes(src_png, quality=quality, method=method)
     if not dry_run:
         dst_webp.parent.mkdir(parents=True, exist_ok=True)
         tmp = dst_webp.with_suffix(".webp.tmp")
@@ -723,7 +811,7 @@ def build_bundle(
     seen_species_pairs: dict[tuple[str, str], str] = {}
     superseded_pairs: dict[str, str] = {}
     expected_webp_relpaths: set[Path] = set()
-    pending_renders: list[tuple[Path, Path, dict[str, Any], str | None, str]] = []
+    pending_renders: list[tuple[Path, Path, dict[str, Any], str | None, int, str]] = []
     wave_summaries: list[dict[str, Any]] = []
 
     total_active_cards = 0
@@ -848,11 +936,9 @@ def build_bundle(
                         if not src_png.is_file():
                             raise RuntimeError(f"[{wave_id}:{card_id}] Missing source PNG: {src_png}")
                         actual_src_sha = sha256_file(src_png)
-                        expected_src_sha = receipt_png_sha.get(f"{card_id}_{lang}")
-                        if not expected_src_sha:
-                            raise RuntimeError(
-                                f"[{wave_id}:{card_id}] Missing {card_id}_{lang} in AUDIT_RECEIPT.json output_png_sha256"
-                            )
+                        expected_src_sha = _lookup_receipt_asset_sha(
+                            receipt_png_sha, card_id, lang, "png", f"{wave_id}:{card_id}", "output_png_sha256"
+                        )
                         if actual_src_sha != expected_src_sha:
                             raise RuntimeError(
                                 f"[{wave_id}:{card_id}_{lang}] SHA-256 mismatch vs AUDIT_RECEIPT.json: "
@@ -882,13 +968,16 @@ def build_bundle(
                         if override_shard is not None:
                             asset_rec["override_source"] = f"confirmar_opus_audit_20261127/{override_shard.name}"
                         expected_webp_sha: str | None = None
+                        webp_method = 6
                         if wave_id in WAVE7_GUARDED_WAVES and override_shard is None:
                             receipt_webp_sha = receipt.get("output_webp_sha256")
-                            if not isinstance(receipt_webp_sha, dict) or not receipt_webp_sha.get(f"{card_id}_{lang}"):
+                            if not isinstance(receipt_webp_sha, dict) or not receipt_webp_sha:
                                 raise RuntimeError(
-                                    f"[{wave_id}:{card_id}] Missing {card_id}_{lang} in AUDIT_RECEIPT.json output_webp_sha256"
+                                    f"[{wave_id}:{card_id}] Missing output_webp_sha256 map in AUDIT_RECEIPT.json"
                                 )
-                            expected_webp_sha = str(receipt_webp_sha[f"{card_id}_{lang}"]).strip().lower()
+                            expected_webp_sha = _lookup_receipt_asset_sha(
+                                receipt_webp_sha, card_id, lang, "webp", f"{wave_id}:{card_id}", "output_webp_sha256"
+                            )
                             staged_webp = wave_dir / "cards" / lang / f"{card_id}.webp"
                             if not staged_webp.is_file():
                                 raise RuntimeError(f"[{wave_id}:{card_id}] Missing staged WebP: {staged_webp}")
@@ -898,9 +987,12 @@ def build_bundle(
                                     f"[{wave_id}:{card_id}_{lang}] Staged WebP SHA-256 mismatch vs AUDIT_RECEIPT.json: "
                                     f"actual={actual_staged_webp_sha} expected={expected_webp_sha}"
                                 )
+                            webp_method = WAVE_WEBP_METHOD.get(wave_id, 6)
 
                         assets[lang] = asset_rec
-                        pending_renders.append((render_png, out_dir / rel_webp, asset_rec, expected_webp_sha, f"{wave_id}:{card_id}_{lang}"))
+                        pending_renders.append(
+                            (render_png, out_dir / rel_webp, asset_rec, expected_webp_sha, webp_method, f"{wave_id}:{card_id}_{lang}")
+                        )
                     route_entry["assets"] = assets
                 else:
                     if status not in ALLOWED_NON_ACTIVE_STATUSES:
@@ -960,8 +1052,8 @@ def build_bundle(
     # All receipts, maps, source PNG hashes, overrides, and aliases passed: encode each PNG once,
     # verify every expected WebP digest, and write the exact verified bytes only after all pass.
     encoded_outputs: list[tuple[Path, dict[str, Any], int, int, bytes, str]] = []
-    for render_png, dst_webp, asset_rec, expected_webp_sha, label in pending_renders:
-        width, height, raw_bytes, webp_sha = encode_png_to_webp_bytes(render_png, quality=quality)
+    for render_png, dst_webp, asset_rec, expected_webp_sha, webp_method, label in pending_renders:
+        width, height, raw_bytes, webp_sha = encode_png_to_webp_bytes(render_png, quality=quality, method=webp_method)
         if expected_webp_sha is not None and webp_sha != expected_webp_sha:
             raise RuntimeError(
                 f"[{label}] Encoded WebP SHA-256 mismatch vs AUDIT_RECEIPT.json: "
@@ -1311,7 +1403,7 @@ def run_self_tests() -> None:
     for add_key in ALIAS_ADDITIONS:
         assert len(add_key) == 3 and add_key[2] in ("a", "b"), add_key
 
-    # 6. Wave 7 receipt (including map SHA-256 & reserved blind disjointness) & verified card override checks
+    # 6. Wave 7 / 7.2 / 7.3 receipt (including map SHA-256 & reserved blind disjointness) & verified card override checks
     sample_map_bytes = b'{"pairs":{}}'
     sample_map_sha = hashlib.sha256(sample_map_bytes).hexdigest()
     good_w7_receipt = {
@@ -1324,34 +1416,78 @@ def run_self_tests() -> None:
         "leakage_hits_count": 0,
         "output_png_sha256": {"w7_01_es": "0" * 64},
     }
+    good_w7_3_receipt = {
+        "status": "PASS",
+        "prior_exclusion_cohorts": {"locked_cams": 1583},
+        "card_cams_used": ["CAM071224"],
+        "wave7_reserved_blind_cams_checked": ["CAM071585"],
+        "wave7_2_reserved_blind_cams_checked": ["CAM070502"],
+        "wave7_3_reserved_blind_cams": ["CAM077693"],
+        "reserved_blind_jpegs_in_wave7_3_dir": [],
+        "regional_map_sha256": sample_map_sha,
+        "leakage_hits": [],
+        "leakage_hits_count": 0,
+        "output_png_sha256": {"cards/es/w7_21.png": "0" * 64},
+    }
     w7_checks = 0
     for w7_wave in WAVE7_GUARDED_WAVES:
+        base_rec = good_w7_3_receipt if w7_wave == "wave7_3_dv" else good_w7_receipt
+        cams_key = "card_cams_used" if w7_wave == "wave7_3_dv" else "cams_used"
         _, ov7 = verify_receipt_dict(
             w7_wave,
-            good_w7_receipt,
+            base_rec,
             ({"CAM999999"}, set(), set()),
             map_bytes=sample_map_bytes,
         )
         assert ov7 == 0
         w7_checks += 1
-        for bad_w7_label, bad_w7_rec, bad_map, want_msg in [
-            ("w7_nonzero_leakage", {**good_w7_receipt, "leakage_hits_count": 1}, sample_map_bytes, "must be integer 0"),
-            ("w7_missing_map_sha", {k: v for k, v in good_w7_receipt.items() if k != "regional_map_sha256"}, sample_map_bytes, "64-hex 'regional_map_sha256'"),
-            ("w7_nonhex_map_sha", {**good_w7_receipt, "regional_map_sha256": "z" * 64}, sample_map_bytes, "64-hex 'regional_map_sha256'"),
-            ("w7_missing_map_bytes", good_w7_receipt, None, "Regional map bytes are required"),
-            ("w7_mismatched_map_sha", good_w7_receipt, b'{"pairs":{"tampered":true}}', "Regional map SHA-256 mismatch"),
-            ("w7_blind_overlap", {**good_w7_receipt, "cams_used": ["CAM071585"]}, sample_map_bytes, "Reserved blind CAM overlap"),
-            ("w7_null_in_blinds", {**good_w7_receipt, "wave7_reserved_blind_cams_checked": [None]}, sample_map_bytes, "not a valid CAM ID"),
-            ("w7_null_in_cams_used", {**good_w7_receipt, "cams_used": [None]}, sample_map_bytes, "not a valid CAM ID"),
-            ("w7_bad_token_in_blinds", {**good_w7_receipt, "wave7_reserved_blind_cams_checked": ["NOTACAM"]}, sample_map_bytes, "not a valid CAM ID"),
-        ]:
+        bad_cases: list[tuple[str, dict[str, Any], bytes | None, tuple[set[str], set[str], set[str]] | None, str]] = [
+            ("w7_nonzero_leakage", {**base_rec, "leakage_hits_count": 1}, sample_map_bytes, None, "must be integer 0"),
+            ("w7_missing_map_sha", {k: v for k, v in base_rec.items() if k != "regional_map_sha256"}, sample_map_bytes, None, "64-hex 'regional_map_sha256'"),
+            ("w7_nonhex_map_sha", {**base_rec, "regional_map_sha256": "z" * 64}, sample_map_bytes, None, "64-hex 'regional_map_sha256'"),
+            ("w7_missing_map_bytes", base_rec, None, None, "Regional map bytes are required"),
+            ("w7_mismatched_map_sha", base_rec, b'{"pairs":{"tampered":true}}', None, "Regional map SHA-256 mismatch"),
+            ("w7_blind_overlap", {**base_rec, cams_key: ["CAM071585"]}, sample_map_bytes, None, "Reserved blind CAM overlap"),
+            ("w7_null_in_blinds", {**base_rec, "wave7_reserved_blind_cams_checked": [None]}, sample_map_bytes, None, "not a valid CAM ID"),
+            ("w7_null_in_cams_used", {**base_rec, cams_key: [None]}, sample_map_bytes, None, "not a valid CAM ID"),
+            ("w7_bad_token_in_blinds", {**base_rec, "wave7_reserved_blind_cams_checked": ["NOTACAM"]}, sample_map_bytes, None, "not a valid CAM ID"),
+            ("w7_locked_cam_overlap", base_rec, sample_map_bytes, ({base_rec[cams_key][0]}, set(), set()), "Locked CAM overlap"),
+        ]
+        if w7_wave == "wave7_3_dv":
+            bad_cases.extend(
+                [
+                    ("w7_3_missing_w72_blinds", {k: v for k, v in base_rec.items() if k != "wave7_2_reserved_blind_cams_checked"}, sample_map_bytes, None, "wave7_2_reserved_blind_cams_checked"),
+                    ("w7_3_missing_w73_blinds", {k: v for k, v in base_rec.items() if k != "wave7_3_reserved_blind_cams"}, sample_map_bytes, None, "wave7_3_reserved_blind_cams"),
+                    ("w7_3_w72_blind_overlap", {**base_rec, "card_cams_used": ["CAM070502"]}, sample_map_bytes, None, "Reserved blind CAM overlap"),
+                    ("w7_3_w73_blind_overlap", {**base_rec, "card_cams_used": ["CAM077693"]}, sample_map_bytes, None, "Reserved blind CAM overlap"),
+                    ("w7_3_nonempty_blind_jpgs", {**base_rec, "reserved_blind_jpegs_in_wave7_3_dir": ["CAM077693d.jpg"]}, sample_map_bytes, None, "Non-empty 'reserved_blind_jpegs_in_wave7_3_dir'"),
+                    ("w7_3_missing_blind_jpgs_key", {k: v for k, v in base_rec.items() if k != "reserved_blind_jpegs_in_wave7_3_dir"}, sample_map_bytes, None, "reserved_blind_jpegs_in_wave7_3_dir"),
+                    ("w7_3_small_locked_cohort", {**base_rec, "prior_exclusion_cohorts": {"locked_cams": 100}}, sample_map_bytes, None, "prior_exclusion_cohorts.locked_cams must be >= 1583"),
+                ]
+            )
+        for bad_w7_label, bad_w7_rec, bad_map, bad_cohorts, want_msg in bad_cases:
             try:
-                verify_receipt_dict(w7_wave, bad_w7_rec, None, map_bytes=bad_map)
+                verify_receipt_dict(w7_wave, bad_w7_rec, bad_cohorts, map_bytes=bad_map)
             except RuntimeError as exc:
                 assert want_msg in str(exc), (w7_wave, bad_w7_label, str(exc))
             else:
                 raise AssertionError(f"Self-test failed: {w7_wave} {bad_w7_label} was accepted")
             w7_checks += 1
+
+    # Asset SHA lookup supports both card_lang and cards/lang/card.ext keys and rejects conflicts/non-hex
+    assert _lookup_receipt_asset_sha({"cards/es/w7_21.png": "a" * 64}, "w7_21", "es", "png", "t", "output_png_sha256") == "a" * 64
+    for bad_sha_map, want_sha_msg in [
+        ({"w7_21_es": "a" * 64, "cards/es/w7_21.png": "b" * 64}, "Conflicting SHA-256"),
+        ({"cards/es/w7_21.png": "not-a-sha"}, "Invalid SHA-256"),
+        ({}, "Missing w7_21_es"),
+    ]:
+        try:
+            _lookup_receipt_asset_sha(bad_sha_map, "w7_21", "es", "png", "t", "output_png_sha256")
+        except RuntimeError as exc:
+            assert want_sha_msg in str(exc), (bad_sha_map, str(exc))
+        else:
+            raise AssertionError(f"Self-test failed: {bad_sha_map} was accepted")
+        w7_checks += 1
 
     with tempfile.TemporaryDirectory() as tmpdir:
         shard = Path(tmpdir) / "wave_test"
