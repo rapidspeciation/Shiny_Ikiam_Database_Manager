@@ -323,7 +323,9 @@ describe('IdentifyView: the guides\' list for a phone that works without signal 
     signal.on = true
     dispatchEvent(new Event('online'))
     await settle()
-    expect(world.cardLoads).toBe(1)
+    // The signal's return starts the import at once, but on a loaded machine (the deploy's parallel jobs) resolving it
+    // in the fresh module graph can outlast settle()'s fixed timer turns: wait for the load itself (within a second).
+    await vi.waitFor(() => expect(world.cardLoads).toBe(1))
     unmount()
     unmount = () => {}
     world.cardLoads = 0
