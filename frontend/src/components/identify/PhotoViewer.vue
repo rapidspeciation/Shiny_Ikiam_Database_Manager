@@ -234,7 +234,7 @@ const restOf = (name: string) => name.split(' ').slice(1).join(' ')
           </button>
         </template>
         <div class="absolute right-2 bottom-2 flex gap-2">
-          <button class="grid size-11 place-items-center rounded-full bg-black/55 hover:bg-black/75" :aria-label="$t('Alejar')" :disabled="!zoomed" data-testid="viewer-zoom-out" @click="zoomBy(1 / 1.5)">
+          <button class="grid size-11 place-items-center rounded-full bg-black/55 hover:bg-black/75 disabled:opacity-40" :aria-label="$t('Alejar')" :disabled="!zoomed" data-testid="viewer-zoom-out" @click="zoomBy(1 / 1.5)">
             <Minus :size="22" />
           </button>
           <button class="grid size-11 place-items-center rounded-full bg-black/55 hover:bg-black/75" :aria-label="$t('Acercar')" data-testid="viewer-zoom-in" @click="zoomBy(1.5)">
