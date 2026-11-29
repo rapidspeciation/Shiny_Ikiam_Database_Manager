@@ -224,21 +224,21 @@ const restOf = (name: string) => name.split(' ').slice(1).join(' ')
         <div class="absolute inset-0 origin-top-left will-change-transform" :style="{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.s})` }" data-testid="viewer-zoom" :data-scale="view.s.toFixed(2)">
           <img v-if="photo" :key="photo.src" :src="srcOf(photo)" alt="" class="absolute inset-0 size-full object-contain" draggable="false" @error="failed(photo)" />
         </div>
-        <!-- A phone: the arrows join the zoom buttons along the bottom edge, off a full-width photo's or guide's middle. -->
+        <!-- A phone held upright: the arrows join the zoom buttons along the bottom edge, off a full-width photo's or guide's middle. -->
         <template v-if="photos.length > 1 && !zoomed">
-          <button class="absolute top-1/2 left-2 grid size-12 -translate-y-1/2 place-items-center rounded-full bg-black/55 hover:bg-black/75 max-sm:top-auto max-sm:bottom-2 max-sm:translate-y-0" :aria-label="$t('Foto anterior')" data-testid="viewer-prev" @click="step(-1)">
-            <ChevronLeft :size="28" />
+          <button class="absolute top-1/2 left-2 grid size-12 -translate-y-1/2 place-items-center rounded-full bg-black/55 hover:bg-black/75 ring-1 ring-white/20 focus-visible:outline-2 focus-visible:outline-white max-sm:portrait:top-auto max-sm:portrait:bottom-2 max-sm:portrait:translate-y-0" :aria-label="$t('Foto anterior')" data-testid="viewer-prev" @click="step(-1)">
+            <ChevronLeft :size="26" />
           </button>
-          <button class="absolute top-1/2 right-2 grid size-12 -translate-y-1/2 place-items-center rounded-full bg-black/55 hover:bg-black/75 max-sm:top-auto max-sm:right-auto max-sm:bottom-2 max-sm:left-16 max-sm:translate-y-0" :aria-label="$t('Foto siguiente')" data-testid="viewer-next" @click="step(1)">
-            <ChevronRight :size="28" />
+          <button class="absolute top-1/2 right-2 grid size-12 -translate-y-1/2 place-items-center rounded-full bg-black/55 hover:bg-black/75 ring-1 ring-white/20 focus-visible:outline-2 focus-visible:outline-white max-sm:portrait:top-auto max-sm:portrait:right-auto max-sm:portrait:bottom-2 max-sm:portrait:left-16 max-sm:portrait:translate-y-0" :aria-label="$t('Foto siguiente')" data-testid="viewer-next" @click="step(1)">
+            <ChevronRight :size="26" />
           </button>
         </template>
         <div class="absolute right-2 bottom-2 flex gap-2">
-          <button class="grid size-11 place-items-center rounded-full bg-black/55 hover:bg-black/75 disabled:opacity-40" :aria-label="$t('Alejar')" :disabled="!zoomed" data-testid="viewer-zoom-out" @click="zoomBy(1 / 1.5)">
-            <Minus :size="22" />
+          <button class="grid size-12 place-items-center rounded-full bg-black/55 hover:bg-black/75 ring-1 ring-white/20 focus-visible:outline-2 focus-visible:outline-white disabled:cursor-default disabled:opacity-40" :aria-label="$t('Alejar')" :disabled="!zoomed" data-testid="viewer-zoom-out" @click="zoomBy(1 / 1.5)">
+            <Minus :size="24" />
           </button>
-          <button class="grid size-11 place-items-center rounded-full bg-black/55 hover:bg-black/75" :aria-label="$t('Acercar')" data-testid="viewer-zoom-in" @click="zoomBy(1.5)">
-            <Plus :size="22" />
+          <button class="grid size-12 place-items-center rounded-full bg-black/55 hover:bg-black/75 ring-1 ring-white/20 focus-visible:outline-2 focus-visible:outline-white" :aria-label="$t('Acercar')" data-testid="viewer-zoom-in" @click="zoomBy(1.5)">
+            <Plus :size="24" />
           </button>
         </div>
       </div>

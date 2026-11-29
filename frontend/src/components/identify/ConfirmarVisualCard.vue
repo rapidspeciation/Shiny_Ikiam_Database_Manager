@@ -218,14 +218,14 @@ function openLightbox() {
         <span class="rounded bg-brand-soft px-2 py-0.5 font-semibold text-brand-text">{{ copy.badge }}</span>
         <span
           v-if="match.regionBadge && !hasRegionSwitcher && !regionSaid"
-          class="rounded bg-surface-sunken px-2 py-0.5 font-medium text-fg"
+          class="rounded bg-stone-200 px-2 py-0.5 font-medium text-fg"
           data-testid="confirmar-region-badge"
         >
           {{ match.regionBadge }}
         </span>
         <span
           v-if="match.viewBadge"
-          class="rounded bg-surface-sunken px-2 py-0.5 font-medium text-fg"
+          class="rounded bg-stone-200 px-2 py-0.5 font-medium text-fg"
           data-testid="confirmar-view-badge"
         >
           {{ match.viewBadge }}

@@ -2300,7 +2300,7 @@ onBeforeUnmount(() => {
               :key="o.value"
               role="radio"
               :aria-checked="side === o.value"
-              class="min-h-11 px-3 text-sm first:rounded-l-md last:rounded-r-md"
+              class="min-h-11 px-3 text-sm first:rounded-l-md last:rounded-r-md [&+&]:border-l [&+&]:border-control"
               :class="side === o.value ? 'bg-brand text-on-brand' : 'bg-surface text-fg hover:bg-surface-sunken'"
               @click="side = o.value"
             >
@@ -2325,7 +2325,7 @@ onBeforeUnmount(() => {
             <button
               role="radio"
               :aria-checked="mode === 'phone'"
-              class="min-h-11 rounded-r-md px-3 text-sm"
+              class="min-h-11 rounded-r-md border-l border-control px-3 text-sm"
               :class="mode === 'phone' ? 'bg-brand text-on-brand' : 'bg-surface text-fg hover:bg-surface-sunken'"
               @click="chooseMode('phone')"
             >
