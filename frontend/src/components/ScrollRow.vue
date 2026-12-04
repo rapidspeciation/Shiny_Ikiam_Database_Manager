@@ -27,10 +27,14 @@ function reveal() {
   const el = row.value
   const item = el?.querySelector<HTMLElement>('[data-active]')
   if (!el || !item) return measure()
-  // Only this row moves (scrollIntoView would also scroll the page).
+  // Only this row moves (scrollIntoView would also scroll the page). The item is kept clear of an edge that still
+  // hides more (its 2.5rem fade would wash it out, e.g. the fifth of eight photos on a phone); at the row's own ends
+  // there is no fade, so the first and last items go flush.
+  const pad = 44
   const left = item.getBoundingClientRect().left - el.getBoundingClientRect().left + el.scrollLeft
-  if (left < el.scrollLeft) el.scrollLeft = left - 40
-  else if (left + item.offsetWidth > el.scrollLeft + el.clientWidth) el.scrollLeft = left + item.offsetWidth - el.clientWidth + 40
+  const right = left + item.offsetWidth
+  if (left < el.scrollLeft + pad && el.scrollLeft > 0) el.scrollLeft = left > pad ? Math.max(0, left - pad) : 0
+  else if (right > el.scrollLeft + el.clientWidth - pad) el.scrollLeft = Math.min(el.scrollWidth - el.clientWidth, right - el.clientWidth + pad)
   measure()
 }
 let observer: ResizeObserver | null = null

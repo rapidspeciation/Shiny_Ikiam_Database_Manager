@@ -101,6 +101,7 @@ export default {
   'Tribu {name}': 'Tribe {name}',
   'Subfamilia {name}': 'Subfamily {name}',
   'Incierto': 'Uncertain',
+  'Por debajo del umbral de certeza: compare con las fotos de referencia.': 'Below the certainty threshold: compare with the reference photos.',
   'Probable': 'Likely',
   'La foto parece de la tribu {name}': 'The photo looks like tribe {name}',
   'La foto parece de la subfamilia {name}': 'The photo looks like subfamily {name}',
@@ -435,6 +436,7 @@ export default {
   'No se pudo estimar': 'Could not estimate',
   'Enviar para entrenar': 'Send for training',
   'Quitar esta foto': 'Remove this photo',
+  'Más fotos': 'More photos',
   'nada descargado': 'nothing downloaded',
   'Fotos de referencia': 'Reference photos',
   // Visitors' photos on the server (lib/identifyOnline.ts identifyAsVisitor; server/visitor-identify.mjs).

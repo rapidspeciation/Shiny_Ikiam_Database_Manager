@@ -35,7 +35,7 @@ defineEmits<{ select: [] }>()
   >
     <span
       class="thumb-photo relative block overflow-hidden rounded-md border-2 bg-photo-mat"
-      :class="selected ? 'border-brand ring-2 ring-brand/35' : 'border-border group-hover:border-border-strong'"
+      :class="selected ? 'border-brand-text ring-2 ring-brand-text/35' : 'border-border group-hover:border-border-strong'"
       :style="{ width: `${size ?? 56}px`, height: `${size ?? 56}px` }"
     >
       <img v-if="src" :src="src" alt="" class="size-full" :class="contain ? 'object-contain' : 'object-cover'" draggable="false" />

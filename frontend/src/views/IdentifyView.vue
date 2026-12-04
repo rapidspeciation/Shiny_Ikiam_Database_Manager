@@ -788,10 +788,30 @@ const said = computed(() => (ranked.value ? headline(top.value, ranked.value.gen
 const speciesSure = computed(() => said.value?.kind === 'species')
 const levelSure = computed(() => said.value?.kind === 'species' || said.value?.kind === 'genus')
 /**
+ * The amber badge of a level below its cut (4 Dec 2026, ui-loop). The cuts stay the preregistered raw ones (THRESHOLDS);
+ * only the word changes with the number beside it. A calibrated percentage already says how likely the name is (80 %:
+ * one in five wrong), so the badge is a status, «Por verificar» (EN «To verify», readable on a phone without a tooltip,
+ * and no imperative that looks like a button): «93 % Incierto» read as a contradiction to Franz. A raw share (older
+ * models) is no probability: «Incierto» stays. One word per answer, no new cut.
+ */
+const unsureBadge = (calibrated: boolean) =>
+  calibrated ? { word: t('Por verificar'), title: t('Por debajo del umbral de certeza: compare con las fotos de referencia.') } : { word: t('Incierto'), title: undefined }
+const unsure = computed(() => unsureBadge(!!dispConf.value))
+/**
  * The genus not clear: the two genera named in the headline instead of the top species alone (lib/identifyResult.ts
  * genusPair, cuts per engine), each with its total and best species; null keeps the top species and its genus.
  */
 const pair = computed(() => (ranked.value ? genusPair(said.value, top.value, ranked.value.genus, ranked.value.species, cuts.value, ranked.value.best) : null))
+/**
+ * The pair's percentages are calibrated only when both genera have their calibrated score (a server payload may carry
+ * the species and genus and miss `genera`, lib/identifyOnline.ts): otherwise both raw shares, the raw note and
+ * «Incierto», never a raw share under a calibrated caption. The pair itself is chosen on the raw cuts either way.
+ */
+const pairCalibrated = computed(() => !!(pair.value && dispConf.value?.genera && pair.value.every(g => typeof dispConf.value?.genera?.[g.genus] === 'number')))
+const pairShown = (g: { genus: string; p: number }) => (pairCalibrated.value ? dispConf.value!.genera![g.genus] : g.p)
+const pairUnsure = computed(() => unsureBadge(pairCalibrated.value))
+/** The headline shows a calibrated confidence: the pair's both genera calibrated, or the single species' score. Only then does «Las más parecidas» say «arriba se muestra la confianza calibrada». */
+const headlineCalibrated = computed(() => (pair.value ? pairCalibrated.value : !!dispConf.value))
 /**
  * The ranks the two named species really share (the taxonomy file names the same tribe or subfamily for both), for
  * the small label: green when the shared rank is the clear level of the photo, grey otherwise, none when they share
@@ -2053,9 +2073,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="mx-auto w-full max-w-5xl px-4 pt-3 pb-16 sm:px-6">
+  <div class="mx-auto w-full max-w-5xl px-4 pt-2 pb-16 sm:px-6 sm:pt-3">
     <!-- The three places: identify a photo, look a taxon up, what the phone keeps -->
-    <nav class="mb-4 grid grid-cols-3 gap-1 rounded-xl border border-border-strong bg-surface-sunken p-1" :aria-label="$t('Identificar')" data-testid="places">
+    <nav class="mb-2.5 grid grid-cols-3 gap-1 rounded-xl border border-border-strong bg-surface-sunken p-1 sm:mb-4" :aria-label="$t('Identificar')" data-testid="places">
       <button
         v-for="p in PLACES"
         :key="p.id"
@@ -2098,7 +2118,7 @@ onBeforeUnmount(() => {
     <!-- The photos of this visit: add, camera, clear (the Wings Gallery's strip) -->
     <PhotoBar
       v-if="checked && canIdentify"
-      class="mb-4"
+      class="mb-2 sm:mb-4"
       :shots="shotList"
       :current="result?.at ?? null"
       :busy="busyText"
@@ -2183,40 +2203,46 @@ onBeforeUnmount(() => {
                   <span v-for="(g, i) in pair" :key="g.genus" class="flex items-baseline justify-between gap-3" :data-testid="`pair-${i}`">
                     <span class="min-w-0"
                       ><span v-if="i" class="font-normal text-fg-muted">{{ `${$t('o')} ` }}</span><i>{{ g.species?.name ?? g.genus }}</i></span
-                    >{{ ' ' }}<span class="shrink-0 tabular-nums text-fg-muted" :title="$t('Puntuación de la IA')"
-                      ><span class="text-sm font-normal">{{ $t('género') }}</span>{{ ' ' }}{{ percent(dispConf?.genera?.[g.genus] ?? g.p) }}</span
+                    >{{ ' ' }}<span class="shrink-0 whitespace-nowrap tabular-nums text-fg-muted" :title="$t('Puntuación de la IA')"
+                      ><span class="text-sm font-normal">{{ $t('género') }}</span>{{ ' ' }}{{ percent(pairShown(g)) }}</span
                     >{{ i ? '' : ' ' }}
                   </span>
                 </template>
                 <i v-else>{{ top?.name }}</i>
               </h1>
               <p v-if="pair" class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-fg-muted" data-testid="pair-note">
-                <span class="unsure-tag" data-testid="species-unsure">{{ $t('Incierto') }}</span>{{ ' '
-                }}<span>{{ dispConf ? $t('Confianza calibrada por género (las proporciones relativas aparecen en «Las más parecidas»).') : $t('Cada porcentaje es el de todo el género (la suma de sus especies).') }}</span>
+                <span class="unsure-tag" data-testid="species-unsure" :title="pairUnsure.title">{{ pairUnsure.word }}</span>{{ ' '
+                }}<span>{{ pairCalibrated ? $t('Confianza calibrada por género (las proporciones relativas aparecen en «Las más parecidas»).') : $t('Cada porcentaje es el de todo el género (la suma de sus especies).') }}</span>
               </p>
             </div>
-            <div v-if="!pair" class="flex shrink-0 flex-col items-end pt-4">
-              <p class="text-2xl leading-tight font-semibold tabular-nums" :class="speciesSure ? 'text-brand-text' : 'text-fg-muted'" data-testid="headline-p" :title="$t('Puntuación de la IA')">
+            <div v-if="!pair" class="flex shrink-0 flex-col items-end pt-1 sm:pt-4">
+              <p class="text-2xl leading-tight font-semibold whitespace-nowrap tabular-nums" :class="speciesSure ? 'text-brand-text' : 'text-fg-muted'" data-testid="headline-p" :title="$t('Puntuación de la IA')">
                 {{ percent(headlineP) }}
               </p>
-              <span v-if="dispConf" class="text-[11px] text-fg-subtle" data-testid="calibrated-label">{{ $t('confianza calibrada') }}</span>
-              <span v-if="!speciesSure" class="unsure-tag mt-1" data-testid="species-unsure">{{ $t('Incierto') }}</span>
+              <span v-if="dispConf" class="text-xs text-fg-subtle" data-testid="calibrated-label">{{ $t('confianza calibrada') }}</span>
+              <span v-if="!speciesSure" class="unsure-tag mt-1" data-testid="species-unsure" :title="unsure.title">{{ unsure.word }}</span>
             </div>
           </div>
-          <!-- Under an uncertain species: its genus («Incierto» below its cut), then the tribe or subfamily that is clear -->
+          <!-- Under an uncertain species: its genus (the amber badge below its cut), then the tribe or subfamily that is
+               clear. The genus name has the room (never «calibrated confidence» again here: the headline just said it) -->
           <ul v-if="ladder.length" class="mt-2 divide-y divide-border rounded-md border border-border bg-surface text-sm" data-testid="rungs">
             <li v-for="r in ladder" :key="r.kind" class="flex min-h-9 items-center gap-2 px-3 py-1" :data-testid="`rung-${r.kind}`" :data-sure="r.sure">
               <template v-if="r.kind === 'genus'">
-                <span class="w-20 shrink-0 text-fg-muted">{{ $t('Género') }}</span>
-                <i class="min-w-0 flex-1 truncate font-medium">{{ r.name }}</i>
-                <span v-if="dispConf" class="shrink-0 text-xs text-fg-subtle" data-testid="rung-genus-calibrated">{{ $t('confianza calibrada') }}</span>
+                <span class="shrink-0 text-fg-muted">{{ $t('Género') }}</span>
+                <i class="min-w-0 flex-1 truncate font-medium" data-testid="rung-genus-name" :title="r.name">{{ r.name }}</i>
               </template>
               <!-- a total over all its species: said of the photo, not of the guess above (which may lie outside it) -->
               <span v-else class="min-w-0 flex-1">{{ r.kind === 'tribe' ? $t('La foto parece de la tribu {name}', { name: r.name }) : $t('La foto parece de la subfamilia {name}', { name: r.name }) }}</span>
-              <span class="tabular-nums" :class="r.sure ? 'font-semibold text-brand-text' : 'text-fg-muted'">{{ percent(r.p) }}</span>
-              <span class="flex w-[4.75rem] shrink-0 justify-end">
+              <span
+                class="shrink-0 whitespace-nowrap tabular-nums"
+                :class="r.sure ? 'font-semibold text-brand-text' : 'text-fg-muted'"
+                :title="r.kind === 'genus' && dispConf ? $t('confianza calibrada') : undefined"
+                :data-testid="`rung-${r.kind}-p`"
+                >{{ percent(r.p) }}</span
+              >
+              <span class="flex min-w-[4.25rem] shrink-0 justify-end">
                 <Check v-if="r.sure" :size="18" class="text-brand-text" :aria-label="$t('Probable')" role="img" />
-                <span v-else class="unsure-tag">{{ $t('Incierto') }}</span>
+                <span v-else class="unsure-tag" :title="unsure.title">{{ unsure.word }}</span>
               </span>
             </li>
           </ul>
@@ -2303,7 +2329,7 @@ onBeforeUnmount(() => {
         <!-- The candidates, one list grouped by genus, with where the photo was taken -->
         <section v-if="grouped" data-testid="closest">
           <h2 class="mb-2 font-semibold">{{ $t('Las más parecidas') }}</h2>
-          <p v-if="dispConf" class="mb-2 -mt-1 text-xs text-fg-muted" data-testid="closest-raw-note">{{ $t('Proporciones relativas del modelo (suman 100 %); arriba se muestra la confianza calibrada.') }}</p>
+          <p v-if="headlineCalibrated" class="mb-2 -mt-1 text-xs text-fg-muted" data-testid="closest-raw-note">{{ $t('Proporciones relativas del modelo (suman 100 %); arriba se muestra la confianza calibrada.') }}</p>
           <ul class="divide-y divide-border rounded-lg border border-border bg-surface">
             <li v-for="g in grouped.groups" :key="g.genus">
               <button

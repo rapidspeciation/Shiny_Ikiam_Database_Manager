@@ -493,9 +493,15 @@ describe('IdentifyView: the answer', () => {
     expect(text(host, 'calibrated-label')).toBe('confianza calibrada')
     expect(text(host, 'closest-raw-note')).toContain('Proporciones relativas')
     expect(host.querySelector('[data-testid=headline]')!.getAttribute('data-top-p')).toBe('0.8008')
-    expect(text(host, 'species-unsure')).toBe('Incierto')
-    expect(rows(host)).toEqual([['Género Mechanitis confianza calibrada 98 %', 'true']])
-    expect(text(host, 'rung-genus-calibrated')).toBe('confianza calibrada')
+    // a calibrated percentage says how likely; below the raw cut the badge is a status («93 % Incierto» read as a contradiction)
+    expect(text(host, 'species-unsure')).toBe('Por verificar')
+    expect(host.querySelector('[data-testid=species-unsure]')!.getAttribute('title')).toBe('Por debajo del umbral de certeza: compare con las fotos de referencia.')
+    // «confianza calibrada» said once, by the headline; the genus row keeps its room for the name (a tooltip on the %)
+    expect(rows(host)).toEqual([['Género Mechanitis 98 %', 'true']])
+    expect(host.querySelector('[data-testid=rung-genus-calibrated]')).toBeNull()
+    expect(host.querySelector('[data-testid=rung-genus-p]')!.getAttribute('title')).toBe('confianza calibrada')
+    expect(host.querySelectorAll('[data-testid=calibrated-label]').length).toBe(1)
+    expect(host.querySelector('[data-testid=calibrated-label]')!.className).toContain('text-xs')
     expect(text(host, 'ssp-hint')).toMatch(/^Si fuera esta especie, la subespecie más parecida: M\. polymnia casabranca \(67 % de esa especie\)/)
 
     // 2. Two-genera mimicry tie (47 % Mechanitis vs 43 % Melinaea) STILL triggers pair on raw cuts AND displays calibrated V3-11 genus confidences!
@@ -509,6 +515,59 @@ describe('IdentifyView: the answer', () => {
     expect(text(pairHost, 'pair-0')).toBe('Mechanitis messenoides género 88 %')
     expect(text(pairHost, 'pair-1')).toBe('o Melinaea isocomma género 86 %')
     expect(text(pairHost, 'pair-note')).toContain('Confianza calibrada por género')
+    expect(text(pairHost, 'closest-raw-note')).toContain('Proporciones relativas')
+    expect(text(pairHost, 'species-unsure')).toBe('Por verificar')
+
+    // 3. Calibrated genus below its raw cut (raw 0.60 → 93 %): «Por verificar», never «Incierto», and the cut still raw (not sure).
+    const { host: genusHost, settle: genusSettle } = await mountWith(
+      answer({
+        species: [['Mechanitis polymnia', 0.45], ['Mechanitis lysimnia', 0.15], ['Hypothyris ninonia', 0.1]],
+        genus: [['Mechanitis', 0.6], ['Hypothyris', 0.1]],
+        displayConfidence: { species: 0.7, genus: 0.933, genera: { Mechanitis: 0.933 }, method: 'v3_11_beta_slot1' },
+      }),
+    )
+    expect(text(genusHost, 'headline-p')).toBe('70 %')
+    expect(rows(genusHost)).toEqual([['Género Mechanitis 93 % Por verificar', 'false']])
+    expect(genusHost.textContent).not.toContain('Incierto')
+    // in English: «To verify» (never «Check», which other pages give «Revisar», nor «Verify»)
+    locale.value = 'en'
+    await genusSettle()
+    expect(rows(genusHost)).toEqual([['Genus Mechanitis 93 % To verify', 'false']])
+    expect(text(genusHost, 'species-unsure')).toBe('To verify')
+    expect(genusHost.querySelector('[data-testid=species-unsure]')!.getAttribute('title')).toBe('Below the certainty threshold: compare with the reference photos.')
+    expect(genusHost.textContent).not.toMatch(/\bCheck\b/)
+  })
+
+  it('a raw share (no displayConfidence) keeps «Incierto», in English «Uncertain»', async () => {
+    const { host, settle } = await mountWith(
+      answer({
+        species: [['Mechanitis polymnia', 0.45], ['Mechanitis lysimnia', 0.15], ['Hypothyris ninonia', 0.1]],
+        genus: [['Mechanitis', 0.6], ['Hypothyris', 0.1]],
+      }),
+    )
+    expect(text(host, 'species-unsure')).toBe('Incierto')
+    expect(host.querySelector('[data-testid=species-unsure]')!.getAttribute('title')).toBeNull()
+    locale.value = 'en'
+    await settle()
+    expect(text(host, 'species-unsure')).toBe('Uncertain')
+    expect(rows(host)).toEqual([['Genus Mechanitis 60 % Uncertain', 'false']])
+  })
+
+  it('two genera with an incomplete calibration (a genus missing from `genera`): both raw shares, the raw note, «Incierto»', async () => {
+    for (const genera of [{ Mechanitis: 0.8842 }, undefined]) {
+      const { host } = await mountWith(
+        answer({ ...twoGenera, displayConfidence: { species: 0.6541, genus: 0.8842, ...(genera ? { genera } : {}), method: 'v3_11_beta_slot1' } }),
+      )
+      expect(host.querySelector('[data-testid=headline]')!.getAttribute('data-pair')).toBe('Mechanitis|Melinaea')
+      expect(text(host, 'pair-0')).toBe('Mechanitis messenoides género 47 %')
+      expect(text(host, 'pair-1')).toBe('o Melinaea isocomma género 43 %')
+      expect(text(host, 'pair-note')).toBe('Incierto Cada porcentaje es el de todo el género (la suma de sus especies).')
+      expect(host.querySelector('[data-testid=species-unsure]')!.getAttribute('title')).toBeNull()
+      // the headline shows raw shares: «Las más parecidas» never says a calibrated confidence is shown above
+      expect(host.querySelector('[data-testid=closest]')).not.toBeNull()
+      expect(host.querySelector('[data-testid=closest-raw-note]')).toBeNull()
+      unmount()
+    }
   })
 
   it('a species outside Ithomiini: its tribe as a plain label, then «No parece una Ithomiini.»', async () => {
