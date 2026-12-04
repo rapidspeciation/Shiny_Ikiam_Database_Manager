@@ -348,7 +348,7 @@ test('upload validation: bad multipart, bad magic bytes, multiple images, oversi
 });
 
 test('per-IP rate limit (429) and busy failover cap (503) with refund on BUSY', async t => {
-  const { req, app } = await setup(t, { publicAiIdOptions: { perMinute: 2, maxWaiting: 2 } });
+  const { req, app, identifier } = await setup(t, { publicAiIdOptions: { perMinute: 2, maxWaiting: 2 } });
 
   const post = (text, ip, job = '') => {
     const mp = makeMultipart([
@@ -362,9 +362,13 @@ test('per-IP rate limit (429) and busy failover cap (503) with refund on BUSY', 
   };
 
   // Saturate maxWaiting=2 from IP1 -> 3rd gets 503 BUSY (before rate-limit check, so IP1 keeps its quota)
-  const p1 = post('sleep 180 Oleria onega 0.9', '198.51.100.1', 'j-busy-1');
-  const p2 = post('sleep 120 Mechanitis polymnia 0.8', '198.51.100.2', 'j-busy-2');
-  await new Promise(r => setTimeout(r, 30));
+  const p1 = post('sleep 300 Oleria onega 0.9', '198.51.100.1', 'j-busy-1');
+  const p2 = post('sleep 250 Mechanitis polymnia 0.8', '198.51.100.2', 'j-busy-2');
+  for (let i = 0; i < 200; i++) {
+    const q = identifier.queueStats();
+    if (q.active === 1 && q.waiting >= 1) break;
+    await new Promise(r => setTimeout(r, 5));
+  }
 
   // New caller without known job gets 503 busy (for failover)
   const stBusy = await req('GET', '/status');
@@ -410,22 +414,22 @@ test('priority ordering: team (0) runs ahead of public Wings Gallery (1), which 
   const write = (name, text) => (writeFileSync(join(dir, name), jpeg(text)), join(dir, name));
 
   const done = [];
-  // Start a running public job first to hold the single slot while others enqueue
-  const mp1 = makeMultipart([{ name: 'images', filename: 'p1.jpg', data: jpeg('sleep 100 Genus pub1 0.8') }]);
+  // Start a running public job first and wait deterministically until it is in the worker
+  const mp1 = makeMultipart([{ name: 'images', filename: 'p1.jpg', data: jpeg('sleep 250 Genus pub1 0.8') }]);
   const mp2 = makeMultipart([{ name: 'images', filename: 'p2.jpg', data: jpeg('sleep 20 Genus pub2 0.8') }]);
 
   const pub1 = req('POST', '/predict_raw', { headers: { 'content-type': mp1.contentType }, body: mp1.body }).then(r => {
     assert.equal(r.status, 200);
     done.push('pub1');
   });
-  await new Promise(r => setTimeout(r, 25));
+  for (let i = 0; i < 400 && seen.jobs.length < 1; i++) await new Promise(r => setTimeout(r, 5));
 
   const bg = identifier.identify({ path: write('bg.jpg', 'sleep 20 Genus bg 0.5') }).then(() => done.push('bg'));
   const pub2 = req('POST', '/predict_raw', { headers: { 'content-type': mp2.contentType }, body: mp2.body }).then(r => {
     assert.equal(r.status, 200);
     done.push('pub2');
   });
-  await new Promise(r => setTimeout(r, 20));
+  for (let i = 0; i < 400 && identifier.queueStats().waitingHigh < 1; i++) await new Promise(r => setTimeout(r, 5));
   const team = identifier.identify({ path: write('team.jpg', 'sleep 20 Genus team 0.9'), first: true }).then(() => done.push('team'));
 
   await Promise.all([pub1, bg, pub2, team]);
@@ -449,10 +453,10 @@ test('timeout (504) and client-abort cancellation clean up temp files and drop q
 
   // Client disconnects while waiting in queue -> job is removed from queue before worker ever sees it
   const beforeJobs = seen.jobs.length;
-  const mpHold = makeMultipart([{ name: 'images', filename: 'hold.jpg', data: jpeg('sleep 180 Oleria hold 0.9') }]);
+  const mpHold = makeMultipart([{ name: 'images', filename: 'hold.jpg', data: jpeg('sleep 300 Oleria hold 0.9') }]);
   const mpDrop = makeMultipart([{ name: 'images', filename: 'drop.jpg', data: jpeg('Oleria dropped 0.9') }]);
   const holdReq = req('POST', '/predict_raw', { headers: { 'content-type': mpHold.contentType }, body: mpHold.body });
-  await new Promise(r => setTimeout(r, 25));
+  for (let i = 0; i < 400 && seen.jobs.length <= beforeJobs; i++) await new Promise(r => setTimeout(r, 5));
 
   // Send second request and destroy socket immediately after upload completes
   await new Promise(resolve => {
