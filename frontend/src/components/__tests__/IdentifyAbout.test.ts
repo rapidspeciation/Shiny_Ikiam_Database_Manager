@@ -31,8 +31,12 @@ describe('IdentifyAbout', () => {
         const el = show(props)
         const content = el.textContent ?? ''
         expect(content).toContain('Built with DINOv3.')
-        expect(content).toMatch(lang === 'es' ? /modelo descargable «Más preciso»/i : /downloadable “More accurate” model/i)
+        expect(content).toMatch(lang === 'es' ? /modelo descargable «Más preciso»:/i : /downloadable “More accurate” model:/i)
+        expect(content).not.toMatch(lang === 'es' ? /«Más preciso» \(equipo\)/i : /“More accurate” model \(team\)/i)
         expect(content).not.toMatch(lang === 'es' ? /no se descargan ni se redistribuyen/i : /not downloaded or redistributed/i)
+        const hfLink = el.querySelector<HTMLAnchorElement>('a[href="https://huggingface.co/fr4nzzch/butterfly-id-slot1-fusion-onnx"]')
+        expect(hfLink).not.toBeNull()
+        expect(hfLink!.textContent).toBe(lang === 'es' ? 'modelo en Hugging Face' : 'model on Hugging Face')
         const localLink = el.querySelector<HTMLAnchorElement>('a[href="DINOv3-LICENSE.txt"]')
         expect(localLink).not.toBeNull()
         expect(localLink!.textContent).toBe(lang === 'es' ? 'Licencia de Meta DINOv3 (copia incluida)' : 'Meta DINOv3 License (included copy)')

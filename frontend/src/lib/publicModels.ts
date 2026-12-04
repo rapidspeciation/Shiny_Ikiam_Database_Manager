@@ -1,10 +1,11 @@
 /**
  * The offline identifier's models for people without an account: the same files the server sends to the team
- * (server/offline-id.mjs MODELS, byte for byte), published on Hugging Face (3 Nov 2026) and fetched from there in
- * 32 MB ranges, each part checked against its SHA-256 below (the server's parts manifest has the same hashes, so a
- * model downloaded from either source counts as the same model). URLs are pinned to a commit: a new model needs a
- * new list here. Hugging Face answers the Range preflight and its CDN sends `Access-Control-Allow-Origin: *`, which a
- * cross-origin-isolated page (COEP require-corp) can fetch in CORS mode.
+ * (server/offline-id.mjs MODELS and FUSION_MODELS_V2, byte for byte), published on Hugging Face and fetched from
+ * there in 32 MB ranges, each part checked against its SHA-256 below (the server's parts manifest has the same
+ * hashes, so a model downloaded from either source counts as the same model). URLs are pinned to a commit: a new
+ * model needs a new list here. Hugging Face answers the Range preflight and sends CORS headers on both resolve/
+ * redirects and its CDN (`Access-Control-Allow-Origin`), which a cross-origin-isolated page (COEP require-corp) can
+ * fetch in CORS mode.
  */
 import type { FileRole } from './offlineId'
 
@@ -18,7 +19,7 @@ export interface PublicFile {
   parts: string[]
   version?: string
   input?: { size: number; values: 'clip' }
-  /** Shown with the update in Descargas (the server's list says the same: server/offline-id.mjs STUDENT). */
+  /** Shown with the update in Descargas (see also server/offline-id.mjs STUDENT / FUSION_MODELS_V2). */
   notes?: { es?: string; en?: string }
 }
 
@@ -40,6 +41,28 @@ export const SMALL_L1: PublicFile = { name: "student_L1_int8.onnx", role: "stude
   url: "https://huggingface.co/fr4nzzch/butterfly-id-small-onnx/resolve/748ceb56dfe2d7caf84f75bbb4b17ae0a986dbed/student_L1_int8.onnx",
   parts: ["d6bdc3e5f8721b6ff707b4f46625cc8d8c9af86c0df757f9b2619aed1cc2f5fb"] }
 
+// Slot 1 Option A 3-backbone offline fusion for «Más preciso» (Built with DINOv3; Meta DINOv3 License).
+// Matches server/offline-id.mjs FUSION_MODELS_V2 (version follows FUSION_V2_VERSION, not the publish receipt).
+// Rollback: drop `...PUBLIC_FUSION_FILES` below to revert the public download offer (installed fusion stays active).
+export const PUBLIC_FUSION_FILES: PublicFile[] = [
+  { name: "w1c_pre384_fp16.onnx", role: "dino-w1c", bytes: 43438418, sha256: "7d0a9607a87a83806ef7b43b7e91869e59ce05be5937518c633801c94788beb8", version: "slot1-3bb-20261204",
+    url: "https://huggingface.co/fr4nzzch/butterfly-id-slot1-fusion-onnx/resolve/a33b02d114ddfd76969ba24a0b4bad91370f888f/w1c_pre384_fp16.onnx",
+    parts: ["340bda450efae2d57a59d7e36e2211703568db2e0d32aa2f08381159b39d8e46", "ae38dab85d9a944567e34c6b42d8680f71ce75299f14b33847574b12256c6a0c"] },
+  { name: "w1d_pre384_fp16.onnx", role: "dino-w1d", bytes: 45535968, sha256: "e556ca8cedda24c26696b02ec2e80024e9b13f743f151f682ed4e910dd3463b4", version: "slot1-3bb-20261204",
+    url: "https://huggingface.co/fr4nzzch/butterfly-id-slot1-fusion-onnx/resolve/a33b02d114ddfd76969ba24a0b4bad91370f888f/w1d_pre384_fp16.onnx",
+    parts: ["a7a2808a3025c7c432a68349c6b869306b1920f21b25413c55eafa01cd6359f8", "7bbb06a982284e03089787f9aa1eedf3b69ab8cec6133d1440c2b08d02bcac95"] },
+  { name: "head_slot1_v3_26_int8.json", role: "fusion-v2-head-meta", bytes: 851730, sha256: "29da9c797eab7fe52a1c8a11140db876f42252f7e761bd7efb64e371e5b269b4", version: "slot1-3bb-20261204",
+    url: "https://huggingface.co/fr4nzzch/butterfly-id-slot1-fusion-onnx/resolve/a33b02d114ddfd76969ba24a0b4bad91370f888f/head_slot1_v3_26_int8.json",
+    parts: ["29da9c797eab7fe52a1c8a11140db876f42252f7e761bd7efb64e371e5b269b4"],
+    notes: {
+      es: "Fusión de 3 modelos con confianza calibrada (ECE limpio 1,23\u00a0%) y cabeza INT8 ONNX (−21,7\u00a0MB en zstd y 10,5× más rápida en WASM de 4 hilos frente a Slot 1 FP16).",
+      en: "3-backbone fusion with calibrated confidence (1.23\u00a0% clean ECE) and an INT8 ONNX head (−21.7\u00a0MB zstd and 10.5× faster in 4-thread WASM vs Slot 1 FP16).",
+    } },
+  { name: "head_slot1_v3_26_mmi.onnx", role: "fusion-v2-head", bytes: 35059372, sha256: "4c460b0ae0128763fe9841c331cc1185fee3047e302a2efb302fb6f5dfcb5a17", version: "slot1-3bb-20261204",
+    url: "https://huggingface.co/fr4nzzch/butterfly-id-slot1-fusion-onnx/resolve/a33b02d114ddfd76969ba24a0b4bad91370f888f/head_slot1_v3_26_mmi.onnx",
+    parts: ["9cd7a24b053a8a08555650d1d78def86d5685f5b586201c7928d9afe3aa3fecb", "7b47129aeb1ad6eaf429f85b31f6309883711c77a82b42e0cbbc529a2ebf2bba"] },
+]
+
 export const PUBLIC_FILES: PublicFile[] = [
   { name: "wing_seg_s2.onnx", role: "detector", bytes: 11081888, sha256: "32763314aa910988a50c80569b5803075aeae5544a4cdc7e20a6524f5ea9e836",
     url: "https://huggingface.co/fr4nzzch/butterfly-wing-detector-onnx/resolve/793b7de4db0de23778cbd3cccc70fa3f3544497e/wing_seg_s2.onnx",
@@ -55,6 +78,7 @@ export const PUBLIC_FILES: PublicFile[] = [
     url: "https://huggingface.co/fr4nzzch/butterfly-id-classifier/resolve/4bb06f9080809ca6b3196f49baeea78870a8d1ec/offline/head_6fa6ab78_fp16.bin",
     parts: ["d20188e14a19a11eb6f8b82543017ef78314dd89e3e57814d101fe6373112660"] },
   SMALL_W2,
+  ...PUBLIC_FUSION_FILES,
 ]
 
 /** The models' public pages (licence and model card), for «Acerca de y licencias». */
@@ -65,5 +89,6 @@ export const MODEL_PAGES = {
   upstream: 'https://huggingface.co/imageomics/bioclip-2.5-vith14',
   small: 'https://huggingface.co/fr4nzzch/butterfly-id-small-onnx',
   head: 'https://huggingface.co/fr4nzzch/butterfly-id-classifier',
+  fusion: 'https://huggingface.co/fr4nzzch/butterfly-id-slot1-fusion-onnx',
   dinov3License: 'https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md',
 }

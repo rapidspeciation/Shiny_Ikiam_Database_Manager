@@ -1,12 +1,19 @@
-import { describe, expect, it } from 'vitest'
-import { isCurrent, MODEL_ROLES, modelReady, sameFile, studentSizeOf, type ListedFile, type StoredFile } from '../offlineId'
-import { PUBLIC_FILES } from '../publicModels'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fullRolesFor, FUSION_V2_FULL_ROLES, FUSION_V2_ROLES, hasFusionV2Listing, isCurrent, MODEL_ROLES, modelReady, rolesReady, sameFile, studentSizeOf, type ListedFile, type StoredFile } from '../offlineId'
+import { MODEL_PAGES, PUBLIC_FILES, PUBLIC_FUSION_FILES } from '../publicModels'
 import { ITHOMIINI_GENERA } from '../ithomiiniGenera'
-import { PART, publicListing } from '../offlineEngine'
+import { createEngine, PART, publicListing } from '../offlineEngine'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 describe('the public (Hugging Face) models', () => {
-  it('cover both models, pinned to a commit, one hash per 32 MB part', () => {
+  it('cover both models plus Slot 1 Option A fusion, pinned to a commit, one hash per 32 MB part', () => {
     for (const roles of Object.values(MODEL_ROLES)) for (const r of roles) expect(PUBLIC_FILES.some(f => f.role === r)).toBe(true)
+    for (const r of FUSION_V2_ROLES) expect(PUBLIC_FILES.some(f => f.role === r)).toBe(true)
+    expect(hasFusionV2Listing(PUBLIC_FILES)).toBe(true)
+    expect(fullRolesFor(PUBLIC_FILES)).toEqual(FUSION_V2_FULL_ROLES)
     for (const f of PUBLIC_FILES) {
       expect(f.url).toMatch(/^https:\/\/huggingface\.co\/fr4nzzch\/[\w.-]+\/resolve\/[0-9a-f]{40}\//)
       expect(f.parts.length).toBe(Math.ceil(f.bytes / PART))
@@ -14,17 +21,23 @@ describe('the public (Hugging Face) models', () => {
       // A file of one part: its part hash is the file's.
       if (f.parts.length === 1) expect(f.parts[0]).toBe(f.sha256)
     }
+    expect(MODEL_PAGES.fusion).toBe('https://huggingface.co/fr4nzzch/butterfly-id-slot1-fusion-onnx')
+    expect(MODEL_PAGES.dinov3License).toBe('https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md')
     expect(ITHOMIINI_GENERA).toContain('Mechanitis')
   })
 
   it('a model kept from the server counts as the public copy (same part hashes), and the other way round', () => {
     const pub = publicListing()
+    // Pre-version stored entries (no sha256): exercises sameFile part-hash fallback in both directions.
     const fromServer: Record<string, StoredFile> = Object.fromEntries(pub.map(f => [f.name, { etag: `"server-${f.name}"`, bytes: f.bytes, role: f.role, parts: f.parts }]))
     expect(modelReady('small', fromServer, pub as ListedFile[])).toBe(true)
     expect(modelReady('full', fromServer, pub as ListedFile[])).toBe(true)
+    expect(rolesReady(FUSION_V2_FULL_ROLES, fromServer, pub as ListedFile[])).toBe(true)
+    for (const f of pub) expect(isCurrent(fromServer[f.name], f as ListedFile)).toBe(true)
     const server: ListedFile[] = pub.map(f => ({ name: f.name, etag: `"other-${f.name}"`, bytes: f.bytes, role: f.role, parts: f.parts }))
     const fromHf: Record<string, StoredFile> = Object.fromEntries(pub.map(f => [f.name, { etag: f.etag, bytes: f.bytes, role: f.role, parts: f.parts }]))
     expect(modelReady('small', fromHf, server)).toBe(true)
+    expect(rolesReady(FUSION_V2_FULL_ROLES, fromHf, server)).toBe(true)
   })
 
   it('different bytes, or no hashes to compare, are not the same file', () => {
@@ -34,6 +47,86 @@ describe('the public (Hugging Face) models', () => {
     expect(sameFile({ etag: '"x"', bytes: f.bytes + 1, parts: f.parts }, f)).toBe(false)
     expect(sameFile({ etag: f.etag, bytes: f.bytes }, f)).toBe(true)
     expect(sameFile(undefined, f)).toBe(false)
+  })
+})
+
+describe('public Slot 1 Option A fusion matches server/offline-id.mjs FUSION_MODELS_V2', () => {
+  it('lists the exact same 4 Option A files, versions, bytes and SHA-256 pinned to the HF repo commit, with explicit baseline notes', async () => {
+    const url = new URL('../../../../server/offline-id.mjs', import.meta.url).href
+    const { FUSION_MODELS_V2, FUSION_V2_VERSION } = await import(/* @vite-ignore */ url)
+    expect(PUBLIC_FUSION_FILES).toHaveLength(4)
+    const pub = publicListing()
+    for (const srv of FUSION_MODELS_V2) {
+      const f = pub.find(x => x.role === srv.role)!
+      expect(f, srv.role).toBeDefined()
+      expect({ name: f.name, role: f.role, bytes: f.bytes, sha256: f.sha256, version: f.version }).toEqual({
+        name: srv.name,
+        role: srv.role,
+        bytes: srv.bytes,
+        sha256: srv.sha256,
+        version: FUSION_V2_VERSION,
+      })
+      expect(f.url).toBe(`https://huggingface.co/fr4nzzch/butterfly-id-slot1-fusion-onnx/resolve/a33b02d114ddfd76969ba24a0b4bad91370f888f/${srv.name}`)
+      if (srv.role === 'fusion-v2-head-meta') {
+        expect(f.notes?.es).toContain('en zstd')
+        expect(f.notes?.es).toContain('frente a Slot 1 FP16')
+        expect(f.notes?.es).toContain('WASM de 4 hilos')
+        expect(f.notes?.en).toContain('zstd')
+        expect(f.notes?.en).toContain('vs Slot 1 FP16')
+        expect(f.notes?.en).toContain('4-thread WASM')
+      }
+    }
+  })
+
+  it('signed-out engine offers Option A for fresh phones (~774 MB), delta-updates legacy full (~125 MB, no BioCLIP), and sees server Option A as current', async () => {
+    vi.stubGlobal('self', { crossOriginIsolated: false })
+    vi.stubGlobal('navigator', { onLine: true })
+    const engine = createEngine('https://ithomiini-ikiam.com/prueba-offline/', () => [], { signedIn: () => false })
+    const listing = await engine.list()
+    expect('files' in listing && listing.source).toBe('public')
+    if (!('files' in listing)) throw new Error('expected public listing')
+    const files = listing.files
+    expect(hasFusionV2Listing(files)).toBe(true)
+
+    // Fresh signed-out phone: full is 6 files (detector + encoder + 4 Option A files) = 773,848,831 B
+    const freshSize = engine.toDownload('full', files, null)
+    expect(freshSize).toEqual({ plain: 773848831, wire: 773848831, total: 773848831 })
+    const freshOffer = engine.offer('full', files, null)
+    expect(freshOffer.state).toBe('missing')
+    expect(freshOffer.to).toBe('slot1-3bb-20261204')
+    expect(freshOffer.total).toBe(773848831)
+
+    // Signed-out phone holding legacy head_6fa6ab78 gets a seamless 4-file delta update (124,885,488 B; BioCLIP kept)
+    const legacyStored = {
+      at: '2026-11-10T00:00:00Z',
+      files: Object.fromEntries(
+        files
+          .filter(f => MODEL_ROLES.full.includes(f.role))
+          .map(f => [f.name, { etag: f.etag, bytes: f.bytes, role: f.role, parts: f.parts, sha256: f.sha256 }]),
+      ),
+    }
+    const deltaOffer = engine.offer('full', files, legacyStored)
+    expect(deltaOffer.state).toBe('update')
+    expect(deltaOffer.plain).toBe(124885488)
+    expect(deltaOffer.wire).toBe(124885488)
+    expect(deltaOffer.total).toBe(773848831)
+    expect(deltaOffer.fromBytes).toBe(681142735)
+    expect(deltaOffer.toBytes).toBe(773848831)
+
+    // Phone that downloaded Option A from the server (different ETag, identical SHA-256 & part hashes) is already current
+    const serverStored = {
+      at: '2026-12-04T00:00:00Z',
+      files: Object.fromEntries(
+        files
+          .filter(f => FUSION_V2_FULL_ROLES.includes(f.role))
+          .map(f => [f.name, { etag: `"server-${f.name}"`, bytes: f.bytes, role: f.role, parts: f.parts, sha256: f.sha256, version: f.version }]),
+      ),
+    }
+    const syncedOffer = engine.offer('full', files, serverStored)
+    expect(syncedOffer.state).toBe('current')
+    expect(syncedOffer.plain).toBe(0)
+    expect(syncedOffer.from).toBe('slot1-3bb-20261204')
+    expect(engine.toDownload('full', files, serverStored).plain).toBe(0)
   })
 })
 

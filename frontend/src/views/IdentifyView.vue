@@ -49,7 +49,7 @@ import { phoneTiming, timed, timingLine, type PhoneTiming } from '../lib/identif
 import { parseCalibration, SEX_DEFAULT, SEX_FILE, sexApplies, sexShown, type SexCalibration, type SexModelInfo } from '../lib/sexModel'
 import { PUBLIC_FILES } from '../lib/publicModels'
 import { ITHOMIINI_GENERA } from '../lib/ithomiiniGenera'
-import { fullRolesFor, fullStoredAny, isCurrent, MODEL_ROLES, rolesStored, storedName } from '../lib/offlineId'
+import { fullRolesFor, fullStoredAny, fullStoredFusion, fullStoredFusionV2, FUSION_FULL_ROLES, FUSION_V2_FULL_ROLES, isCurrent, MODEL_ROLES, rolesStored, storedName, type FileRole, type StoredFile } from '../lib/offlineId'
 import { appRoot } from '../lib/appRoot'
 import { locale, t, tn } from '../lib/i18n'
 import { CACHE as OFFLINE_CACHE, chooseModel, createEngine, KINDS, type Listing, type ModelFile, type Offer } from '../lib/offlineEngine'
@@ -183,6 +183,13 @@ const wanted = ref<ModelKind>((store.get(CHOSEN) as ModelKind | null) === 'full'
 const active = computed(() => chooseModel(wanted.value, ready.value))
 /** Each model's files are on the phone (perhaps an older version than the server lists). */
 const stored = ref<Record<ModelKind, boolean>>({ small: false, full: false })
+/** Bytes of each installed model's active bundle on the phone (null when not installed). */
+const storedBytes = ref<Record<ModelKind, number | null>>({ small: null, full: null })
+const bundleBytes = (map: Record<string, StoredFile>, roles: FileRole[]) =>
+  roles.reduce((a, r) => {
+    const n = storedName(map, r)
+    return a + (n ? map[n].bytes : 0)
+  }, 0)
 /** A model downloading: its progress, and `waiting` while the connection is down (it goes on by itself). */
 const download = ref<{ kind: ModelKind; done: number; total: number; waiting?: boolean } | null>(null)
 /** What a download cut off before (a reload, the browser closed) left on the phone: «Continuar» (engine.saved). */
@@ -228,6 +235,17 @@ async function refresh() {
   for (const k of KINDS) sizes.value[k] = files.value ? engine.toDownload(k, files.value, s) : null
   stored.value.small = rolesStored(MODEL_ROLES.small, s?.files ?? null)
   stored.value.full = fullStoredAny(s?.files)
+  const fullStoredRoles = fullStoredFusionV2(s?.files)
+    ? FUSION_V2_FULL_ROLES
+    : fullStoredFusion(s?.files)
+      ? FUSION_FULL_ROLES
+      : rolesStored(MODEL_ROLES.full, s?.files ?? null)
+        ? MODEL_ROLES.full
+        : null
+  storedBytes.value = {
+    small: s && stored.value.small ? bundleBytes(s.files, MODEL_ROLES.small) : null,
+    full: s && fullStoredRoles ? bundleBytes(s.files, fullStoredRoles) : null,
+  }
   for (const k of KINDS) offers.value[k] = files.value ? engine.offer(k, files.value, s) : null
   offers.value.sex = session.user && files.value ? engine.offer('sex', files.value, s) : null
   sexStored.value = !!s && storedName(s.files, 'sex') != null
@@ -262,7 +280,10 @@ const pageOffline = ref<boolean | null>(null)
 
 const label = (k: ModelKind) => (k === 'small' ? t('Rápido y liviano') : t('Más preciso'))
 /** The public copies' sizes: what the line says before the list is known (offline). */
-const publicSize = (k: ModelKind) => PUBLIC_FILES.filter(f => MODEL_ROLES[k].includes(f.role)).reduce((a, f) => a + f.bytes, 0)
+const publicSize = (k: ModelKind) => {
+  const roles = k === 'full' ? fullRolesFor(PUBLIC_FILES) : MODEL_ROLES.small
+  return PUBLIC_FILES.filter(f => roles.includes(f.role)).reduce((a, f) => a + f.bytes, 0)
+}
 /** Minutes on a 10 Mbit/s connection (a fair home or campus wifi), at least 1. */
 const minutes = (bytes: number) => Math.max(1, Math.round((bytes * 8) / 10e6 / 60))
 function sizeLine(k: ModelKind) {
@@ -360,7 +381,7 @@ const modelRows = computed<ModelRow[]>(() =>
       outdated: o?.state === 'update',
       // An update says its exact size (one file of about 26 MB, not «25 MB»); a first download its rounded size.
       downloadMb: o?.state === 'update' ? mb(s.wire || s.plain) : roughMb(s.wire || s.plain || publicSize(k)),
-      takesMb: roughMb(s.total),
+      takesMb: roughMb(storedBytes.value[k] ?? s.total),
       recommended: k === 'small',
       versions: o ? { from: o.from, to: o.to, fromMb: o.fromBytes ? mb(o.fromBytes) : null, toMb: o.toBytes ? mb(o.toBytes) : null } : undefined,
       note: noteOf(o?.notes),

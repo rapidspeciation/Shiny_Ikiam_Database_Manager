@@ -780,15 +780,15 @@ export const ENCODER_ROLE: Record<ModelKind, FileRole> = { full: 'encoder', smal
 export const MODEL_LABEL: Record<ModelKind, string> = { full: 'modelo completo', small: 'modelo pequeño' }
 
 /** Whether a server/public listing offers all 4 Slot 1 Option A (v2 ONNX) fusion files. */
-export function hasFusionV2Listing(listed: ListedFile[] | null | undefined): boolean {
+export function hasFusionV2Listing(listed: readonly { role: string }[] | null | undefined): boolean {
   return !!listed && FUSION_V2_ROLES.every(r => listed.some(f => f.role === r))
 }
 /** Whether a server/public listing offers all 4 Slot 1 fusion files (Option A v2 or v1). */
-export function hasFusionListing(listed: ListedFile[] | null | undefined): boolean {
+export function hasFusionListing(listed: readonly { role: string }[] | null | undefined): boolean {
   return hasFusionV2Listing(listed) || (!!listed && FUSION_ROLES.every(r => listed.some(f => f.role === r)))
 }
 /** The roles `full` targets against a given listing: Slot 1 Option A when offered, else Slot 1 v1, else legacy head_6fa6ab78. */
-export function fullRolesFor(listed: ListedFile[] | null | undefined): FileRole[] {
+export function fullRolesFor(listed: readonly { role: string }[] | null | undefined): FileRole[] {
   return hasFusionV2Listing(listed) ? FUSION_V2_FULL_ROLES : hasFusionListing(listed) ? FUSION_FULL_ROLES : MODEL_ROLES.full
 }
 /** Whether the phone has the complete 6-file Slot 1 Option A (v2 ONNX) bundle stored for `full`. */

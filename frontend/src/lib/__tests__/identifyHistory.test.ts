@@ -45,7 +45,9 @@ describe('identifyHistory', () => {
   })
   it('the release list includes the public head and ends with Slot 1 Option A, each file once, days in order', () => {
     const headMeta = PUBLIC_FILES.find(f => f.role === 'head-meta')!.name
+    const fusionHeadMeta = PUBLIC_FILES.find(f => f.role === 'fusion-v2-head-meta')!.name
     expect(IDENTIFIER_HEADS.map(h => h.file)).toContain(activeHeadRelease(headMeta))
+    expect(fusionHeadMeta).toBe(FUSION_HEAD_SLOT1_V3_26)
     expect(IDENTIFIER_HEADS.at(-1)!.file).toBe(FUSION_HEAD_SLOT1_V3_26)
     expect(new Set(IDENTIFIER_HEADS.map(h => h.file)).size).toBe(IDENTIFIER_HEADS.length)
     const days = IDENTIFIER_HEADS.map(h => h.released)

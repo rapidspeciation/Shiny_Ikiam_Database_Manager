@@ -10,14 +10,22 @@ import { useSession } from '../../stores/session'
 // thumbnails that switch the comparison in place, the sex after the comparison, no «Tipo de foto» question, and the
 // photos opening full screen (Esc closes). The phone's models and the server are stand-ins. No AI.
 
+const engineState = vi.hoisted(() => ({
+  list: null as null | (() => Promise<Record<string, unknown>>),
+  ready: { small: true, full: false },
+  stored: null as null | (() => Promise<Record<string, unknown> | null>),
+  toDownload: null as null | ((k: string) => { plain: number; wire: number; total: number }),
+  offer: null as null | ((which: string) => Record<string, unknown>),
+}))
 vi.mock('../../lib/offlineEngine', async orig => {
   const real = await orig<typeof import('../../lib/offlineEngine')>()
   const engine = {
-    list: async () => ({ files: [{ name: SEX_FILE.name, role: 'sex', bytes: SEX_FILE.bytes, sha256: SEX_FILE.sha256, parts: SEX_FILE.parts }] }),
-    ready: async () => ({ small: true, full: false }),
-    stored: async () => null,
-    toDownload: () => ({ plain: 1, wire: 1, total: 1 }),
-    offer: (which: string) => ({ state: which === 'small' ? 'current' : 'missing', plain: 1, wire: 1, total: 1, from: null, to: null, fromBytes: null, toBytes: null, notes: null }),
+    list: async () => (engineState.list ? engineState.list() : { files: [{ name: SEX_FILE.name, role: 'sex', bytes: SEX_FILE.bytes, sha256: SEX_FILE.sha256, parts: SEX_FILE.parts }] }),
+    ready: async () => ({ ...engineState.ready }),
+    stored: async () => (engineState.stored ? engineState.stored() : null),
+    toDownload: (k: string) => engineState.toDownload?.(k) ?? { plain: 1, wire: 1, total: 1 },
+    offer: (which: string) =>
+      engineState.offer?.(which) ?? { state: which === 'small' ? 'current' : 'missing', plain: 1, wire: 1, total: 1, from: null, to: null, fromBytes: null, toBytes: null, notes: null },
     sexReady: async () => false,
     sexInfo: async () => null,
     sexLoaded: () => null,
@@ -63,6 +71,11 @@ vi.mock('../../lib/offlinePhoto', async orig => {
 let unmount = () => {}
 afterEach(() => {
   unmount()
+  engineState.list = null
+  engineState.ready = { small: true, full: false }
+  engineState.stored = null
+  engineState.toDownload = null
+  engineState.offer = null
   sessionStorage.clear()
   localStorage.clear()
   vi.unstubAllGlobals()
@@ -71,7 +84,7 @@ afterEach(() => {
   locale.value = 'en'
 })
 
-async function mountWith(stored: Record<string, unknown>, { signedOut = false } = {}) {
+async function mountWith(stored: Record<string, unknown>, { signedOut = false, path = '/identificar' } = {}) {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
   vi.stubGlobal('fetch', async () => new Response('{}', { status: 404 }))
   // jsdom has no canvas: the page's small thumbnail is drawn on a stand-in
@@ -87,7 +100,7 @@ async function mountWith(stored: Record<string, unknown>, { signedOut = false } 
   session.user = signedOut ? null : ({ id: 7, username: 'lab', displayName: 'Lab', role: 'admin' } as never)
   const { default: IdentifyView } = await import('../IdentifyView.vue')
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/identificar', component: IdentifyView }, { path: '/:p(.*)', component: { template: '<div />' } }] })
-  await router.push('/identificar')
+  await router.push(path)
   const host = document.createElement('div')
   document.body.append(host)
   const app = createApp(IdentifyView)
@@ -526,5 +539,59 @@ describe('IdentifyView: the answer', () => {
     expect(second.side).toBe('East')
     expect(second.server.head).toBe('head_slot1_3bb_dist_rel_7d54b54f')
     expect(second.idVersion).toBe('head_slot1_7d54b54f.json')
+  })
+
+  it('Descargas shows installed legacy full size (~680 MB) from stored files during Option A update, offline, and legacy-only encoder update', async () => {
+    const { publicListing } = await import('../../lib/offlineEngine')
+    const legacyStoredFiles = {
+      at: '2026-11-10T00:00:00Z',
+      files: {
+        'wing_seg_s2.onnx': { etag: '"d"', bytes: 11081888, role: 'detector' },
+        'bioclip25h_visual_int8.onnx': { etag: '"e"', bytes: 637881455, role: 'encoder' },
+        'head_6fa6ab78.json': { etag: '"m"', bytes: 748736, role: 'head-meta' },
+        'head_6fa6ab78_fp16.bin': { etag: '"h"', bytes: 31430656, role: 'head' },
+      },
+    }
+    engineState.stored = async () => legacyStoredFiles
+    engineState.ready = { small: false, full: true }
+
+    // 1. Public Option A update available: installed shows 680 MB (not incoming 770 MB), update button shows 125 MB
+    engineState.list = async () => ({ files: publicListing(), source: 'public' })
+    engineState.toDownload = k => (k === 'full' ? { plain: 124885488, wire: 124885488, total: 773848831 } : { plain: 69588591, wire: 69588591, total: 69588591 })
+    engineState.offer = which =>
+      which === 'full'
+        ? { state: 'update', plain: 124885488, wire: 124885488, total: 773848831, from: null, to: 'slot1-3bb-20261204', fromBytes: 681142735, toBytes: 773848831, notes: null }
+        : { state: 'missing', plain: 69588591, wire: 69588591, total: 69588591, from: null, to: 'small-W2-20261123', fromBytes: null, toBytes: 26327311, notes: null }
+    const { host } = await mountWith({}, { signedOut: true, path: '/identificar?vista=descargas' })
+    const row = host.querySelector('[data-testid=dl-model-full]')!
+    expect(row.textContent).toContain('680 MB en el teléfono')
+    expect(row.textContent).not.toContain('770 MB en el teléfono')
+    expect(row.querySelector('[data-testid=dl-update-full]')!.textContent).toContain('Instalada: 681 MB')
+    expect(row.querySelector('[data-testid=dl-update-full]')!.textContent).toContain('Nueva: slot1-3bb-20261204, 774 MB')
+    expect(row.querySelector('[data-testid=dl-refresh-full]')!.textContent).toContain('Actualizar · 125 MB')
+    unmount()
+    document.body.innerHTML = ''
+
+    // 2. Offline (no listing): still reports installed 680 MB (not pre-listing publicSize('full') 770 MB)
+    engineState.list = async () => ({ error: 'offline' })
+    const { host: offHost } = await mountWith({}, { signedOut: true, path: '/identificar?vista=descargas' })
+    const offRow = offHost.querySelector('[data-testid=dl-model-full]')!
+    expect(offRow.textContent).toContain('680 MB en el teléfono')
+    expect(offRow.textContent).not.toContain('770 MB en el teléfono')
+    unmount()
+    document.body.innerHTML = ''
+
+    // 3. Legacy-only listing with an encoder update (offer.fromBytes is encoder-only ~638 MB): still reports installed 680 MB (not 640 MB)
+    const legacyList = publicListing().filter(f => !f.role.startsWith('dino-') && !f.role.startsWith('fusion-'))
+    engineState.list = async () => ({ files: legacyList, source: 'server' })
+    engineState.toDownload = k => (k === 'full' ? { plain: 637881455, wire: 637881455, total: 681142735 } : { plain: 69588591, wire: 69588591, total: 69588591 })
+    engineState.offer = which =>
+      which === 'full'
+        ? { state: 'update', plain: 637881455, wire: 637881455, total: 681142735, from: null, to: 'enc-2', fromBytes: 637881455, toBytes: 637881455, notes: null }
+        : { state: 'missing', plain: 69588591, wire: 69588591, total: 69588591, from: null, to: 'small-W2-20261123', fromBytes: null, toBytes: 26327311, notes: null }
+    const { host: legHost } = await mountWith({}, { signedOut: false, path: '/identificar?vista=descargas' })
+    const legRow = legHost.querySelector('[data-testid=dl-model-full]')!
+    expect(legRow.textContent).toContain('680 MB en el teléfono')
+    expect(legRow.textContent).not.toContain('640 MB en el teléfono')
   })
 })

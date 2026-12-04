@@ -108,8 +108,8 @@ export interface Stored { files: Record<string, StoredFile>; at: string }
 export const CACHE = 'ithomiini-prueba-offline'
 /**
  * The list this build asks for: the versioned one plus Slot 1 fusion support (server/offline-id.mjs LIST_CAPS,
- * LIST_CAPS_FUSION, LIST_CAPS_FUSION_V2). Servers with Option A serve `head_slot1_v3_26_mmi.onnx` + `head_slot1_v3_26_int8.json`;
- * servers with v1 only fall back cleanly to FP16 `.bin`; non-fusion / public HF listings run legacy head_6fa6ab78.
+ * LIST_CAPS_FUSION, LIST_CAPS_FUSION_V2). Servers and public HF with Option A serve `head_slot1_v3_26_mmi.onnx` +
+ * `head_slot1_v3_26_int8.json`; servers with v1 only fall back cleanly to FP16 `.bin`; non-fusion listings run legacy head_6fa6ab78.
  */
 export const LIST_PATH = 'models/list.json?caps=versions,fusion,fusion2'
 export const PART = 32 * 1024 * 1024
@@ -383,7 +383,7 @@ export function createEngine(
         }
       }
       if (fullStoredFusion(s?.files)) {
-        // Already running Slot 1 fusion while viewing an older or non-fusion listing (e.g. signed-out HF): never nag to downgrade.
+        // Already running Slot 1 fusion while viewing an older or non-fusion listing: never nag to downgrade.
         const shared: FileRole[] = ['detector', 'encoder']
         const res = offerFor(shared, s?.files ?? null, files)
         const sizes = roleSizes(shared, files, s)
