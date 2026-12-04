@@ -53,7 +53,7 @@ import { fullRolesFor, fullStoredAny, isCurrent, MODEL_ROLES, rolesStored, store
 import { appRoot } from '../lib/appRoot'
 import { locale, t, tn } from '../lib/i18n'
 import { CACHE as OFFLINE_CACHE, chooseModel, createEngine, KINDS, type Listing, type ModelFile, type Offer } from '../lib/offlineEngine'
-import { applyGeoPrior, displayHeadMeta, leafScoreStages, speciesSides, subspeciesBySpecies, sumSpecies, type FusionFeatures, type Head, type ModelKind, type Side } from '../lib/offlineId'
+import { applyGeoPrior, displayConfidence, displayHeadMeta, leafScoreStages, speciesSides, subspeciesBySpecies, sumSpecies, type DisplayConfidence, type FusionFeatures, type Head, type ModelKind, type Side } from '../lib/offlineId'
 import { readPhoto, takePhoto, type Photo } from '../lib/offlinePhoto'
 import { engineOf, epithet, genusPair, groupByGenus, headline, higherRanks, isIthomiini, percent, rank, ranksAbove, rungs, shortName, taxonOf, SSP_MIN, SSP_SHARE, subspeciesHint, THRESHOLDS, type Candidate, type Higher, type StockDetail, type Taxonomy } from '../lib/identifyResult'
 import { forHead, loadTaxonomy } from '../lib/taxonomy'
@@ -210,16 +210,21 @@ async function refresh() {
       const need = list.filter(f => roles.includes(f.role) && !isCurrent(s?.files[f.name], f))
       if (engine.offer(k, list, s).state !== 'update' || need.some(f => f.role !== 'head-meta') || sexDownload.value || download.value || engine.busy(k)) continue
       headTried = true
-      head.value = null
       await engine.download(k, list, () => {}).catch(() => null)
       ready.value = await engine.ready(list)
       s = await engine.stored()
     }
-    // A result on screen is ranked again with the new JSON.
-    if (headTried && result.value) head.value = await engine.loadHead(result.value.fusionFeatures ? 'full' : 'small').catch(() => null)
+    // A result on screen is ranked again with the matching head JSON only if the same result is still open (keep the current head on mismatch/error).
+    const shown = result.value
+    if (headTried && shown) {
+      const mine = entryLoadRun
+      const opts = shown.idVersion ? { exactHeadFile: shown.idVersion } : undefined
+      const freshHead = await engine.loadHead(shown.fusionFeatures ? 'full' : 'small', opts).catch(() => null)
+      if (freshHead && mine === entryLoadRun && result.value?.at === shown.at) head.value = freshHead
+    }
   }
-  storedHead.value = s ? (storedName(s.files, 'head-meta') ?? storedName(s.files, 'fusion-head-meta') ?? null) : null
-  storedFusionHead.value = s ? (storedName(s.files, 'fusion-head-meta') ?? null) : null
+  storedHead.value = s ? (storedName(s.files, 'head-meta') ?? storedName(s.files, 'fusion-v2-head-meta') ?? storedName(s.files, 'fusion-head-meta') ?? null) : null
+  storedFusionHead.value = s ? (storedName(s.files, 'fusion-v2-head-meta') ?? storedName(s.files, 'fusion-head-meta') ?? null) : null
   for (const k of KINDS) sizes.value[k] = files.value ? engine.toDownload(k, files.value, s) : null
   stored.value.small = rolesStored(MODEL_ROLES.small, s?.files ?? null)
   stored.value.full = fullStoredAny(s?.files)
@@ -251,7 +256,7 @@ const storedHead = ref<string | null>(null)
 const storedFusionHead = ref<string | null>(null)
 const serverHead = ref<string | null>(null)
 const listedHead = computed(() => files.value?.find(f => f.role === 'head-meta')?.name ?? null)
-const listedFusionHead = computed(() => files.value?.find(f => f.role === 'fusion-head-meta')?.name ?? null)
+const listedFusionHead = computed(() => files.value?.find(f => f.role === 'fusion-v2-head-meta')?.name ?? files.value?.find(f => f.role === 'fusion-head-meta')?.name ?? null)
 /** Whether this page opens without signal: null while it is being checked (and kept, online). */
 const pageOffline = ref<boolean | null>(null)
 
@@ -402,6 +407,8 @@ interface Result {
   feature?: Float32Array
   /** Per-branch Slot 1 embeddings (`{ bio, w1c, w1d }`) when `Más preciso` ran with the offline fusion bundle. */
   fusionFeatures?: FusionFeatures
+  /** Pre-prior display-merged leaf probabilities (cached in memory for ONNX fusion head; recomputed on revive). */
+  mergedLeafP?: Float64Array
   crop: string
   status: string
   kind?: ModelKind
@@ -470,6 +477,7 @@ function cropUrl(rgb: Uint8Array) {
  */
 let run = 0
 async function identify(photo: Photo, known?: Known) {
+  entryLoadRun++
   if (mode.value === 'online') return identifyOnline(photo, known)
   const kind = active.value
   runError.value = null
@@ -489,16 +497,17 @@ async function identify(photo: Photo, known?: Known) {
     if (mine !== run) return
     const out = phase.value
     const timing = phoneTiming(phase, out.ms)
-    head.value = engine.head(kind)
+    head.value = out.head ?? engine.head(kind)
     firstRun.value = false
     const at = new Date().toISOString()
     lastPhoto.value = { at, photo, cut: { square: out.square, status: out.status }, takenAt: known?.takenAt }
-    const usedHead = out.fusionFeatures ? (storedFusionHead.value ?? storedHead.value) : storedHead.value
+    const usedHead = out.headFile ?? (out.fusionFeatures ? (storedFusionHead.value ?? storedHead.value) : storedHead.value)
     result.value = {
       at,
       source: 'phone',
       feature: out.feature,
       ...(out.fusionFeatures ? { fusionFeatures: out.fusionFeatures } : {}),
+      ...(out.mergedLeafP ? { mergedLeafP: out.mergedLeafP } : {}),
       crop: cropUrl(out.square),
       status: out.status,
       kind,
@@ -614,6 +623,7 @@ function sideFromResult(r: Result) {
   if (side.value !== back) side.value = back
 }
 function clearResult() {
+  entryLoadRun++
   result.value = null
   lastPhoto.value = null
   sexError.value = null
@@ -700,16 +710,24 @@ const onDragLeave = (e: DragEvent) => {
 const fromServer = computed(() => (result.value?.source === 'online' && result.value.server ? serverRanking(result.value.server) : null))
 // Pre-prior display-merged leaf probabilities cached per photo so toggling «Side of the Andes» re-scores instantly
 // without re-running ONNX or the 3-branch fusion matvec. Guard against intermediate head/result mismatches during tab/history swaps.
-const mergedLeafP = computed(() =>
-  result.value?.source === 'phone' && result.value.feature && head.value && !!head.value.fusion === !!result.value.fusionFeatures
-    ? leafScoreStages(head.value, result.value.fusionFeatures ?? result.value.feature, null).mergedP
-    : null,
-)
+const mergedLeafP = computed(() => {
+  const r = result.value
+  const h = head.value
+  if (r?.source !== 'phone' || !r.feature || !h || !!h.fusion !== !!r.fusionFeatures) return null
+  if (r.mergedLeafP && r.mergedLeafP.length === h.leaf2sp.length) return r.mergedLeafP
+  if (h.fusion?.onnx) return null
+  return leafScoreStages(h, r.fusionFeatures ?? r.feature, null).mergedP
+})
 const leafP = computed(() => (mergedLeafP.value && head.value ? applyGeoPrior(mergedLeafP.value, head.value.geo, sideValue.value) : null))
 const scores = computed(() => (leafP.value && head.value ? sumSpecies(head.value, leafP.value) : null))
 const ranked = computed<{ species: Candidate[]; genus: Map<string, number>; best?: Map<string, Candidate> } | null>(() =>
   fromServer.value ? { species: fromServer.value.species, genus: fromServer.value.genus } : scores.value && head.value ? rank(scores.value, head.value.meta.species, 5) : null,
 )
+/** Post-geo_prior V3-11 smooth Beta display confidence (Slot 1 only; null for legacy/small models). */
+const dispConf = computed<DisplayConfidence | null>(() => {
+  if (fromServer.value) return fromServer.value.displayConfidence
+  return ranked.value && head.value?.betaCal ? displayConfidence(head.value, ranked.value.species[0], ranked.value.genus) : null
+})
 /** The candidates' subspecies (most probable first), by species name; empty with an older head (no names). */
 const subspecies = computed(() => {
   if (fromServer.value) return fromServer.value.ssp
@@ -726,6 +744,8 @@ const sspRest = (name: string) => (subspecies.value.get(name)?.length ?? 0) - ss
 const openSsp = ref<string | null>(null)
 const grouped = computed(() => (ranked.value ? groupByGenus(ranked.value.species, ranked.value.genus) : null))
 const top = computed(() => ranked.value?.species[0])
+/** Displayed top-1 species confidence (V3-11 Beta calibrated on Slot 1 Option A, raw simplex otherwise). */
+const headlineP = computed(() => dispConf.value?.species ?? top.value?.p ?? 0)
 /** The head's tribe and subfamily per species (lib/taxonomy.ts), loaded with the first result. */
 const taxonomy = shallowRef<Taxonomy | null>(null)
 watch(
@@ -771,7 +791,11 @@ const pairAbove = computed(() => {
  */
 const ladder = computed(() => {
   if (!ranked.value) return []
-  if (!pair.value) return rungs(said.value, top.value, ranked.value.genus)
+  if (!pair.value) {
+    const rows = rungs(said.value, top.value, ranked.value.genus)
+    const dc = dispConf.value
+    return dc ? rows.map(r => (r.kind === 'genus' ? { ...r, p: dc.genus } : r)) : rows
+  }
   const s = said.value
   return (s?.kind === 'tribe' || s?.kind === 'subfamily') && !pairAbove.value?.sure ? [{ kind: s.kind, name: s.name, p: s.p, sure: true }] : []
 })
@@ -1000,17 +1024,21 @@ function b64ToF32(b64: string): Float32Array {
 
 /** The result as kept (sessionStorage for a tab switch, the history for «Mis identificaciones»): its feature(s) as base64. */
 function serialResult(r: Result) {
+  const { mergedLeafP: _skip, ...rest } = r
   const feature = r.feature ? f32ToB64(r.feature) : undefined
   let fusionFeatures: Record<string, string> | undefined
   if (r.fusionFeatures) {
     fusionFeatures = {}
     for (const [k, v] of Object.entries(r.fusionFeatures)) if (k !== 'bio') fusionFeatures[k] = f32ToB64(v)
   }
-  return { ...r, feature, ...(fusionFeatures ? { fusionFeatures } : {}) }
+  return { ...rest, feature, ...(fusionFeatures ? { fusionFeatures } : {}) }
 }
-/** A kept result back; a phone result needs the phone's head to be ranked (null when no matching head is on the phone). */
-async function revive(v: Result & { feature?: string | Float32Array; fusionFeatures?: Record<string, string | Float32Array> }): Promise<Result | null> {
-  if (v.source === 'online') return session.user || v.visitor ? { ...v, feature: undefined, fusionFeatures: undefined } : null
+/** A kept result back; a phone result needs the matching head on the phone to be ranked (null triggers Reprocesar). */
+async function revive(
+  v: Result & { feature?: string | Float32Array; fusionFeatures?: Record<string, string | Float32Array> },
+  wantHeadFile: string | null = null,
+): Promise<{ result: Result; head?: Head } | null> {
+  if (v.source === 'online') return session.user || v.visitor ? { result: { ...v, feature: undefined, fusionFeatures: undefined, mergedLeafP: undefined } } : null
   if (!anyReady.value || typeof v.feature !== 'string') return null
   const feature = b64ToF32(v.feature)
   if (v.fusionFeatures && typeof v.fusionFeatures === 'object') {
@@ -1018,15 +1046,17 @@ async function revive(v: Result & { feature?: string | Float32Array; fusionFeatu
     for (const [k, raw] of Object.entries(v.fusionFeatures)) {
       if (typeof raw === 'string') restored[k] = b64ToF32(raw)
     }
-    const h = await engine.loadHead('full').catch(() => null)
+    const opts = wantHeadFile ? { exactHeadFile: wantHeadFile } : undefined
+    const h = await engine.loadHead('full', opts).catch(() => null)
     if (!h?.fusion) return null
-    head.value = h
-    return { ...v, source: 'phone', feature, fusionFeatures: restored }
+    const merged = h.fusion.onnx ? await engine.scoreFusion(restored, opts).catch(() => null) : undefined
+    if (h.fusion.onnx && !merged) return null
+    return { result: { ...v, source: 'phone', feature, fusionFeatures: restored, ...(merged ? { mergedLeafP: merged } : {}) }, head: h }
   }
-  const h = await engine.loadHead('small').catch(() => null)
+  const opts = wantHeadFile ? { exactHeadFile: wantHeadFile } : undefined
+  const h = await engine.loadHead('small', opts).catch(() => null)
   if (!h || h.fusion) return null
-  head.value = h
-  return { ...v, source: 'phone', feature, fusionFeatures: undefined }
+  return { result: { ...v, source: 'phone', feature, fusionFeatures: undefined, mergedLeafP: undefined }, head: h }
 }
 
 // Kept for this browser session: going to another tab and back shows the result again.
@@ -1040,24 +1070,32 @@ function keepLast() {
   }
 }
 async function restoreLast() {
+  const mine = entryLoadRun
   try {
     const raw = sessionStorage.getItem(LAST)
     if (!raw) return
     const v = JSON.parse(raw)
-    const r = await revive(v)
-    if (!r) {
+    const rec = typeof v.at === 'string' ? await (await historyStore()).get(v.at).catch(() => null) : null
+    if (mine !== entryLoadRun || result.value) return
+    const wantHead = rec?.versions?.id ?? (typeof v.idVersion === 'string' ? v.idVersion : null)
+    const revived = await revive(v, wantHead)
+    if (mine !== entryLoadRun || result.value) return
+    if (!revived) {
       // A server result of a session that ended leaves nothing of the team's.
       if (v.source === 'online') sessionStorage.removeItem(LAST)
       return
     }
+    const r = revived.result
+    if (revived.head) head.value = revived.head
     result.value = r
     if (r.source === 'online') sideFromResult(r)
     compared.value = v.compared ?? null
     pick.value = v.pick ?? null
     // Its photo, when it was kept: the sex can be estimated and sent again after a tab switch.
-    const rec = await (await historyStore()).get(r.at).catch(() => null)
     if (rec && result.value?.at === r.at) {
-      lastPhoto.value = { at: r.at, photo: await photoOf(rec), takenAt: rec.takenAt }
+      const photo = await photoOf(rec)
+      if (mine !== entryLoadRun || result.value?.at !== r.at) return
+      lastPhoto.value = { at: r.at, photo, takenAt: rec.takenAt }
       estimateSex()
     }
   } catch {
@@ -1750,7 +1788,8 @@ interface Snapshot {
 }
 function snapshot(r: Result): Snapshot {
   const here = lastPhoto.value?.at === r.at
-  return { r, top: top.value, compared: compared.value, pick: pick.value, side: sideValue.value, sex: sexSummary.value, photo: here ? lastPhoto.value!.photo.blob : null, takenAt: here ? photoTaken.value : null }
+  const shownTop = top.value ? { name: top.value.name, p: headlineP.value } : undefined
+  return { r, top: shownTop, compared: compared.value, pick: pick.value, side: sideValue.value, sex: sexSummary.value, photo: here ? lastPhoto.value!.photo.blob : null, takenAt: here ? photoTaken.value : null }
 }
 /** The result in the list and in the history (its photo, choices, sex and models), once it has a thumbnail. In turn. */
 let remembering: Promise<void> = Promise.resolve()
@@ -1807,14 +1846,18 @@ function say(text: string) {
   if (noticeTimer) clearTimeout(noticeTimer)
   noticeTimer = setTimeout(() => (notice.value = null), 4000)
 }
+let entryLoadRun = 0
 /** An item back in the panel as if its photo had just been added: its result, choices and sex; Reprocesar reads it again. */
 async function loadEntry(at: string, { rerun = false } = {}) {
   if (busy.value) return
+  const mine = ++entryLoadRun
   const rec = await (await historyStore()).get(at).catch(() => null)
+  if (mine !== entryLoadRun) return
   if (!rec) return say(t('Esta foto ya no está en el teléfono.'))
   const photo = await photoOf(rec)
   const known: Known = { takenAt: rec.takenAt, country: rec.country }
-  const kept = rerun ? null : await revive(JSON.parse(rec.result)).catch(() => null)
+  const kept = rerun ? null : await revive(JSON.parse(rec.result), rec.versions?.id ?? null).catch(() => null)
+  if (mine !== entryLoadRun) return
   if (!kept && !rerun) {
     // Its result cannot be shown here now (read by the server and signed out, or read on the phone whose model is
     // gone): never read it again by itself (online that would send it to the server). The item says why, and
@@ -1843,10 +1886,11 @@ async function loadEntry(at: string, { rerun = false } = {}) {
     return
   }
   clearResult()
+  if (kept.head) head.value = kept.head
   keptPhotos.set(at, rec.photo)
   lastPhoto.value = { at, photo, takenAt: rec.takenAt }
-  result.value = kept
-  if (kept.source === 'online') sideFromResult(kept)
+  result.value = kept.result
+  if (kept.result.source === 'online') sideFromResult(kept.result)
   compared.value = rec.compared
   pick.value = rec.pick
   addShot(at)
@@ -2110,7 +2154,7 @@ onBeforeUnmount(() => {
                 class="text-2xl leading-tight font-semibold"
                 data-testid="headline"
                 :data-top="top?.name"
-                :data-top-p="top?.p"
+                :data-top-p="top ? headlineP : undefined"
                 :data-sure="speciesSure"
                 :data-pair="pair ? pair.map(g => g.genus).join('|') : null"
               >
@@ -2119,20 +2163,22 @@ onBeforeUnmount(() => {
                     <span class="min-w-0"
                       ><span v-if="i" class="font-normal text-fg-muted">{{ `${$t('o')} ` }}</span><i>{{ g.species?.name ?? g.genus }}</i></span
                     >{{ ' ' }}<span class="shrink-0 tabular-nums text-fg-muted" :title="$t('Puntuación de la IA')"
-                      ><span class="text-sm font-normal">{{ $t('género') }}</span>{{ ' ' }}{{ percent(g.p) }}</span
+                      ><span class="text-sm font-normal">{{ $t('género') }}</span>{{ ' ' }}{{ percent(dispConf?.genera?.[g.genus] ?? g.p) }}</span
                     >{{ i ? '' : ' ' }}
                   </span>
                 </template>
                 <i v-else>{{ top?.name }}</i>
               </h1>
               <p v-if="pair" class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-fg-muted" data-testid="pair-note">
-                <span class="unsure-tag" data-testid="species-unsure">{{ $t('Incierto') }}</span>{{ ' ' }}<span>{{ $t('Cada porcentaje es el de todo el género (la suma de sus especies).') }}</span>
+                <span class="unsure-tag" data-testid="species-unsure">{{ $t('Incierto') }}</span>{{ ' '
+                }}<span>{{ dispConf ? $t('Confianza calibrada por género (las proporciones relativas aparecen en «Las más parecidas»).') : $t('Cada porcentaje es el de todo el género (la suma de sus especies).') }}</span>
               </p>
             </div>
             <div v-if="!pair" class="flex shrink-0 flex-col items-end pt-4">
               <p class="text-2xl leading-tight font-semibold tabular-nums" :class="speciesSure ? 'text-brand-text' : 'text-fg-muted'" data-testid="headline-p" :title="$t('Puntuación de la IA')">
-                {{ percent(top?.p ?? 0) }}
+                {{ percent(headlineP) }}
               </p>
+              <span v-if="dispConf" class="text-[11px] text-fg-subtle" data-testid="calibrated-label">{{ $t('confianza calibrada') }}</span>
               <span v-if="!speciesSure" class="unsure-tag mt-1" data-testid="species-unsure">{{ $t('Incierto') }}</span>
             </div>
           </div>
@@ -2142,6 +2188,7 @@ onBeforeUnmount(() => {
               <template v-if="r.kind === 'genus'">
                 <span class="w-20 shrink-0 text-fg-muted">{{ $t('Género') }}</span>
                 <i class="min-w-0 flex-1 truncate font-medium">{{ r.name }}</i>
+                <span v-if="dispConf" class="shrink-0 text-xs text-fg-subtle" data-testid="rung-genus-calibrated">{{ $t('confianza calibrada') }}</span>
               </template>
               <!-- a total over all its species: said of the photo, not of the guess above (which may lie outside it) -->
               <span v-else class="min-w-0 flex-1">{{ r.kind === 'tribe' ? $t('La foto parece de la tribu {name}', { name: r.name }) : $t('La foto parece de la subfamilia {name}', { name: r.name }) }}</span>
@@ -2235,6 +2282,7 @@ onBeforeUnmount(() => {
         <!-- The candidates, one list grouped by genus, with where the photo was taken -->
         <section v-if="grouped" data-testid="closest">
           <h2 class="mb-2 font-semibold">{{ $t('Las más parecidas') }}</h2>
+          <p v-if="dispConf" class="mb-2 -mt-1 text-xs text-fg-muted" data-testid="closest-raw-note">{{ $t('Proporciones relativas del modelo (suman 100 %); arriba se muestra la confianza calibrada.') }}</p>
           <ul class="divide-y divide-border rounded-lg border border-border bg-surface">
             <li v-for="g in grouped.groups" :key="g.genus">
               <button

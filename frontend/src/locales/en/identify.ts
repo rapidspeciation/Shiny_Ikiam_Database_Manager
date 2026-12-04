@@ -105,6 +105,11 @@ export default {
   'La foto parece de la subfamilia {name}': 'The photo looks like subfamily {name}',
   'Posible identificación': 'Possible identification',
   'Cada porcentaje es el de todo el género (la suma de sus especies).': 'Each percentage is for the whole genus (the sum of its species).',
+  'Confianza calibrada por género (las proporciones relativas aparecen en «Las más parecidas»).':
+    'Calibrated confidence per genus (relative model shares are shown under “The closest matches”).',
+  'confianza calibrada': 'calibrated confidence',
+  'Proporciones relativas del modelo (suman 100 %); arriba se muestra la confianza calibrada.':
+    'Relative model shares (sum to 100 %); calibrated confidence is shown above.',
   'Preparando el identificador… la primera foto tarda más.': 'Preparing the identifier… the first photo takes longer.',
   'puntuación de la IA, no una garantía': 'the AI’s score, not a guarantee',
   'Quitar mi elección': 'Remove my choice',

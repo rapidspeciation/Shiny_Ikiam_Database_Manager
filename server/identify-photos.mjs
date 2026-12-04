@@ -133,6 +133,26 @@ export function fieldSexBlock(fs) {
   if (!Number.isInteger(pct) || pct < 90 || pct > 99) return { ...out, status: 'cell_under_90' };
   return { ...out, pct };
 }
+/** Validate V3-11 smooth Beta display confidence block forwarded from worker.py (post-geo_prior display only). */
+export function displayConfidenceBlock(dc) {
+  if (!dc || typeof dc !== 'object') return null;
+  const prob = v => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 && n <= 1 ? Math.round(n * 1e4) / 1e4 : null;
+  };
+  const species = prob(dc.species);
+  const genus = prob(dc.genus);
+  if (species === null || genus === null) return null;
+  const genera = {};
+  if (dc.genera && typeof dc.genera === 'object' && !Array.isArray(dc.genera)) {
+    for (const [k, v] of Object.entries(dc.genera)) {
+      const p = prob(v);
+      if (k && p !== null) genera[k] = p;
+    }
+  }
+  const method = typeof dc.method === 'string' && dc.method ? dc.method : 'v3_11_beta_slot1';
+  return { species, genus, ...(Object.keys(genera).length ? { genera } : {}), method };
+}
 const bad = (status, code, message) => ({ status, body: { error: { code, message } } });
 /**
  * The photo of a request checked: { photo (its base64), side } or { error: { status, body } }. The page sends any
@@ -167,6 +187,7 @@ export async function identifyUpload({ identifier, body, scratch, sides = async 
     const species = pairs(out.species);
     const known = await sides().catch(() => null);
     const fieldSex = fieldSexBlock(out.fieldSex);
+    const displayConfidence = displayConfidenceBlock(out.displayConfidence);
     return {
       status: 200,
       body: {
@@ -184,6 +205,7 @@ export async function identifyUpload({ identifier, body, scratch, sides = async 
         prior: out.prior ?? null,
         ms: Number(out.ms) || null,
         ...(typeof out.head === 'string' && out.head ? { head: out.head } : {}),
+        ...(displayConfidence ? { displayConfidence } : {}),
         // Only when there is one (one of the general sex line's species): other answers stay as they were.
         ...(fieldSex ? { fieldSex } : {}),
       },

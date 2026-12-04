@@ -142,6 +142,18 @@ ref_p = ref_slot1_blend(zb_np, zc_np, zd_np, (0.50, 0.25, 0.25), 0.97)
 stub_p = worker._slot1_blend_probs(StubTensor(zb_np), StubTensor(zc_np), StubTensor(zd_np), (0.50, 0.25, 0.25), 0.97, StubTorch, np)
 results["blend_stub_max_diff"] = float(np.max(np.abs(stub_p - ref_p)))
 assert results["blend_stub_max_diff"] < 1e-14
+np_p = worker._slot1_blend_probs_np(zb_np, zc_np, zd_np, (0.50, 0.25, 0.25), 0.97, np)
+results["blend_np_max_diff"] = float(np.max(np.abs(np_p - ref_p)))
+assert results["blend_np_max_diff"] < 1e-14
+
+# 2b. V3-11 smooth Beta display calibration: exact formula & strict monotonicity (0.0% inversions)
+grid = np.linspace(1e-5, 1.0 - 1e-5, 500)
+for params in (worker.SLOT1_BETA_SPECIES, worker.SLOT1_BETA_GENUS):
+    ys = [worker._eval_beta_display(float(p), params) for p in grid]
+    assert all(ys[i] < ys[i + 1] for i in range(len(ys) - 1)), "Beta display calibration must be strictly increasing"
+assert abs(worker._eval_beta_display(0.50, worker.SLOT1_BETA_SPECIES) - 0.733472) < 1e-5
+assert abs(worker._eval_beta_display(0.50, worker.SLOT1_BETA_GENUS) - 0.897023) < 1e-5
+results["beta_display_cal"] = "ok"
 
 # 3. Fusion Identifier: Option 1A merges + geo prior + field_sex untouched 1024-D feat_bio + specimen() combining
 merges = leaf_merges.load_leaf_merges(worker.LEAF_MERGES, worker.HEAD_SHA256, required=True)
@@ -177,6 +189,8 @@ ident.leaves = space["leaves"]
 ident.sp_vocab = space["sp_vocab"]
 ident.sp_index = {n: i for i, n in enumerate(ident.sp_vocab)}
 ident.ge_vocab = space["ge_vocab"]
+ident.ge_index = {n: i for i, n in enumerate(ident.ge_vocab)}
+ident.beta_display_cal = (worker.SLOT1_BETA_SPECIES, worker.SLOT1_BETA_GENUS)
 ident.leaf2sp = space["leaf2sp"]
 ident.leaf2ge = space["leaf2ge"]
 ident.is_ssp = space["is_ssp"]
@@ -248,8 +262,17 @@ top_noprior = ident.tops(f1, side=None, ecuador=None)
 top_east = ident.tops(f1, side="East", ecuador=None)
 assert top_noprior["species"][0][0] == "Greta diaphanus"
 assert abs(top_noprior["species"][0][1] - 0.70) < 1e-4
+assert abs(top_noprior["displayConfidence"]["species"] - round(worker._eval_beta_display(0.70, worker.SLOT1_BETA_SPECIES), 4)) < 1e-4
+assert abs(top_noprior["displayConfidence"]["genus"] - round(worker._eval_beta_display(0.70, worker.SLOT1_BETA_GENUS), 4)) < 1e-4
+assert top_noprior["displayConfidence"]["method"] == "v3_11_beta_slot1"
+assert abs(top_noprior["displayConfidence"]["genera"]["Greta"] - round(worker._eval_beta_display(0.70, worker.SLOT1_BETA_GENUS), 4)) < 1e-4
+assert "topGenus" not in top_noprior["displayConfidence"]
 assert top_east["species"][0][0] == "Danaus plexippus"
 assert top_east["prior"] == "East"
+assert abs(top_east["displayConfidence"]["species"] - round(worker._eval_beta_display(top_east["species"][0][1], worker.SLOT1_BETA_SPECIES), 4)) < 1e-4
+assert abs(top_east["displayConfidence"]["genus"] - round(worker._eval_beta_display(top_east["genus"][0][1], worker.SLOT1_BETA_GENUS), 4)) < 1e-4
+assert abs(top_east["displayConfidence"]["genera"]["Danaus"] - round(worker._eval_beta_display(top_east["genus"][0][1], worker.SLOT1_BETA_GENUS), 4)) < 1e-4
+assert top_east["displayConfidence"]["method"] == "v3_11_beta_slot1"
 # Melinaea marsaeus mothone (0.06) + Melinaea mothone mothone (0.04) = 0.10 merged under Melinaea mothone
 sp_map_noprior = dict(top_noprior["species"])
 assert abs(sp_map_noprior["Melinaea mothone"] - 0.10) < 1e-4
@@ -397,9 +420,16 @@ if HAS_TORCH:
 
         # Install lightweight mocks for onnxruntime, v6_feature, ultralytics
         fake_ort = types.ModuleType("onnxruntime")
+        created_sessions = []
 
         class MockSO:
-            pass
+            def __init__(self):
+                self.intra_op_num_threads = None
+                self.inter_op_num_threads = None
+                self.config_entries = {}
+
+            def add_session_config_entry(self, key, val):
+                self.config_entries[key] = val
 
         class MockGraphOpt:
             ORT_ENABLE_ALL = 1
@@ -407,8 +437,13 @@ if HAS_TORCH:
         class MockSession:
             def __init__(self, path, sess_options=None, providers=None):
                 self.path = path
+                self.sess_options = sess_options
+                created_sessions.append((path, sess_options))
 
             def run(self, _out, feed):
+                if "head_slot1_v3_26_mmi" in self.path:
+                    logits = np.linspace(0.0, 1.0, n_full, dtype=np.float32)[None]
+                    return [logits, logits * 0.9, logits * 1.1]
                 if "w1c" in self.path or "w1d" in self.path:
                     return [np.ones((1, 12), dtype=np.float32)]
                 return [np.ones((1, 16), dtype=np.float32)]
@@ -436,7 +471,15 @@ if HAS_TORCH:
         fake_ultra.YOLO = lambda *a, **k: object()
 
         saved_mods = {k: sys.modules.get(k) for k in ("onnxruntime", "v6_feature", "ultralytics")}
-        saved_shas = (worker.HEAD_SHA256, worker.FUSION_HEAD_SHA256, worker.W1C_SHA256, worker.W1D_SHA256, worker.LEAF_MERGES)
+        saved_shas = (
+            worker.HEAD_SHA256,
+            worker.FUSION_HEAD_SHA256,
+            worker.FUSION_ONNX_HEAD_SHA256,
+            worker.FUSION_ONNX_META_SHA256,
+            worker.W1C_SHA256,
+            worker.W1D_SHA256,
+            worker.LEAF_MERGES,
+        )
         # Write a temp leaf_merges file matching our synthetic leg_sha
         tmp_merges = os.path.join(td, "leaf_merges_tmp.json")
         orig_doc = json.load(open(worker.LEAF_MERGES))
@@ -463,7 +506,7 @@ if HAS_TORCH:
             assert m_partial.head_id == worker.HEAD_FILE[:-3]
             err_partial = buf_err.getvalue()
             assert "incomplete" in err_partial
-            assert "Identifier loaded: head_hier_6fa6ab78 (mode=legacy, fusion_missing=w1c,w1d," in err_partial, err_partial
+            assert "Identifier loaded: head_hier_6fa6ab78 (mode=legacy, backend=legacy, allow_spinning=0, fusion_missing=w1c,w1d," in err_partial, err_partial
 
             # (b2) All 3 fusion files absent -> clean silent fallback to legacy
             os.unlink(fus_path)
@@ -492,6 +535,7 @@ if HAS_TORCH:
             open(photo_b, "wb").write(b"photo-b")
             ans = m_fus.identify(photo_a, side="East")
             assert ans["head"] == worker.FUSION_HEAD_FILE[:-3]
+            assert "displayConfidence" not in ans  # v1 .pt fallback stays raw (matches v1 phone FP16)
             assert len(ans["species"]) == 5
             spec_ans = m_fus.specimen(
                 {"photos": [{"key": "d", "path": photo_a}, {"key": "v", "path": photo_b}], "side": "East", "ecuador": True},
@@ -509,8 +553,97 @@ if HAS_TORCH:
                 tamper_err = str(e)
             assert "SHA-256 differs" in tamper_err, tamper_err
             results["init_fusion_fallback_tamper"] = "ok"
+
+            # (d) Option A ONNX INT8 head (`head_slot1_v3_26_mmi.onnx` + `head_slot1_v3_26_int8.json`):
+            #     loads with intra_op_num_threads=1 and allow_spinning="0" on all ORT sessions, identifies with Beta displayConfidence,
+            #     and fails closed on tampered ONNX SHA-256!
+            worker.W1D_SHA256 = worker._sha256_file(w1d_path)
+            off_dir = os.path.join(td, "offline")
+            os.makedirs(off_dir, exist_ok=True)
+            onnx_head_path = os.path.join(td, worker.FUSION_ONNX_HEAD_FILE)
+            onnx_meta_path = os.path.join(td, worker.FUSION_ONNX_META_FILE)
+            open(onnx_head_path, "wb").write(b"fake-onnx-mmi-head")
+            onnx_head_sha = worker._sha256_file(onnx_head_path)
+            onnx_meta_doc = {
+                "schema": worker.FUSION_ONNX_SCHEMA,
+                "head_sha256": fus_sha,
+                "compat_live_head_sha256": leg_sha,
+                "onnx_head_mmi": "head_slot1_v3_26_mmi.onnx",
+                "onnx_head_mmi_sha256": onnx_head_sha,
+                "rows": n_full,
+                "K": 1,
+                "blend_mode": "prob",
+                "T_disp": 0.97,
+                "branches": [
+                    {"name": "bio", "weight": 0.50},
+                    {"name": "w1c", "weight": 0.25},
+                    {"name": "w1d", "weight": 0.25},
+                ],
+                "leaves": full_raw_leaves,
+                "species": full_sp,
+                "leaf2sp": full_l2sp,
+                "v3_11_beta_display_cal": {
+                    "species_slot1_frozen": {"a": 0.880640, "b": 0.979115, "c": 0.944051},
+                    "genus_slot1_frozen": {"a": 1.167092, "b": 1.144634, "c": 2.180142},
+                },
+            }
+            json.dump(onnx_meta_doc, open(onnx_meta_path, "w"))
+            worker.FUSION_ONNX_HEAD_SHA256 = onnx_head_sha
+            worker.FUSION_ONNX_META_SHA256 = worker._sha256_file(onnx_meta_path)
+            created_sessions.clear()
+            m_onnx = worker.Identifier(td, "onnx/bioclip25h_visual_int8.onnx", 3)
+            assert m_onnx.fusion is True
+            assert m_onnx.fusion_backend == "onnx_int8"
+            assert m_onnx.head_id == worker.FUSION_ONNX_HEAD_ID
+            assert m_onnx.head_onnx_sess is not None
+            # Verify allow_spinning="0" on every ORT session and head_threads=1 on the ONNX head!
+            assert len(created_sessions) >= 4
+            for spath, sopt in created_sessions:
+                assert sopt.config_entries.get("session.intra_op.allow_spinning") == "0", (spath, sopt.config_entries)
+                if "head_slot1_v3_26_mmi" in spath:
+                    assert sopt.intra_op_num_threads == 1, sopt.intra_op_num_threads
+                else:
+                    assert sopt.intra_op_num_threads == 3, (spath, sopt.intra_op_num_threads)
+            ans_onnx = m_onnx.identify(photo_a, side="East")
+            assert ans_onnx["head"] == worker.FUSION_ONNX_HEAD_ID
+            assert "displayConfidence" in ans_onnx
+            assert 0.0 <= ans_onnx["displayConfidence"]["species"] <= 1.0
+            assert 0.0 <= ans_onnx["displayConfidence"]["genus"] <= 1.0
+            assert isinstance(ans_onnx["displayConfidence"].get("genera"), dict) and len(ans_onnx["displayConfidence"]["genera"]) >= 1
+            assert "topGenus" not in ans_onnx["displayConfidence"]
+            # Tampered ONNX head fails closed
+            worker.FUSION_ONNX_HEAD_SHA256 = "f" * 64
+            onnx_tamper_err = ""
+            try:
+                worker.Identifier(td, "onnx/bioclip25h_visual_int8.onnx", 3)
+            except ValueError as e:
+                onnx_tamper_err = str(e)
+            assert "SHA-256 differs" in onnx_tamper_err, onnx_tamper_err
+            # Partial ONNX head without backbones logs onnx_missing (not fusion_missing)
+            worker.FUSION_ONNX_HEAD_SHA256 = onnx_head_sha
+            os.remove(fus_path)
+            os.remove(w1c_path)
+            os.remove(w1d_path)
+            buf_err3 = io.StringIO()
+            old_err = sys.stderr
+            sys.stderr = buf_err3
+            try:
+                m_partial_onnx = worker.Identifier(td, "onnx/bioclip25h_visual_int8.onnx", 1)
+            finally:
+                sys.stderr = old_err
+            assert m_partial_onnx.fusion is False
+            assert "onnx_missing=" in buf_err3.getvalue(), buf_err3.getvalue()
+            results["init_onnx_head_and_allow_spinning"] = "ok"
         finally:
-            worker.HEAD_SHA256, worker.FUSION_HEAD_SHA256, worker.W1C_SHA256, worker.W1D_SHA256, worker.LEAF_MERGES = saved_shas
+            (
+                worker.HEAD_SHA256,
+                worker.FUSION_HEAD_SHA256,
+                worker.FUSION_ONNX_HEAD_SHA256,
+                worker.FUSION_ONNX_META_SHA256,
+                worker.W1C_SHA256,
+                worker.W1D_SHA256,
+                worker.LEAF_MERGES,
+            ) = saved_shas
             for k, v in saved_mods.items():
                 if v is None:
                     sys.modules.pop(k, None)

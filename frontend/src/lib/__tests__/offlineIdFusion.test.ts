@@ -4,11 +4,16 @@ import {
   dinoInput,
   dinoW1cInput,
   dinoW1dInput,
+  displayConfidence,
+  evalBetaDisplay,
+  fuseBranchLogits,
   LEAF_MERGES_6FA6AB78,
   leafScores,
   leafScoreStages,
   makeHead,
+  parseBetaDisplayCal,
   resizeBilinear,
+  SLOT1_BETA_DISPLAY_CAL,
   speciesTop,
   subspeciesBySpecies,
   subspeciesTop,
@@ -258,5 +263,78 @@ describe('Slot 1 offline fusion preprocessing and head math', () => {
     expect(() => makeHead({ ...baseMeta, blend_mode: 'logit' as never }, buffer)).toThrow(/blend_mode/)
     expect(() => makeHead({ ...baseMeta, weights_bytes: buffer.byteLength + 4 }, buffer)).toThrow(/wrong size/)
     expect(() => makeHead({ ...baseMeta, T_disp: 0 }, buffer)).toThrow(/T_disp/)
+  })
+
+  it('V3-11 smooth Beta display calibration is strictly monotonic, matches sealed s1701 params, and updates post-geo_prior', () => {
+    for (const params of [SLOT1_BETA_DISPLAY_CAL.species, SLOT1_BETA_DISPLAY_CAL.genus]) {
+      let prev = -1
+      for (let i = 1; i < 500; i++) {
+        const y = evalBetaDisplay(i / 500, params)
+        expect(y).toBeGreaterThan(prev)
+        prev = y
+      }
+    }
+    expect(evalBetaDisplay(0.5, SLOT1_BETA_DISPLAY_CAL.species)).toBeCloseTo(0.733472, 5)
+    expect(evalBetaDisplay(0.5, SLOT1_BETA_DISPLAY_CAL.genus)).toBeCloseTo(0.897023, 5)
+    expect(evalBetaDisplay(0.7, SLOT1_BETA_DISPLAY_CAL.species)).toBeCloseTo(0.859214, 5)
+    expect(evalBetaDisplay(0.8, SLOT1_BETA_DISPLAY_CAL.genus)).toBeCloseTo(0.977289, 5)
+    expect(parseBetaDisplayCal({ species_slot1_frozen: { a: 0.01, b: 1, c: 0 }, genus_slot1_frozen: SLOT1_BETA_DISPLAY_CAL.genus })).toBeNull()
+
+    // Schema /2 ONNX head mode (`weights: null`) + fuseBranchLogits + displayConfidence across None/East/West
+    const metaV2: HeadMeta = {
+      schema: 'ithomiini-offline-fusion-head/2',
+      slot: 'slot1',
+      head_sha256: '7d54b54f9853c9b6bd41df66138f3695190c3f47fe52880c03a031801712b6d1',
+      compat_live_head_sha256: LEAF_MERGES_6FA6AB78.head,
+      weights: 'head_slot1_v3_26_int8.bin',
+      onnx_head_mmi: 'head_slot1_v3_26_mmi.onnx',
+      v3_11_beta_display_cal: {
+        species_slot1_frozen: SLOT1_BETA_DISPLAY_CAL.species,
+        genus_slot1_frozen: SLOT1_BETA_DISPLAY_CAL.genus,
+      },
+      rows: 3,
+      K: 1,
+      blend_mode: 'prob',
+      T_disp: 0.97,
+      branches: [
+        { name: 'bio', role: 'encoder', input_size: 224, norm: 'clip', l2_normalize_input: true, weight: 0.5, arch: 'res_adapter', dim: 2, bottleneck: 1, residual_scale: 0.2, s: 25, ln_eps: 1e-5, dtype: 'float16' },
+        { name: 'w1c', role: 'dino_w1c', input_size: 224, norm: 'imagenet', l2_normalize_input: false, weight: 0.25, arch: 'res_adapter', dim: 2, bottleneck: 1, residual_scale: 0.2, s: 25, ln_eps: 1e-5, dtype: 'float16' },
+        { name: 'w1d', role: 'dino_w1d', input_size: 208, norm: 'imagenet', l2_normalize_input: false, weight: 0.25, arch: 'res_adapter', dim: 2, bottleneck: 1, residual_scale: 0.2, s: 25, ln_eps: 1e-5, dtype: 'float16' },
+      ],
+      species: ['Alpha one', 'Beta two'],
+      leaf2sp: [0, 0, 1],
+      leaves: ['Alpha one', 'Alpha one ssp', 'Beta two'],
+      is_ssp: '010',
+      geo: '77b', // Alpha East (7), Beta West (b)
+      full_photo_overrides: [],
+    }
+    const hOnnx = makeHead(metaV2, null)
+    expect(hOnnx.fusion?.onnx).toBe(true)
+    expect(hOnnx.betaCal).toEqual(SLOT1_BETA_DISPLAY_CAL)
+    expect(() => leafScoreStages(hOnnx, { bio: new Float32Array([1, 0]) })).toThrow(/ONNX/)
+
+    const logits = {
+      bio: new Float32Array([2.0, 1.0, 1.5]),
+      w1c: new Float32Array([1.8, 0.8, 1.6]),
+      w1d: new Float32Array([1.9, 0.9, 1.4]),
+    }
+    const stNone = fuseBranchLogits(hOnnx, logits, null)
+    const stEast = fuseBranchLogits(hOnnx, logits, 'East')
+    const stWest = fuseBranchLogits(hOnnx, logits, 'West')
+    expect(Array.from(applyGeoPrior(stNone.mergedP, hOnnx.geo, 'West'))).toEqual(Array.from(stWest.p))
+
+    const spEast = sumSpecies(hOnnx, stEast.p)
+    const spWest = sumSpecies(hOnnx, stWest.p)
+    const dcEast = displayConfidence(hOnnx, { name: 'Alpha one', p: spEast[0] }, new Map([['Alpha', spEast[0]], ['Beta', spEast[1]]]))
+    const dcWest = displayConfidence(hOnnx, { name: 'Beta two', p: spWest[1] }, new Map([['Beta', spWest[1]], ['Alpha', spWest[0]]]))
+    expect(dcEast).not.toBeNull()
+    expect(dcWest).not.toBeNull()
+    expect(dcEast!.species).toBeCloseTo(evalBetaDisplay(spEast[0], SLOT1_BETA_DISPLAY_CAL.species), 4)
+    expect(dcEast!.genus).toBeCloseTo(evalBetaDisplay(spEast[0], SLOT1_BETA_DISPLAY_CAL.genus), 4)
+    expect(dcEast!.genera?.Alpha).toBeCloseTo(evalBetaDisplay(spEast[0], SLOT1_BETA_DISPLAY_CAL.genus), 4)
+    expect(dcEast!.genera?.Beta).toBeCloseTo(evalBetaDisplay(spEast[1], SLOT1_BETA_DISPLAY_CAL.genus), 4)
+    expect(dcWest!.species).toBeCloseTo(evalBetaDisplay(spWest[1], SLOT1_BETA_DISPLAY_CAL.species), 4)
+    expect(dcEast!.method).toBe('v3_11_beta_slot1')
+    expect(() => makeHead(metaV2, new ArrayBuffer(8))).toThrow(/ONNX/)
   })
 })

@@ -69,9 +69,20 @@ HEAD_SHA256 = "6fa6ab78c6c3b76566a15d322061d2a5bec95c7dd705797c75c95799e1603552"
 # Its own file name (5 Nov 2026: alias recipe retrained on V5N serving crops with label fixes, WingsClassificator
 # reports/wingseg_next_20261103); head_hier_b8127dbf.pt and head_hier.pt (749fbffd, hard-linked) stay for earlier releases.
 HEAD_FILE = "head_hier_6fa6ab78.pt"
-# Slot 1 3-backbone server-only fusion (26 Nov 2026: BioCLIP 2.5-H int8 + Apache-2.0 DINOv2-S w1c + Meta DINOv3-S w1d,
-# WingsClassificator reports/bioclip_dino_fusion_step_b1_20261126). Used automatically when all three files are present
-# under --dir; otherwise falls back cleanly to HEAD_FILE (head_hier_6fa6ab78.pt).
+# Slot 1 3-backbone server fusion (BioCLIP 2.5-H int8 + Apache-2.0 DINOv2-S w1c + Meta DINOv3-S w1d):
+# Primary Option A head (4 Dec 2026): per-row symmetric INT8 prototype ONNX head (`head_slot1_v3_26_mmi.onnx`) +
+# metadata (`head_slot1_v3_26_int8.json`) with smooth Beta display calibration (V3-11, post-geo_prior display only).
+# Falls back cleanly to FP32 PyTorch head (`head_slot1_3bb_dist_rel_7d54b54f.pt`) if ONNX head files are absent,
+# and to legacy `head_hier_6fa6ab78.pt` if fusion backbones are absent.
+FUSION_ONNX_HEAD_FILE = os.path.join("offline", "head_slot1_v3_26_mmi.onnx")
+FUSION_ONNX_HEAD_SHA256 = "4c460b0ae0128763fe9841c331cc1185fee3047e302a2efb302fb6f5dfcb5a17"
+FUSION_ONNX_META_FILE = os.path.join("offline", "head_slot1_v3_26_int8.json")
+FUSION_ONNX_META_SHA256 = "29da9c797eab7fe52a1c8a11140db876f42252f7e761bd7efb64e371e5b269b4"
+FUSION_ONNX_SCHEMA = "ithomiini-offline-fusion-head/2"
+FUSION_ONNX_HEAD_ID = "head_slot1_v3_26_mmi"
+# Sealed V3-11 smooth Beta display calibration parameters (s1701 full fold-0, geo_prior OFF, strictly monotonic).
+SLOT1_BETA_SPECIES = (0.880640, 0.979115, 0.944051)
+SLOT1_BETA_GENUS = (1.167092, 1.144634, 2.180142)
 FUSION_HEAD_FILE = "head_slot1_3bb_dist_rel_7d54b54f.pt"
 FUSION_HEAD_SHA256 = "7d54b54f9853c9b6bd41df66138f3695190c3f47fe52880c03a031801712b6d1"
 FUSION_SCHEMA = "slot1_3bb_decoupled_release_bundle/1"
@@ -163,7 +174,7 @@ def _sha256_file(path):
 
 
 def _fusion_assets(root):
-    """Paths to the three server-only Slot 1 fusion artifacts and which ones are present/missing."""
+    """Paths to the three Slot 1 FP32 (.pt) fusion artifacts and which ones are present/missing."""
     assets = os.path.join(root, "app", "assets")
     items = (
         ("head", os.path.join(assets, FUSION_HEAD_FILE), FUSION_HEAD_SHA256),
@@ -173,6 +184,73 @@ def _fusion_assets(root):
     present = [name for name, path, _ in items if os.path.exists(path)]
     missing = [name for name, path, _ in items if not os.path.exists(path)]
     return items, present, missing
+
+
+def _fusion_onnx_assets(root):
+    """Paths to the four Slot 1 Option A ONNX INT8 fusion artifacts and which ones are present/missing."""
+    items = (
+        ("head_onnx", os.path.join(root, FUSION_ONNX_HEAD_FILE), FUSION_ONNX_HEAD_SHA256),
+        ("head_meta", os.path.join(root, FUSION_ONNX_META_FILE), FUSION_ONNX_META_SHA256),
+        ("w1c", os.path.join(root, W1C_ONNX), W1C_SHA256),
+        ("w1d", os.path.join(root, W1D_ONNX), W1D_SHA256),
+    )
+    present = [name for name, path, _ in items if os.path.exists(path)]
+    missing = [name for name, path, _ in items if not os.path.exists(path)]
+    return items, present, missing
+
+
+def _make_ort_options(ort, threads):
+    """ORT SessionOptions with bounded threads and spin-waiting disabled (cuts ARM latency and CPU contention)."""
+    so = ort.SessionOptions()
+    so.intra_op_num_threads = threads
+    so.inter_op_num_threads = 1
+    so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    if hasattr(so, "add_session_config_entry"):
+        so.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    return so
+
+
+def _eval_beta_display(p, params):
+    """V3-11 smooth Beta display calibration: strictly monotonic (a >= 0.05, b >= 0.05), post-geo_prior display only."""
+    a, b, c = params
+    pc = min(max(float(p), 1e-6), 1.0 - 1e-6)
+    z = a * math.log(pc) - b * math.log(1.0 - pc) + c
+    z = min(max(z, -40.0), 40.0)
+    return 1.0 / (1.0 + math.exp(-z))
+
+
+def _parse_beta_pair(obj, label):
+    if not isinstance(obj, dict):
+        raise ValueError(f"{label}: expected object")
+    a, b, c = float(obj["a"]), float(obj["b"]), float(obj["c"])
+    if not (math.isfinite(a) and math.isfinite(b) and math.isfinite(c) and a >= 0.05 and b >= 0.05):
+        raise ValueError(f"{label}: invalid Beta parameters {(a, b, c)!r}")
+    return (a, b, c)
+
+
+def _parse_beta_display_cal(meta_cal):
+    """Parse v3_11_beta_display_cal from head_slot1_v3_26_int8.json; falls back to sealed constants only when absent."""
+    if not meta_cal:
+        return (SLOT1_BETA_SPECIES, SLOT1_BETA_GENUS)
+    sp = _parse_beta_pair(meta_cal.get("species_slot1_frozen"), "v3_11_beta_display_cal.species_slot1_frozen")
+    ge = _parse_beta_pair(meta_cal.get("genus_slot1_frozen"), "v3_11_beta_display_cal.genus_slot1_frozen")
+    return (sp, ge)
+
+
+def _np_softmax_f64(logits, np):
+    x = np.asarray(logits, dtype=np.float64)
+    if x.ndim == 2:
+        x = x[0]
+    e = np.exp(x - np.max(x))
+    return e / np.sum(e)
+
+
+def _slot1_blend_probs_np(zb, zc, zd, blend_weights, t_disp, np):
+    """Exact float64 probability blend + T_disp scaling matching _slot1_blend_probs without torch overhead."""
+    wb, wc, wd = blend_weights
+    p_blend = wb * _np_softmax_f64(zb, np) + wc * _np_softmax_f64(zc, np) + wd * _np_softmax_f64(zd, np)
+    z_eff = np.log(np.maximum(p_blend, 1e-12)) / float(t_disp)
+    return _np_softmax_f64(z_eff, np)
 
 
 def _unpack_adapter_branch(b_obj, F):
@@ -222,17 +300,14 @@ class Identifier:
         class Limited(base):
             def __init__(self, path, sess_options=None, *a, **k):
                 if sess_options is None:
-                    sess_options = ort.SessionOptions()
-                    sess_options.intra_op_num_threads = threads
-                    sess_options.inter_op_num_threads = 1
+                    sess_options = _make_ort_options(ort, threads)
+                elif hasattr(sess_options, "add_session_config_entry"):
+                    sess_options.add_session_config_entry("session.intra_op.allow_spinning", "0")
                 super().__init__(path, sess_options, *a, **k)
 
         ort.InferenceSession = Limited
 
-        so = ort.SessionOptions()
-        so.intra_op_num_threads = threads
-        so.inter_op_num_threads = 1
-        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        so = _make_ort_options(ort, threads)
         self.encoder = base(os.path.join(root, encoder), so, providers=["CPUExecutionProvider"])
 
         from v6_feature import V6FeatureExtractor
@@ -245,7 +320,9 @@ class Identifier:
         gc.collect()
 
         self.fusion = False
+        self.fusion_backend = "legacy"
         self.head = None
+        self.head_onnx_sess = None
         self.hp_bio = None
         self.hp_w1c = None
         self.hp_w1d = None
@@ -253,9 +330,57 @@ class Identifier:
         self.w1d_sess = None
         self.blend_weights = (0.50, 0.25, 0.25)
         self.t_disp = 0.97
+        self.beta_display_cal = None
 
+        onnx_items, onnx_present, onnx_missing = _fusion_onnx_assets(root)
         fusion_items, fusion_present, fusion_missing = _fusion_assets(root)
-        if not fusion_missing:
+        raw_sp_vocab = None
+        raw_ge_vocab = None
+        raw_leaf2sp = None
+        raw_leaf2ge = None
+
+        if not onnx_missing:
+            onnx_paths = {}
+            for name, path, want_sha in onnx_items:
+                if _sha256_file(path) != want_sha:
+                    raise ValueError(f"{os.path.basename(path)} is not the release's fusion asset (SHA-256 differs)")
+                onnx_paths[name] = path
+            with open(onnx_paths["head_meta"], encoding="utf-8") as f:
+                meta = json.load(f)
+            if meta.get("schema") != FUSION_ONNX_SCHEMA:
+                raise ValueError(f"{os.path.basename(FUSION_ONNX_META_FILE)}: unexpected schema {meta.get('schema')!r}")
+            if meta.get("blend_mode") != "prob":
+                raise ValueError(f"{os.path.basename(FUSION_ONNX_META_FILE)}: unsupported blend_mode {meta.get('blend_mode')!r}")
+            if meta.get("onnx_head_mmi_sha256") and meta["onnx_head_mmi_sha256"] != FUSION_ONNX_HEAD_SHA256:
+                raise ValueError(f"{os.path.basename(FUSION_ONNX_META_FILE)}: onnx_head_mmi_sha256 mismatch")
+            branch_weights = {b["name"]: float(b["weight"]) for b in meta.get("branches") or []}
+            if not all(k in branch_weights for k in ("bio", "w1c", "w1d")):
+                raise ValueError(f"{os.path.basename(FUSION_ONNX_META_FILE)}: missing branch weights")
+            self.blend_weights = (branch_weights["bio"], branch_weights["w1c"], branch_weights["w1d"])
+            self.t_disp = float(meta["T_disp"])
+            if not (self.t_disp > 0):
+                raise ValueError(f"{os.path.basename(FUSION_ONNX_META_FILE)}: invalid T_disp {self.t_disp!r}")
+            self.beta_display_cal = _parse_beta_display_cal(meta.get("v3_11_beta_display_cal"))
+            raw_leaves = list(meta["leaves"])
+            raw_sp_vocab = list(meta["species"])
+            raw_leaf2sp = list(meta["leaf2sp"])
+            raw_ge_vocab = list(dict.fromkeys(sp.split()[0] for sp in raw_sp_vocab))
+            raw_ge_idx = {g: i for i, g in enumerate(raw_ge_vocab)}
+            raw_leaf2ge = [raw_ge_idx[raw_sp_vocab[int(s)].split()[0]] for s in raw_leaf2sp]
+            so_head = _make_ort_options(ort, 1)
+            self.head_onnx_sess = base(onnx_paths["head_onnx"], so_head, providers=["CPUExecutionProvider"])
+            self.w1c_sess = base(onnx_paths["w1c"], so, providers=["CPUExecutionProvider"])
+            self.w1d_sess = base(onnx_paths["w1d"], so, providers=["CPUExecutionProvider"])
+            self.fusion = True
+            self.fusion_backend = "onnx_int8"
+            self.head_id = FUSION_ONNX_HEAD_ID
+            del meta
+        elif not fusion_missing:
+            if any(k in onnx_present for k in ("head_onnx", "head_meta")):
+                print(
+                    f"Slot 1 Option A ONNX head incomplete (missing {', '.join(onnx_missing)}); falling back to {FUSION_HEAD_FILE}",
+                    file=sys.stderr,
+                )
             fusion_paths = {}
             for name, path, want_sha in fusion_items:
                 if _sha256_file(path) != want_sha:
@@ -277,15 +402,22 @@ class Identifier:
             if not (self.t_disp > 0):
                 raise ValueError(f"{FUSION_HEAD_FILE}: invalid T_disp {self.t_disp!r}")
             raw_leaves = list(ck["leaves"])
+            raw_sp_vocab = ck["rank_vocab"]["species"]
+            raw_ge_vocab = ck["rank_vocab"]["genus"]
+            raw_leaf2sp = ck["leaf2rank"]["species"]
+            raw_leaf2ge = ck["leaf2rank"]["genus"]
             self.hp_bio = _unpack_adapter_branch(ck["branches"]["bio"], F)
             self.hp_w1c = _unpack_adapter_branch(ck["branches"]["w1c"], F)
             self.hp_w1d = _unpack_adapter_branch(ck["branches"]["w1d"], F)
             self.w1c_sess = base(fusion_paths["w1c"], so, providers=["CPUExecutionProvider"])
             self.w1d_sess = base(fusion_paths["w1d"], so, providers=["CPUExecutionProvider"])
+            self.beta_display_cal = None
             self.fusion = True
+            self.fusion_backend = "torch_fp32"
             self.head_id = FUSION_HEAD_FILE[:-3]
+            del ck
         else:
-            if fusion_present:
+            if fusion_present or onnx_present:
                 print(
                     f"Slot 1 fusion assets incomplete (missing {', '.join(fusion_missing)}); falling back to {HEAD_FILE}",
                     file=sys.stderr,
@@ -310,10 +442,15 @@ class Identifier:
                     return self.s * cos
 
             raw_leaves = list(ck["leaves"])
+            raw_sp_vocab = ck["rank_vocab"]["species"]
+            raw_ge_vocab = ck["rank_vocab"]["genus"]
+            raw_leaf2sp = ck["leaf2rank"]["species"]
+            raw_leaf2ge = ck["leaf2rank"]["genus"]
             self.head = CosineHead(ck["feat_dim"], len(raw_leaves), K=ck.get("K", 1))
             self.head.load_state_dict(ck["head_state_dict"])
             self.head.eval()
             self.head_id = HEAD_FILE[:-3]
+            del ck
 
         import importlib.util
 
@@ -325,10 +462,10 @@ class Identifier:
         merges = leaf_merges.load_leaf_merges(LEAF_MERGES, HEAD_SHA256, required=True)
         space = leaf_merges.build_display_space(
             raw_leaves,
-            ck["rank_vocab"]["species"],
-            ck["rank_vocab"]["genus"],
-            ck["leaf2rank"]["species"],
-            ck["leaf2rank"]["genus"],
+            raw_sp_vocab,
+            raw_ge_vocab,
+            raw_leaf2sp,
+            raw_leaf2ge,
             merges,
             np,
             strict=True,
@@ -339,10 +476,10 @@ class Identifier:
         self.sp_vocab = space["sp_vocab"]
         self.sp_index = {n: i for i, n in enumerate(self.sp_vocab)}
         self.ge_vocab = space["ge_vocab"]
+        self.ge_index = {n: i for i, n in enumerate(self.ge_vocab)}
         self.leaf2sp = space["leaf2sp"]
         self.leaf2ge = space["leaf2ge"]
         self.is_ssp = space["is_ssp"]
-        del ck
         self.higher = load_taxonomy(TAXONOMY, self.sp_vocab, np)
 
         # The Space's geographic prior (hf-space/geo_prior.py), when its checklist is there.
@@ -372,9 +509,14 @@ class Identifier:
         self.field_sex = load_field_sex(root)
         gc.collect()
         self.load_ms = round((time.perf_counter() - t0) * 1000)
-        missing_note = f", fusion_missing={','.join(fusion_missing)}" if (not self.fusion and fusion_present) else ""
+        missing_note = ""
+        if not self.fusion:
+            if fusion_present:
+                missing_note = f", fusion_missing={','.join(fusion_missing)}"
+            elif onnx_present:
+                missing_note = f", onnx_missing={','.join(onnx_missing)}"
         print(
-            f"Identifier loaded: {self.head_id} (mode={'fusion' if self.fusion else 'legacy'}{missing_note}, loadMs={self.load_ms}, rssMb={rss_mb()})",
+            f"Identifier loaded: {self.head_id} (mode={'fusion' if self.fusion else 'legacy'}, backend={self.fusion_backend}, allow_spinning=0{missing_note}, loadMs={self.load_ms}, rssMb={rss_mb()})",
             file=sys.stderr,
         )
 
@@ -430,14 +572,28 @@ class Identifier:
         return f / np.linalg.norm(f)
 
     def _merged_probs(self, feat):
-        np, torch = self.np, self.torch
+        np = self.np
         if getattr(self, "fusion", False) and isinstance(feat, dict):
-            with torch.inference_mode():
-                zb = _fwd_adapter(self.hp_bio, feat["bio"], torch, self.F, np)
-                zc = _fwd_adapter(self.hp_w1c, feat["w1c"], torch, self.F, np)
-                zd = _fwd_adapter(self.hp_w1d, feat["w1d"], torch, self.F, np)
-                raw = _slot1_blend_probs(zb, zc, zd, self.blend_weights, self.t_disp, torch, np)
+            head_onnx = getattr(self, "head_onnx_sess", None)
+            if head_onnx is not None:
+                zb, zc, zd = head_onnx.run(
+                    ["logits_bio", "logits_w1c", "logits_w1d"],
+                    {
+                        "feat_bio": np.asarray(feat["bio"], dtype=np.float32),
+                        "feat_w1c": np.asarray(feat["w1c"], dtype=np.float32),
+                        "feat_w1d": np.asarray(feat["w1d"], dtype=np.float32),
+                    },
+                )
+                raw = _slot1_blend_probs_np(zb, zc, zd, self.blend_weights, self.t_disp, np)
+            else:
+                torch = self.torch
+                with torch.inference_mode():
+                    zb = _fwd_adapter(self.hp_bio, feat["bio"], torch, self.F, np)
+                    zc = _fwd_adapter(self.hp_w1c, feat["w1c"], torch, self.F, np)
+                    zd = _fwd_adapter(self.hp_w1d, feat["w1d"], torch, self.F, np)
+                    raw = _slot1_blend_probs(zb, zc, zd, self.blend_weights, self.t_disp, torch, np)
         else:
+            torch = self.torch
             bio_feat = feat["bio"] if isinstance(feat, dict) else feat
             with torch.no_grad():
                 logits = self.head(torch.from_numpy(bio_feat.astype(np.float32)))
@@ -468,9 +624,6 @@ class Identifier:
         np = self.np
         probs, sp, ge, prior = self._score_distributions(feat, side, ecuador, merged_probs=merged_probs)
 
-        def top_k(agg, vocab, k):
-            return [[vocab[j], round(float(agg[j]), 4)] for j in np.argsort(-agg, kind="stable")[:k]]
-
         order = np.argsort(-probs, kind="stable")
         subs = []
         for i in order:
@@ -478,13 +631,34 @@ class Identifier:
                 subs.append([self.leaves[i], round(float(probs[i]), 4)])
                 if len(subs) >= TOP:
                     break
+        sp_order = np.argsort(-sp, kind="stable")
+        ge_order = np.argsort(-ge, kind="stable")
         out = {
-            "species": top_k(sp, self.sp_vocab, TOP),
+            "species": [[self.sp_vocab[j], round(float(sp[j]), 4)] for j in sp_order[:TOP]],
             "subspecies": subs,
-            "genus": top_k(ge, self.ge_vocab, 3),
+            "genus": [[self.ge_vocab[j], round(float(ge[j]), 4)] for j in ge_order[:3]],
             "top": [self.leaves[order[0]], round(float(probs[order[0]]), 4)],
             "prior": side if prior and side in ("East", "West") else ("Ecuador" if prior else None),
         }
+        beta_cal = getattr(self, "beta_display_cal", None)
+        if beta_cal is not None and len(sp_order) > 0 and len(ge_order) > 0:
+            beta_sp, beta_ge = beta_cal
+            top_sp_idx = int(sp_order[0])
+            top_ge_idx = int(ge_order[0])
+            top_sp_genus = self.sp_vocab[top_sp_idx].split()[0]
+            ge_index = getattr(self, "ge_index", None)
+            sp_ge_idx = ge_index.get(top_sp_genus, top_ge_idx) if ge_index is not None else (
+                self.ge_vocab.index(top_sp_genus) if top_sp_genus in self.ge_vocab else top_ge_idx
+            )
+            out["displayConfidence"] = {
+                "species": round(_eval_beta_display(sp[top_sp_idx], beta_sp), 4),
+                "genus": round(_eval_beta_display(ge[sp_ge_idx], beta_ge), 4),
+                "genera": {
+                    self.ge_vocab[j]: round(_eval_beta_display(ge[j], beta_ge), 4)
+                    for j in ge_order[:3]
+                },
+                "method": "v3_11_beta_slot1",
+            }
         if higher and self.higher:
             out.update(higher_totals(sp, self.higher, np))
         return out
@@ -617,9 +791,7 @@ class SexModel:
         if fold not in self.sessions:
             import onnxruntime as ort
 
-            so = ort.SessionOptions()
-            so.intra_op_num_threads = self.threads
-            so.inter_op_num_threads = 1
+            so = _make_ort_options(ort, self.threads)
             self.sessions[fold] = [(ort.InferenceSession(p, so, providers=["CPUExecutionProvider"]), seed) for p, seed in self.files[fold]]
         return self.sessions[fold]
 

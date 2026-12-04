@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { request } from 'node:http';
 import { gunzipSync, zstdDecompressSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
-import { serveOfflineId, MODELS, FUSION_MODELS, FUSION_VERSION, FUSION_NOTES, COMPAT_MODELS, PART_BYTES, SEX, SEX_B, SEX_MANIFEST, STUDENT, STUDENT_L1, STUDENT_MANIFEST, checkPhoneManifest, checkSexManifest, contentVersion, modelsWithoutParts, phoneModels, pickEncoding, precompressParts } from '../server/offline-id.mjs';
+import { serveOfflineId, MODELS, FUSION_MODELS, FUSION_VERSION, FUSION_NOTES, FUSION_MODELS_V2, FUSION_V2_VERSION, FUSION_V2_NOTES, COMPAT_MODELS, PART_BYTES, SEX, SEX_B, SEX_MANIFEST, STUDENT, STUDENT_L1, STUDENT_MANIFEST, checkPhoneManifest, checkSexManifest, contentVersion, modelsWithoutParts, phoneModels, pickEncoding, precompressParts } from '../server/offline-id.mjs';
 
 const student = MODELS.find(m => m.role === 'student');
 const sex = MODELS.find(m => m.role === 'sex');
@@ -713,6 +713,82 @@ test('Slot 1 fusion: gated behind caps=versions,fusion, fail-closed on missing/c
     FUSION_MODELS.forEach((m, i) => {
       m.bytes = origFusion[i].bytes;
       m.sha256 = origFusion[i].sha256;
+    });
+    server.close();
+    server.closeAllConnections();
+  }
+});
+
+test('Slot 1 Option A (?caps=versions,fusion,fusion2): serves INT8 ONNX head, preserves v1 for ?caps=versions,fusion, falls back when v2 absent, precompresses shared w1c/w1d once', async () => {
+  const { port, ident, server, signIn } = await setup();
+  const p = '/prueba-offline/models';
+  const origV1 = FUSION_MODELS.map(m => ({ bytes: m.bytes, sha256: m.sha256 }));
+  const origV2 = FUSION_MODELS_V2.map(m => ({ bytes: m.bytes, sha256: m.sha256 }));
+  try {
+    signIn();
+    // Write v1 + v2 unique files and sync pinned test sizes/hashes (shared w1c/w1d share bytes/sha256 across v1 and v2).
+    const writeModel = (m, seed) => {
+      const b = Buffer.alloc(1100 + seed * 97);
+      for (let i = 0; i < b.length; i++) b[i] = ((i * (seed + 5)) % 251) & 0x7f;
+      writeFileSync(join(ident, m.path), b);
+      m.bytes = b.length;
+      m.sha256 = sha256Of(b);
+    };
+    for (let i = 0; i < FUSION_MODELS.length; i++) writeModel(FUSION_MODELS[i], i + 1);
+    FUSION_MODELS_V2[0].bytes = FUSION_MODELS[0].bytes;
+    FUSION_MODELS_V2[0].sha256 = FUSION_MODELS[0].sha256;
+    FUSION_MODELS_V2[1].bytes = FUSION_MODELS[1].bytes;
+    FUSION_MODELS_V2[1].sha256 = FUSION_MODELS[1].sha256;
+    writeModel(FUSION_MODELS_V2[2], 10);
+    writeModel(FUSION_MODELS_V2[3], 11);
+
+    // 1. Older Nov 26 tab (?caps=versions,fusion) keeps receiving v1 FP16 head!
+    const v1List = JSON.parse((await raw(port, `${p}/list.json?caps=versions,fusion`)).body);
+    assert.equal(v1List.files.find(f => f.role === 'fusion-head').name, 'head_slot1_7d54b54f_fp16.bin');
+    assert.equal(v1List.files.find(f => f.role === 'fusion-head-meta').name, 'head_slot1_7d54b54f.json');
+
+    // 2. Option A build (?caps=versions,fusion,fusion2) receives v2 INT8 ONNX head under distinct v2 roles + shared w1c/w1d!
+    const v2List = JSON.parse((await raw(port, `${p}/list.json?caps=versions,fusion,fusion2`, { 'accept-encoding': 'zstd' })).body);
+    assert.equal(v2List.files.length, MODELS.length + FUSION_MODELS_V2.length);
+    const v2Head = v2List.files.find(f => f.role === 'fusion-v2-head');
+    const v2Meta = v2List.files.find(f => f.role === 'fusion-v2-head-meta');
+    assert.equal(v2Head.name, 'head_slot1_v3_26_mmi.onnx');
+    assert.equal(v2Head.version, FUSION_V2_VERSION);
+    assert.equal(v2Meta.name, 'head_slot1_v3_26_int8.json');
+    assert.deepEqual(v2Meta.notes, FUSION_V2_NOTES);
+    assert.doesNotMatch(v2Meta.notes.es, /93[.,]4/);
+    assert.doesNotMatch(v2Meta.notes.en, /93[.,]4/);
+
+    // 3. Precompress handles shared w1c/w1d once and compresses both v1 and v2 heads!
+    await precompressParts(ident, { stamp: '20261204T060000Z' });
+    assert.deepEqual(await modelsWithoutParts(ident), []);
+    const rV2 = await raw(port, `${p}/head_slot1_v3_26_mmi.onnx?part=0`, { 'accept-encoding': 'zstd' });
+    assert.equal(rV2.status, 200);
+    assert.equal(rV2.headers['content-encoding'], 'zstd');
+    assert.deepEqual(zstdDecompressSync(rV2.body), readFileSync(join(ident, FUSION_MODELS_V2[3].path)));
+    // Older v1 head remains downloadable too.
+    assert.equal((await raw(port, `${p}/head_slot1_7d54b54f_fp16.bin?part=0`, { 'accept-encoding': 'zstd' })).status, 200);
+
+    // 4. Missing v2 ONNX head falls back cleanly to v1 for ?caps=versions,fusion,fusion2 and refuses v2 files (404).
+    const v2OnnxPath = join(ident, FUSION_MODELS_V2[3].path);
+    renameSync(v2OnnxPath, v2OnnxPath + '.away');
+    const fallbackList = JSON.parse((await raw(port, `${p}/list.json?caps=versions,fusion,fusion2`)).body);
+    assert.equal(fallbackList.files.find(f => f.role === 'fusion-head').name, 'head_slot1_7d54b54f_fp16.bin');
+    assert.equal((await raw(port, `${p}/head_slot1_v3_26_int8.json?part=0`)).status, 404);
+    assert.equal((await raw(port, `${p}/head_slot1_7d54b54f_fp16.bin?part=0`)).status, 200);
+    renameSync(v2OnnxPath + '.away', v2OnnxPath);
+
+    // 5. checkPhoneManifest rejects colliding with Option A ONNX head filename.
+    const nb = Buffer.from('x');
+    assert.match(checkPhoneManifest({ ...newManifest(nb), file: 'head_slot1_v3_26_mmi.onnx' }).why ?? '', /identifier model/);
+  } finally {
+    FUSION_MODELS.forEach((m, i) => {
+      m.bytes = origV1[i].bytes;
+      m.sha256 = origV1[i].sha256;
+    });
+    FUSION_MODELS_V2.forEach((m, i) => {
+      m.bytes = origV2[i].bytes;
+      m.sha256 = origV2[i].sha256;
     });
     server.close();
     server.closeAllConnections();

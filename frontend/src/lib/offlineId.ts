@@ -744,37 +744,62 @@ export function studentInput(rgb: Uint8Array, size = 224, out = STUDENT_SIZE): F
 export type ModelKind = 'full' | 'small'
 /**
  * `sex`: the team's experimental sex model (lib/sexModel.ts), not part of either identifier model.
- * `dino-w1c`, `dino-w1d`, `fusion-head-meta`, `fusion-head`: optional Slot 1 3-backbone fusion files for `full`.
+ * `dino-w1c`, `dino-w1d`, `fusion-head-meta`, `fusion-head`: Slot 1 v1 fusion files for `full` (kept intact on upgrade for instant rollback).
+ * `fusion-v2-head-meta`, `fusion-v2-head`: Slot 1 Option A INT8 ONNX head files for `full` (separate roles so rollback builds never read v2 bytes as FP16).
  */
-export type FileRole = 'detector' | 'encoder' | 'student' | 'head' | 'head-meta' | 'sex' | 'dino-w1c' | 'dino-w1d' | 'fusion-head' | 'fusion-head-meta'
+export type FileRole =
+  | 'detector'
+  | 'encoder'
+  | 'student'
+  | 'head'
+  | 'head-meta'
+  | 'sex'
+  | 'dino-w1c'
+  | 'dino-w1d'
+  | 'fusion-head'
+  | 'fusion-head-meta'
+  | 'fusion-v2-head'
+  | 'fusion-v2-head-meta'
 
 /** The base files each model needs: the detector and legacy head serve both, each has its own encoder. */
 export const MODEL_ROLES: Record<ModelKind, FileRole[]> = {
   full: ['detector', 'encoder', 'head-meta', 'head'],
   small: ['detector', 'student', 'head-meta', 'head'],
 }
-/** The 4 files that upgrade `full` («Más preciso») from legacy BioCLIP-only to Slot 1 3-backbone fusion. */
+/** The 4 files that upgrade `full` («Más preciso») from legacy BioCLIP-only to Slot 1 v1 3-backbone fusion. */
 export const FUSION_ROLES: FileRole[] = ['dino-w1c', 'dino-w1d', 'fusion-head-meta', 'fusion-head']
-/** All 6 roles needed to run `full` with Slot 1 3-backbone fusion (detector + shared BioCLIP encoder + 4 fusion files). */
+/** All 6 roles needed to run `full` with Slot 1 v1 3-backbone fusion. */
 export const FUSION_FULL_ROLES: FileRole[] = ['detector', 'encoder', ...FUSION_ROLES]
-/** Union of legacy and fusion roles for `full` (used when removing `full`). */
-export const ALL_FULL_ROLES: FileRole[] = [...MODEL_ROLES.full, ...FUSION_ROLES]
+/** The 4 files for Slot 1 Option A (v2 INT8 ONNX head + V3-11 Beta; distinct head roles preserve v1 for rollback). */
+export const FUSION_V2_ROLES: FileRole[] = ['dino-w1c', 'dino-w1d', 'fusion-v2-head-meta', 'fusion-v2-head']
+/** All 6 roles needed to run `full` with Slot 1 Option A (v2 INT8 ONNX head). */
+export const FUSION_V2_FULL_ROLES: FileRole[] = ['detector', 'encoder', ...FUSION_V2_ROLES]
+/** Union of legacy, fusion v1, and fusion v2 roles for `full` (used when removing `full`). */
+export const ALL_FULL_ROLES: FileRole[] = [...MODEL_ROLES.full, ...FUSION_ROLES, 'fusion-v2-head-meta', 'fusion-v2-head']
 export const ENCODER_ROLE: Record<ModelKind, FileRole> = { full: 'encoder', small: 'student' }
 export const MODEL_LABEL: Record<ModelKind, string> = { full: 'modelo completo', small: 'modelo pequeño' }
 
-/** Whether a server/public listing offers all 4 Slot 1 fusion files. */
+/** Whether a server/public listing offers all 4 Slot 1 Option A (v2 ONNX) fusion files. */
+export function hasFusionV2Listing(listed: ListedFile[] | null | undefined): boolean {
+  return !!listed && FUSION_V2_ROLES.every(r => listed.some(f => f.role === r))
+}
+/** Whether a server/public listing offers all 4 Slot 1 fusion files (Option A v2 or v1). */
 export function hasFusionListing(listed: ListedFile[] | null | undefined): boolean {
-  return !!listed && FUSION_ROLES.every(r => listed.some(f => f.role === r))
+  return hasFusionV2Listing(listed) || (!!listed && FUSION_ROLES.every(r => listed.some(f => f.role === r)))
 }
-/** The roles `full` targets against a given listing: Slot 1 fusion when offered, else legacy head_6fa6ab78. */
+/** The roles `full` targets against a given listing: Slot 1 Option A when offered, else Slot 1 v1, else legacy head_6fa6ab78. */
 export function fullRolesFor(listed: ListedFile[] | null | undefined): FileRole[] {
-  return hasFusionListing(listed) ? FUSION_FULL_ROLES : MODEL_ROLES.full
+  return hasFusionV2Listing(listed) ? FUSION_V2_FULL_ROLES : hasFusionListing(listed) ? FUSION_FULL_ROLES : MODEL_ROLES.full
 }
-/** Whether the phone has the complete 6-file Slot 1 fusion bundle stored for `full`. */
+/** Whether the phone has the complete 6-file Slot 1 Option A (v2 ONNX) bundle stored for `full`. */
+export function fullStoredFusionV2(stored: Record<string, StoredFile> | null | undefined): boolean {
+  return rolesStored(FUSION_V2_FULL_ROLES, stored ?? null)
+}
+/** Whether the phone has a complete 6-file Slot 1 fusion bundle (Option A v2 or v1) stored for `full`. */
 export function fullStoredFusion(stored: Record<string, StoredFile> | null | undefined): boolean {
-  return rolesStored(FUSION_FULL_ROLES, stored ?? null)
+  return fullStoredFusionV2(stored) || rolesStored(FUSION_FULL_ROLES, stored ?? null)
 }
-/** Whether the phone can run `full` from stored files (either Slot 1 fusion or legacy head_6fa6ab78). */
+/** Whether the phone can run `full` from stored files (Slot 1 Option A v2, Slot 1 v1, or legacy head_6fa6ab78). */
 export function fullStoredAny(stored: Record<string, StoredFile> | null | undefined): boolean {
   return fullStoredFusion(stored) || rolesStored(MODEL_ROLES.full, stored ?? null)
 }
@@ -788,6 +813,7 @@ export function roleOf(name: string, role?: string | null): FileRole {
   if (name.startsWith('bioclip')) return 'encoder'
   if (name.startsWith('w1c_')) return 'dino-w1c'
   if (name.startsWith('w1d_')) return 'dino-w1d'
+  if (name.startsWith('head_slot1_v3_26')) return name.endsWith('.json') ? 'fusion-v2-head-meta' : 'fusion-v2-head'
   if (name.startsWith('head_slot')) return name.endsWith('.json') ? 'fusion-head-meta' : 'fusion-head'
   return name.endsWith('.json') ? 'head-meta' : 'head'
 }
@@ -901,6 +927,79 @@ export function chooseModel(wanted: ModelKind | null, ready: Record<ModelKind, b
 
 // ---------------------------------------------------------------- 4. the head
 
+export interface BetaDisplayParams {
+  a: number
+  b: number
+  c: number
+}
+export interface BetaDisplayCal {
+  species: BetaDisplayParams
+  genus: BetaDisplayParams
+}
+export interface DisplayConfidence {
+  species: number
+  genus: number
+  /** Calibrated V3-11 Beta genus confidence for top genera (used by the two-genus headline). */
+  genera?: Record<string, number>
+  method: string
+}
+/** Sealed V3-11 smooth Beta display calibration parameters (s1701 full fold-0, geo_prior OFF, strictly monotonic). */
+export const SLOT1_BETA_DISPLAY_CAL: BetaDisplayCal = {
+  species: { a: 0.88064, b: 0.979115, c: 0.944051 },
+  genus: { a: 1.167092, b: 1.144634, c: 2.180142 },
+}
+
+/**
+ * V3-11 smooth Beta display calibration (strictly increasing for a >= 0.05, b >= 0.05; 0.0% inversions).
+ * Applied post-geo_prior to displayed species and genus confidence only (never alters raw sp_np or ranking order).
+ */
+export function evalBetaDisplay(p: number, params: BetaDisplayParams): number {
+  const pc = Math.min(Math.max(p, 1e-6), 1 - 1e-6)
+  const z = Math.min(Math.max(params.a * Math.log(pc) - params.b * Math.log(1 - pc) + params.c, -40), 40)
+  return 1 / (1 + Math.exp(-z))
+}
+
+function parseBetaPair(raw: unknown): BetaDisplayParams | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const a = Number(r.a), b = Number(r.b), c = Number(r.c)
+  if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isFinite(c) || a < 0.05 || b < 0.05) return null
+  return { a, b, c }
+}
+
+/** Parse `v3_11_beta_display_cal` from `head_slot1_v3_26_int8.json`; returns null when absent or invalid. */
+export function parseBetaDisplayCal(raw: unknown): BetaDisplayCal | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const species = parseBetaPair(r.species_slot1_frozen ?? r.species)
+  const genus = parseBetaPair(r.genus_slot1_frozen ?? r.genus)
+  return species && genus ? { species, genus } : null
+}
+
+/**
+ * Post-geo_prior V3-11 Beta display confidence for a ranked Slot 1 result (null for uncalibrated/legacy heads).
+ * Matches tools/identifier/worker.py tops() `displayConfidence` identically (`<= 1e-4` parity).
+ */
+export function displayConfidence(
+  head: Head | null | undefined,
+  topSpecies: { name: string; p: number } | undefined,
+  genus: Map<string, number>,
+): DisplayConfidence | null {
+  const cal = head?.betaCal
+  if (!cal || !topSpecies) return null
+  const spGenus = topSpecies.name.split(' ')[0]
+  const spGeP = genus.get(spGenus) ?? topSpecies.p
+  const topGenera = [...genus.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3)
+  const genera: Record<string, number> = {}
+  for (const [name, p] of topGenera) genera[name] = Math.round(evalBetaDisplay(p, cal.genus) * 1e4) / 1e4
+  return {
+    species: Math.round(evalBetaDisplay(topSpecies.p, cal.species) * 1e4) / 1e4,
+    genus: Math.round(evalBetaDisplay(spGeP, cal.genus) * 1e4) / 1e4,
+    genera,
+    method: 'v3_11_beta_slot1',
+  }
+}
+
 export interface FusionBranchMeta {
   name: string
   role: string
@@ -918,26 +1017,33 @@ export interface FusionBranchMeta {
   s: number
   ln_eps: number
   dtype: string
-  offsets: {
-    down_w: [number, number, number]
-    up_w: [number, number, number]
-    W: [number, number, number]
+  offsets?: {
+    down_w?: [number, number, number]
+    up_w?: [number, number, number]
+    W?: [number, number, number]
   }
-  down_b: number[]
-  up_b: number[]
-  ln_w: number[]
-  ln_b: number[]
+  down_b?: number[]
+  up_b?: number[]
+  ln_w?: number[]
+  ln_b?: number[]
 }
 
 export interface HeadMeta {
   schema: string
   head_sha256: string
-  /** Fusion head (`ithomiini-offline-fusion-head/1`): live head SHA-256 for Option 1A leaf merges & taxonomy compatibility. */
+  /** Fusion head (`ithomiini-offline-fusion-head/1` or `/2`): live head SHA-256 for Option 1A leaf merges & taxonomy compatibility. */
   compat_live_head_sha256?: string
   slot?: string
   weights: string
   weights_sha256?: string
   weights_bytes?: number
+  onnx_head_mmi?: string
+  onnx_head_mmi_sha256?: string
+  v3_11_beta_display_cal?: {
+    species_slot1_frozen?: BetaDisplayParams
+    genus_slot1_frozen?: BetaDisplayParams
+    source?: string
+  }
   rows: number
   dim?: number
   K: number
@@ -950,14 +1056,14 @@ export interface HeadMeta {
   branches?: FusionBranchMeta[]
   species: string[]
   leaf2sp: number[]
-  /** Schema 2 (ithomiini-offline-head/2) and fusion head (/1): each leaf's name, and "1" where the leaf is a subspecies (worker.py is_ssp). */
+  /** Schema 2 (ithomiini-offline-head/2) and fusion head (/1, /2): each leaf's name, and "1" where the leaf is a subspecies (worker.py is_ssp). */
   leaves?: string[]
   is_ssp?: string
   geo: string | null
   full_photo_overrides: string[]
 }
 
-/** Per-branch backbone embeddings for `ithomiini-offline-fusion-head/1` (e.g. `{ bio, w1c, w1d }`). */
+/** Per-branch backbone embeddings for `ithomiini-offline-fusion-head/1` or `/2` (e.g. `{ bio, w1c, w1d }`). */
 export type FusionFeatures = Record<string, Float32Array>
 
 export interface LoadedFusionBranch {
@@ -969,33 +1075,37 @@ export interface LoadedFusionBranch {
   s: number
   ln_eps: number
   l2NormIn: boolean
-  dw: Float32Array
-  db: Float32Array
-  uw: Float32Array
-  ub: Float32Array
-  ln_w: Float32Array
-  ln_b: Float32Array
-  W: Uint16Array
+  dw?: Float32Array
+  db?: Float32Array
+  uw?: Float32Array
+  ub?: Float32Array
+  ln_w?: Float32Array
+  ln_b?: Float32Array
+  W?: Uint16Array
 }
 
 export interface FusionHeadData {
   blendMode: 'prob'
   tDisp: number
+  /** True when logits are computed asynchronously by `head_slot1_v3_26_mmi.onnx` (offlineEngine.ts). */
+  onnx?: boolean
   branches: LoadedFusionBranch[]
 }
 
-/* Schemas read: ithomiini-offline-head/1 (no leaf names), /2 (adds leaves + is_ssp), and ithomiini-offline-fusion-head/1 (multi-backbone res_adapter fusion). */
+/* Schemas read: ithomiini-offline-head/1 (no leaf names), /2 (adds leaves + is_ssp), ithomiini-offline-fusion-head/1 (FP16 JS), and /2 (Option A INT8 ONNX). */
 
 /** Option 1A display-time 48-pair leaf merges bundled for head_hier_6fa6ab78.pt (labels_q/leaf_map.tsv). */
 export const LEAF_MERGES_6FA6AB78: { head: string; count: number; merges: Record<string, string> } = leafMerges6fa6ab78
 
 /** `rawRows`: rows in `w` (15,347); `old2new`: Option 1A projection to display leaves (15,300), or null.
  *  `ssp`: per display leaf 1 when it is a subspecies; null with a schema 1 head (a phone that kept the older file).
- *  `fusion`: populated for `ithomiini-offline-fusion-head/1`; null/undefined for single-branch legacy heads. */
+ *  `fusion`: populated for `ithomiini-offline-fusion-head/1` or `/2`; null/undefined for single-branch legacy heads.
+ *  `betaCal`: V3-11 smooth Beta display calibration parameters when bundled with the head (null for legacy/v1). */
 export interface Head {
   meta: HeadMeta
   w: Uint16Array
   fusion?: FusionHeadData | null
+  betaCal?: BetaDisplayCal | null
   rawRows: number
   old2new: Int32Array | null
   leaf2sp: Int32Array
@@ -1146,23 +1256,55 @@ function l2NormalizeF32(v: Float32Array): Float32Array {
   return out
 }
 
-export function makeHead(meta: HeadMeta, weights: ArrayBuffer, merges?: Record<string, string> | null): Head {
+export function makeHead(meta: HeadMeta, weights: ArrayBuffer | null, merges?: Record<string, string> | null): Head {
   if (meta.K !== 1) throw new Error('head: K > 1 not supported here')
-  if (meta.schema === 'ithomiini-offline-fusion-head/1') {
-    if (typeof meta.weights_bytes === 'number' && weights.byteLength !== meta.weights_bytes) throw new Error('fusion head weights: wrong size')
+  if (meta.schema === 'ithomiini-offline-fusion-head/1' || meta.schema === 'ithomiini-offline-fusion-head/2') {
     if (meta.blend_mode !== 'prob') throw new Error(`fusion head: unsupported blend_mode ${String(meta.blend_mode)}`)
     const tDisp = meta.T_disp
     if (typeof tDisp !== 'number' || !Number.isFinite(tDisp) || tDisp <= 0) throw new Error('fusion head: invalid T_disp')
     if (!Array.isArray(meta.branches) || !meta.branches.length) throw new Error('fusion head: no branches')
+    const betaCal = parseBetaDisplayCal(meta.v3_11_beta_display_cal)
+    if (meta.schema === 'ithomiini-offline-fusion-head/2') {
+      if (weights) throw new Error('fusion head v2 requires ONNX session (weights buffer not supported)')
+      // ONNX head mode (`head_slot1_v3_26_mmi.onnx`): logits come from InferenceSession, metadata handles blend/merges/geo/Beta.
+      const branches: LoadedFusionBranch[] = meta.branches.map(b => {
+        if (b.arch !== 'res_adapter') throw new Error(`fusion head: unsupported branch arch ${b.arch}`)
+        return {
+          name: b.name,
+          weight: b.weight,
+          dim: b.dim,
+          bottleneck: b.bottleneck,
+          rs: b.residual_scale,
+          s: b.s,
+          ln_eps: b.ln_eps,
+          l2NormIn: !!b.l2_normalize_input,
+        }
+      })
+      const space = buildDisplaySpace(meta, merges)
+      return {
+        meta: space.meta,
+        w: new Uint16Array(0),
+        fusion: { blendMode: meta.blend_mode, tDisp, onnx: true, branches },
+        betaCal,
+        rawRows: meta.rows,
+        old2new: space.old2new,
+        leaf2sp: space.leaf2sp,
+        geo: space.geo,
+        ssp: space.ssp,
+      }
+    }
+    if (!weights) throw new Error('fusion head weights: missing buffer')
+    if (typeof meta.weights_bytes === 'number' && weights.byteLength !== meta.weights_bytes) throw new Error('fusion head weights: wrong size')
     const tab = halfTable()
-    const viewU16 = (spec: [number, number, number], wantR: number, wantC: number, label: string): Uint16Array => {
+    const viewU16 = (spec: [number, number, number] | undefined, wantR: number, wantC: number, label: string): Uint16Array => {
+      if (!spec) throw new Error(`fusion head: missing ${label}`)
       const [off, r, c] = spec
       if (r !== wantR || c !== wantC) throw new Error(`fusion head: ${label} shape mismatch`)
       const byteLen = r * c * 2
       if (off < 0 || off % 2 !== 0 || off + byteLen > weights.byteLength) throw new Error(`fusion head: ${label} out of bounds`)
       return new Uint16Array(weights, off, r * c)
     }
-    const unpackF32 = (spec: [number, number, number], wantR: number, wantC: number, label: string): Float32Array => {
+    const unpackF32 = (spec: [number, number, number] | undefined, wantR: number, wantC: number, label: string): Float32Array => {
       const u16 = viewU16(spec, wantR, wantC, label)
       const out = new Float32Array(u16.length)
       for (let i = 0; i < u16.length; i++) out[i] = tab[u16[i]]
@@ -1170,7 +1312,7 @@ export function makeHead(meta: HeadMeta, weights: ArrayBuffer, merges?: Record<s
     }
     const branches: LoadedFusionBranch[] = meta.branches.map(b => {
       if (b.arch !== 'res_adapter') throw new Error(`fusion head: unsupported branch arch ${b.arch}`)
-      if (b.down_b.length !== b.bottleneck || b.up_b.length !== b.dim || b.ln_w.length !== b.dim || b.ln_b.length !== b.dim) {
+      if (!b.down_b || !b.up_b || !b.ln_w || !b.ln_b || b.down_b.length !== b.bottleneck || b.up_b.length !== b.dim || b.ln_w.length !== b.dim || b.ln_b.length !== b.dim) {
         throw new Error(`fusion head: branch ${b.name} vector length mismatch`)
       }
       return {
@@ -1182,21 +1324,22 @@ export function makeHead(meta: HeadMeta, weights: ArrayBuffer, merges?: Record<s
         s: b.s,
         ln_eps: b.ln_eps,
         l2NormIn: !!b.l2_normalize_input,
-        dw: unpackF32(b.offsets.down_w, b.bottleneck, b.dim, `${b.name}.down_w`),
+        dw: unpackF32(b.offsets?.down_w, b.bottleneck, b.dim, `${b.name}.down_w`),
         db: Float32Array.from(b.down_b),
-        uw: unpackF32(b.offsets.up_w, b.dim, b.bottleneck, `${b.name}.up_w`),
+        uw: unpackF32(b.offsets?.up_w, b.dim, b.bottleneck, `${b.name}.up_w`),
         ub: Float32Array.from(b.up_b),
         ln_w: Float32Array.from(b.ln_w),
         ln_b: Float32Array.from(b.ln_b),
         // Zero-copy Uint16Array view onto the fp16 buffer (keeps peak RAM minimal on phones).
-        W: viewU16(b.offsets.W, meta.rows, b.dim, `${b.name}.W`),
+        W: viewU16(b.offsets?.W, meta.rows, b.dim, `${b.name}.W`),
       }
     })
     const space = buildDisplaySpace(meta, merges)
     return {
       meta: space.meta,
       w: new Uint16Array(0),
-      fusion: { blendMode: meta.blend_mode, tDisp, branches },
+      fusion: { blendMode: meta.blend_mode, tDisp, onnx: false, branches },
+      betaCal,
       rawRows: meta.rows,
       old2new: space.old2new,
       leaf2sp: space.leaf2sp,
@@ -1205,9 +1348,9 @@ export function makeHead(meta: HeadMeta, weights: ArrayBuffer, merges?: Record<s
     }
   }
   const dim = meta.dim ?? 0
-  if (weights.byteLength !== meta.rows * dim * 2) throw new Error('head weights: wrong size')
+  if (!weights || weights.byteLength !== meta.rows * dim * 2) throw new Error('head weights: wrong size')
   const space = buildDisplaySpace(meta, merges)
-  return { meta: space.meta, w: new Uint16Array(weights), fusion: null, rawRows: meta.rows, old2new: space.old2new, leaf2sp: space.leaf2sp, geo: space.geo, ssp: space.ssp }
+  return { meta: space.meta, w: new Uint16Array(weights), fusion: null, betaCal: null, rawRows: meta.rows, old2new: space.old2new, leaf2sp: space.leaf2sp, geo: space.geo, ssp: space.ssp }
 }
 
 export type Side = 'East' | 'West' | null
@@ -1278,26 +1421,28 @@ export function applyGeoPrior(mergedP: Float64Array, geo: Uint8Array | null, sid
   return p
 }
 
-/** Single branch of `ithomiini-offline-fusion-head/1` (matching worker.py _fwd_adapter). */
+/** Single branch of `ithomiini-offline-fusion-head/1` (FP16), matching worker.py _fwd_adapter. */
 function forwardFusionBranchLogits(br: LoadedFusionBranch, rawFeat: Float32Array, nRows: number): Float64Array {
   const d = br.dim, b = br.bottleneck
   if (rawFeat.length !== d) throw new Error(`fusion branch ${br.name}: expected dim ${d}, got ${rawFeat.length}`)
+  const dw = br.dw, db = br.db, uw = br.uw, ub = br.ub, lnW = br.ln_w, lnB = br.ln_b
+  if (!dw || !db || !uw || !ub || !lnW || !lnB) throw new Error(`fusion branch ${br.name}: ONNX head must be run via fuseBranchLogits`)
   const x = br.l2NormIn ? l2NormalizeF32(rawFeat) : rawFeat
   // 1. down projection + exact GELU
   const hid = new Float32Array(b)
   for (let i = 0; i < b; i++) {
-    let s = br.db[i]
+    let s = db[i]
     const off = i * d
-    for (let j = 0; j < d; j++) s += br.dw[off + j] * x[j]
+    for (let j = 0; j < d; j++) s += dw[off + j] * x[j]
     hid[i] = geluExact(s)
   }
   // 2. up projection + residual
   const h = new Float64Array(d)
   let mean = 0
   for (let i = 0; i < d; i++) {
-    let s = br.ub[i]
+    let s = ub[i]
     const off = i * b
-    for (let j = 0; j < b; j++) s += br.uw[off + j] * hid[j]
+    for (let j = 0; j < b; j++) s += uw[off + j] * hid[j]
     const val = x[i] + br.rs * s
     h[i] = val
     mean += val
@@ -1310,15 +1455,15 @@ function forwardFusionBranchLogits(br: LoadedFusionBranch, rawFeat: Float32Array
   const z = new Float32Array(d)
   let zn = 0
   for (let i = 0; i < d; i++) {
-    z[i] = (h[i] - mean) * inv * br.ln_w[i] + br.ln_b[i]
+    z[i] = (h[i] - mean) * inv * lnW[i] + lnB[i]
     zn += z[i] * z[i]
   }
   zn = Math.sqrt(zn) || 1
   for (let i = 0; i < d; i++) z[i] /= zn
-  // 4. Cosine prototypes (fp16 LUT)
-  const tab = halfTable()
-  const W = br.W
+  // 4. Cosine prototypes (FP16 LUT)
   const logits = new Float64Array(nRows)
+  const tab = halfTable()
+  const W = br.W!
   for (let r = 0; r < nRows; r++) {
     let s = 0
     const o = r * d
@@ -1329,9 +1474,46 @@ function forwardFusionBranchLogits(br: LoadedFusionBranch, rawFeat: Float32Array
 }
 
 /**
+ * Blend pre-computed per-branch logits (from `head_slot1_v3_26_mmi.onnx` or JS branch forward) into
+ * raw softmax (`rawP`), Option 1A display-merged (`mergedP`), and post-geo_prior (`p`) leaf probabilities.
+ */
+export function fuseBranchLogits(
+  head: Head,
+  logitsByBranch: Record<string, ArrayLike<number>>,
+  side: Side = null,
+): { rawP: Float64Array; mergedP: Float64Array; p: Float64Array } {
+  const { fusion, geo, rawRows, old2new, leaf2sp } = head
+  if (!fusion) throw new Error('fuseBranchLogits requires a fusion head')
+  const n = rawRows
+  const invT = 1 / fusion.tDisp
+  const pMix = new Float64Array(n)
+  for (const br of fusion.branches) {
+    const lg = logitsByBranch[br.name]
+    if (!lg || lg.length !== n) throw new Error(`fusion head: missing or wrong-length logits for branch "${br.name}"`)
+    const buf = new Float64Array(n)
+    for (let i = 0; i < n; i++) buf[i] = lg[i]
+    const p = softmaxInPlace(buf)
+    const bw = br.weight
+    for (let i = 0; i < n; i++) pMix[i] += bw * p[i]
+  }
+  const zEff = new Float64Array(n)
+  for (let i = 0; i < n; i++) zEff[i] = Math.log(Math.max(pMix[i], 1e-12)) * invT
+  const rawP = softmaxInPlace(zEff)
+  let mergedP: Float64Array
+  if (old2new) {
+    mergedP = new Float64Array(leaf2sp.length)
+    for (let r = 0; r < n; r++) mergedP[old2new[r]] += rawP[r]
+  } else {
+    mergedP = rawP
+  }
+  const p = applyGeoPrior(mergedP, geo, side)
+  return { rawP, mergedP, p }
+}
+
+/**
  * Every leaf's probability stages (worker.py tops): raw softmax (`rawP`), display-merged (`mergedP`, Option 1A),
  * and post-prior normalized (`p`, when a side of the Andes is given).
- * Supports both legacy single-branch heads (`Float32Array`) and `ithomiini-offline-fusion-head/1` (`FusionFeatures`).
+ * Supports legacy single-branch heads (`Float32Array`) and JS fusion v1 heads (`ithomiini-offline-fusion-head/1`).
  */
 export function leafScoreStages(
   head: Head,
@@ -1340,55 +1522,49 @@ export function leafScoreStages(
 ): { rawP: Float64Array; mergedP: Float64Array; p: Float64Array } {
   const { meta, w, fusion, geo, rawRows, old2new, leaf2sp } = head
   const n = rawRows
-  let rawP: Float64Array
   if (fusion) {
+    if (fusion.onnx) throw new Error('ONNX fusion head must be scored via engine.scoreFusion / fuseBranchLogits')
     if (feature instanceof Float32Array) throw new Error('fusion head requires per-branch features')
-    const invT = 1 / fusion.tDisp
-    const pMix = new Float64Array(n)
+    const logitsByBranch: Record<string, Float64Array> = {}
     for (const br of fusion.branches) {
       const bf = feature[br.name]
       if (!bf) throw new Error(`fusion head: missing feature for branch "${br.name}"`)
-      const p = softmaxInPlace(forwardFusionBranchLogits(br, bf, n))
-      const bw = br.weight
-      for (let i = 0; i < n; i++) pMix[i] += bw * p[i]
+      logitsByBranch[br.name] = forwardFusionBranchLogits(br, bf, n)
     }
-    const zEff = new Float64Array(n)
-    for (let i = 0; i < n; i++) zEff[i] = Math.log(Math.max(pMix[i], 1e-12)) * invT
-    rawP = softmaxInPlace(zEff)
-  } else {
-    const vec = feature instanceof Float32Array ? feature : feature.bio
-    const d = meta.dim!, lnEps = meta.ln_eps!, lnW = meta.ln_w!, lnB = meta.ln_b!, scale = meta.s!
-    let norm = 0
-    for (let i = 0; i < d; i++) norm += vec[i] * vec[i]
-    norm = Math.sqrt(norm) || 1
-    const f = new Float64Array(d)
-    let mean = 0
-    for (let i = 0; i < d; i++) { f[i] = vec[i] / norm; mean += f[i] }
-    mean /= d
-    let v = 0
-    for (let i = 0; i < d; i++) v += (f[i] - mean) ** 2
-    const inv = 1 / Math.sqrt(v / d + lnEps)
-    const x = new Float32Array(d)
-    let xn = 0
-    for (let i = 0; i < d; i++) { x[i] = (f[i] - mean) * inv * lnW[i] + lnB[i]; xn += x[i] * x[i] }
-    xn = Math.sqrt(xn) || 1
-    for (let i = 0; i < d; i++) x[i] /= xn
-    const tab = halfTable()
-    const logits = new Float64Array(n)
-    let max = -Infinity
-    for (let r = 0; r < n; r++) {
-      let s = 0
-      const o = r * d
-      for (let i = 0; i < d; i++) s += tab[w[o + i]] * x[i]
-      const c = Math.min(Math.max(s, -1 + 1e-6), 1 - 1e-6) * scale
-      logits[r] = c
-      if (c > max) max = c
-    }
-    let total = 0
-    for (let r = 0; r < n; r++) { logits[r] = Math.exp(logits[r] - max); total += logits[r] }
-    rawP = logits
-    for (let r = 0; r < n; r++) rawP[r] /= total
+    return fuseBranchLogits(head, logitsByBranch, side)
   }
+  const vec = feature instanceof Float32Array ? feature : feature.bio
+  const d = meta.dim!, lnEps = meta.ln_eps!, lnW = meta.ln_w!, lnB = meta.ln_b!, scale = meta.s!
+  let norm = 0
+  for (let i = 0; i < d; i++) norm += vec[i] * vec[i]
+  norm = Math.sqrt(norm) || 1
+  const f = new Float64Array(d)
+  let mean = 0
+  for (let i = 0; i < d; i++) { f[i] = vec[i] / norm; mean += f[i] }
+  mean /= d
+  let v = 0
+  for (let i = 0; i < d; i++) v += (f[i] - mean) ** 2
+  const inv = 1 / Math.sqrt(v / d + lnEps)
+  const x = new Float32Array(d)
+  let xn = 0
+  for (let i = 0; i < d; i++) { x[i] = (f[i] - mean) * inv * lnW[i] + lnB[i]; xn += x[i] * x[i] }
+  xn = Math.sqrt(xn) || 1
+  for (let i = 0; i < d; i++) x[i] /= xn
+  const tab = halfTable()
+  const logits = new Float64Array(n)
+  let max = -Infinity
+  for (let r = 0; r < n; r++) {
+    let s = 0
+    const o = r * d
+    for (let i = 0; i < d; i++) s += tab[w[o + i]] * x[i]
+    const c = Math.min(Math.max(s, -1 + 1e-6), 1 - 1e-6) * scale
+    logits[r] = c
+    if (c > max) max = c
+  }
+  let total = 0
+  for (let r = 0; r < n; r++) { logits[r] = Math.exp(logits[r] - max); total += logits[r] }
+  const rawP = logits
+  for (let r = 0; r < n; r++) rawP[r] /= total
   // Option 1A display-time leaf probability sum BEFORE geographic prior and rank roll-up.
   let mergedP: Float64Array
   if (old2new) {

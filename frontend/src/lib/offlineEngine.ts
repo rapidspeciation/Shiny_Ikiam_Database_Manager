@@ -23,9 +23,15 @@ import {
   fullRolesFor,
   fullStoredAny,
   fullStoredFusion,
+  fullStoredFusionV2,
+  fuseBranchLogits,
   FUSION_FULL_ROLES,
   FUSION_ROLES,
+  FUSION_V2_FULL_ROLES,
+  FUSION_V2_ROLES,
   hasFusionListing,
+  hasFusionV2Listing,
+  leafScoreStages,
   letterboxCrop,
   makeHead,
   MODEL_ROLES,
@@ -102,10 +108,10 @@ export interface Stored { files: Record<string, StoredFile>; at: string }
 export const CACHE = 'ithomiini-prueba-offline'
 /**
  * The list this build asks for: the versioned one plus Slot 1 fusion support (server/offline-id.mjs LIST_CAPS,
- * LIST_CAPS_FUSION). Servers without fusion (or public Hugging Face listings) omit the 4 fusion roles and this build
- * transparently runs legacy head_6fa6ab78.
+ * LIST_CAPS_FUSION, LIST_CAPS_FUSION_V2). Servers with Option A serve `head_slot1_v3_26_mmi.onnx` + `head_slot1_v3_26_int8.json`;
+ * servers with v1 only fall back cleanly to FP16 `.bin`; non-fusion / public HF listings run legacy head_6fa6ab78.
  */
-export const LIST_PATH = 'models/list.json?caps=versions,fusion'
+export const LIST_PATH = 'models/list.json?caps=versions,fusion,fusion2'
 export const PART = 32 * 1024 * 1024
 /**
  * A part comes in pieces of this size, each kept on the phone as it arrives (pieceKey), so a download cut off by a
@@ -161,10 +167,13 @@ async function sha256Hex(data: BufferSource): Promise<string> {
   return [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map(b => b.toString(16).padStart(2, '0')).join('')
 }
 
-/** What a photo gave: the feature for the head (1024-D BioCLIP/student), optional Slot 1 fusion branch features, the 224 px RGB square and how it was cut. */
+/** What a photo gave: the feature for the head (1024-D BioCLIP/student), optional Slot 1 fusion branch features and pre-prior display-merged leaf probabilities, the 224 px RGB square and how it was cut. */
 export interface RunResult {
   feature: Float32Array
   fusionFeatures?: FusionFeatures
+  mergedLeafP?: Float64Array
+  head?: Head
+  headFile?: string
   square: Uint8Array
   status: 'success' | 'centre_crop_fallback' | string
   ms: number
@@ -225,8 +234,10 @@ export interface Engine {
    * model): a photo whose phase saw it move had to load (lib/identifyTiming.ts timed), whatever the durations. */
   loadGeneration(): number
   run(photo: Photo, kind: ModelKind): Promise<RunResult>
+  /** Score Slot 1 fusion branch features into pre-prior display-merged leaf probabilities (works for both ONNX INT8 v2 and FP16 v1 heads). */
+  scoreFusion(features: FusionFeatures, opts?: { exactHeadFile?: string | null }): Promise<Float64Array>
   head(kind?: ModelKind): Head | null
-  loadHead(kind?: ModelKind): Promise<Head>
+  loadHead(kind?: ModelKind, opts?: { exactHeadFile?: string | null }): Promise<Head>
   stock(): Promise<{ stock: FrozenStock; asOf: string } | null>
   refreshStock(): Promise<void>
   /** Removes the team's inventory kept on this phone (someone without an account is using it). */
@@ -290,10 +301,11 @@ export function createEngine(
     return { full: fullStoredAny(s?.files), small: rolesStored(MODEL_ROLES.small, s?.files ?? null) }
   }
 
-  /** Target roles for `kind` against `files` and `s` (preserves an already-installed Slot 1 fusion bundle on non-fusion listings). */
+  /** Target roles for `kind` against `files` and `s` (preserves an already-installed Slot 1 fusion bundle on older/non-fusion listings). */
   function targetRoles(kind: ModelKind, files: ModelFile[] | null, s: Stored | null): FileRole[] {
     if (kind === 'small') return MODEL_ROLES.small
-    if (hasFusionListing(files)) return FUSION_FULL_ROLES
+    if (hasFusionV2Listing(files)) return FUSION_V2_FULL_ROLES
+    if (hasFusionListing(files)) return fullStoredFusionV2(s?.files) ? ['detector', 'encoder'] : FUSION_FULL_ROLES
     if (fullStoredFusion(s?.files)) return ['detector', 'encoder']
     return MODEL_ROLES.full
   }
@@ -305,9 +317,9 @@ export function createEngine(
     }, 0)
 
   function toDownload(kind: ModelKind, files: ModelFile[], s: Stored | null) {
-    if (kind === 'full' && !hasFusionListing(files) && fullStoredFusion(s?.files)) {
+    if (kind === 'full' && fullStoredFusion(s?.files) && (!hasFusionListing(files) || (!hasFusionV2Listing(files) && fullStoredFusionV2(s?.files)))) {
       const shared = roleSizes(['detector', 'encoder'], files, s)
-      return { plain: shared.plain, wire: shared.wire, total: storedBytesOf(s, FUSION_FULL_ROLES) }
+      return { plain: shared.plain, wire: shared.wire, total: storedBytesOf(s, fullStoredFusionV2(s?.files) ? FUSION_V2_FULL_ROLES : FUSION_FULL_ROLES) }
     }
     return roleSizes(kind === 'full' ? fullRolesFor(files) : MODEL_ROLES.small, files, s)
   }
@@ -324,7 +336,31 @@ export function createEngine(
 
   function offer(which: ModelKind | 'sex', files: ModelFile[], s: Stored | null): Offer {
     if (which === 'full') {
-      if (hasFusionListing(files)) {
+      if (hasFusionV2Listing(files)) {
+        const res = offerFor(FUSION_V2_FULL_ROLES, s?.files ?? null, files)
+        // A phone with v1 fusion or legacy «Más preciso» gets a seamless delta update (~32 MB from v1, no BioCLIP/DINO re-download).
+        const state = res.state === 'missing' && fullStoredAny(s?.files) ? 'update' : res.state
+        const mainListed = files.find(f => f.role === 'fusion-v2-head-meta')
+        const haveMeta = s && (storedName(s.files, 'fusion-v2-head-meta') ?? storedName(s.files, 'fusion-head-meta'))
+        const sizes = roleSizes(FUSION_V2_FULL_ROLES, files, s)
+        const fromBytes = fullStoredFusionV2(s?.files)
+          ? storedBytesOf(s, FUSION_V2_FULL_ROLES)
+          : rolesStored(FUSION_FULL_ROLES, s?.files ?? null)
+            ? storedBytesOf(s, FUSION_FULL_ROLES)
+            : rolesStored(MODEL_ROLES.full, s?.files ?? null)
+              ? storedBytesOf(s, MODEL_ROLES.full)
+              : null
+        return {
+          state,
+          ...sizes,
+          from: haveMeta ? (s.files[haveMeta].version ?? null) : null,
+          to: mainListed?.version ?? null,
+          fromBytes,
+          toBytes: sizes.total,
+          notes: mainListed?.notes ?? null,
+        }
+      }
+      if (hasFusionListing(files) && !fullStoredFusionV2(s?.files)) {
         const res = offerFor(FUSION_FULL_ROLES, s?.files ?? null, files)
         // A phone that already has legacy «Más preciso» gets a seamless delta update (no re-download of BioCLIP 638 MB).
         const state = res.state === 'missing' && rolesStored(MODEL_ROLES.full, s?.files ?? null) ? 'update' : res.state
@@ -347,13 +383,13 @@ export function createEngine(
         }
       }
       if (fullStoredFusion(s?.files)) {
-        // Already running Slot 1 fusion while viewing a non-fusion listing (e.g. signed-out HF): never nag to downgrade.
+        // Already running Slot 1 fusion while viewing an older or non-fusion listing (e.g. signed-out HF): never nag to downgrade.
         const shared: FileRole[] = ['detector', 'encoder']
         const res = offerFor(shared, s?.files ?? null, files)
         const sizes = roleSizes(shared, files, s)
-        const haveMeta = s && storedName(s.files, 'fusion-head-meta')
+        const haveMeta = s && (storedName(s.files, 'fusion-v2-head-meta') ?? storedName(s.files, 'fusion-head-meta'))
         const ver = haveMeta ? (s.files[haveMeta].version ?? null) : null
-        const total = storedBytesOf(s, FUSION_FULL_ROLES)
+        const total = storedBytesOf(s, fullStoredFusionV2(s?.files) ? FUSION_V2_FULL_ROLES : FUSION_FULL_ROLES)
         return {
           state: res.state === 'none' ? 'current' : res.state,
           plain: sizes.plain,
@@ -528,14 +564,29 @@ export function createEngine(
       dinoW1d = null
     }
     if (roles.includes('head') || roles.includes('head-meta')) {
+      headEpoch.legacy++
+      headLoads.delete('legacy')
       if (lastHeadLoaded === legacyHeadLoaded) lastHeadLoaded = null
       legacyHeadLoaded = null
+      legacyHeadFile = null
     }
     if (roles.includes('fusion-head') || roles.includes('fusion-head-meta')) {
-      if (lastHeadLoaded === fusionHeadLoaded) lastHeadLoaded = null
-      fusionHeadLoaded = null
+      headEpoch.v1++
+      headLoads.delete('v1')
+      if (lastHeadLoaded === fusionV1HeadLoaded) lastHeadLoaded = null
+      fusionV1HeadLoaded = null
+      fusionV1HeadFile = null
     }
-    if (roles.some(r => r === 'encoder' || r === 'head' || r === 'head-meta' || FUSION_ROLES.includes(r))) {
+    if (roles.includes('fusion-v2-head') || roles.includes('fusion-v2-head-meta')) {
+      headEpoch.v2++
+      headLoads.delete('v2')
+      retire(fusionHeadSession)
+      fusionHeadSession = null
+      if (lastHeadLoaded === fusionV2HeadLoaded) lastHeadLoaded = null
+      fusionV2HeadLoaded = null
+      fusionV2HeadFile = null
+    }
+    if (roles.some(r => r === 'encoder' || r === 'head' || r === 'head-meta' || FUSION_ROLES.includes(r) || FUSION_V2_ROLES.includes(r))) {
       fullLoadedFusion = null
     }
     if (roles.includes('sex')) {
@@ -893,9 +944,18 @@ export function createEngine(
   /** Optional Slot 1 3-backbone fusion sessions (loaded only when `full` has the 4 fusion files stored). */
   let dinoW1c: Ort.InferenceSession | null = null
   let dinoW1d: Ort.InferenceSession | null = null
+  let fusionHeadSession: Ort.InferenceSession | null = null
   let legacyHeadLoaded: Head | null = null
-  let fusionHeadLoaded: Head | null = null
+  let legacyHeadFile: string | null = null
+  let fusionV1HeadLoaded: Head | null = null
+  let fusionV1HeadFile: string | null = null
+  let fusionV2HeadLoaded: Head | null = null
+  let fusionV2HeadFile: string | null = null
   let lastHeadLoaded: Head | null = null
+  /** Per-slot monotonic epochs incremented on head invalidation/removal so stale in-flight head loads release and discard without cancelling unrelated slots. */
+  const headEpoch = { legacy: 0, v1: 0, v2: 0 }
+  const headLoads = new Map<'legacy' | 'v1' | 'v2', Promise<Head>>()
+  const activeFusionHead = () => fusionV2HeadLoaded ?? fusionV1HeadLoaded
   /** Whether the currently loaded `full` sessions are Slot 1 fusion (true), legacy (false), or not yet loaded (null). */
   let fullLoadedFusion: boolean | null = null
 
@@ -980,43 +1040,105 @@ export function createEngine(
   }
 
   /**
-   * The head alone (~30 MB legacy, ~59 MB Slot 1 fusion): enough to rank a feature again, e.g. a result restored after
-   * another tab. With `kind === 'small'`, loads the legacy head; with `kind === 'full'`, loads the Slot 1 fusion head
-   * when stored else the legacy head; with no argument, returns an already-loaded head from memory first, otherwise
-   * loads whichever head is stored (legacy first, then fusion).
+   * The head alone (~30 MB legacy, ~35 MB Slot 1 Option A ONNX, ~59 MB Slot 1 v1 FP16): enough to rank a feature
+   * again, e.g. a result restored after another tab or from history. Deduplicates concurrent loads per head slot
+   * and releases any ONNX session whose head was invalidated mid-load. Pass `opts.exactHeadFile` to load a
+   * specific stored head version (throws `'head-version-missing'` if that head is not stored).
    */
-  async function loadHead(kind?: ModelKind): Promise<Head> {
-    if (!kind) {
-      const inMem = lastHeadLoaded ?? fusionHeadLoaded ?? legacyHeadLoaded
+  async function loadHead(kind?: ModelKind, opts?: { exactHeadFile?: string | null }): Promise<Head> {
+    const exact = opts?.exactHeadFile ?? null
+    if (!kind && !exact) {
+      const inMem = lastHeadLoaded ?? activeFusionHead() ?? legacyHeadLoaded
       if (inMem) return inMem
     }
     const s = await stored()
     if (!s) throw new Error('not-downloaded')
-    const hasFusion = storedName(s.files, 'fusion-head-meta') != null && storedName(s.files, 'fusion-head') != null
-    const hasLegacy = storedName(s.files, 'head-meta') != null && storedName(s.files, 'head') != null
-    const wantFusion = kind === 'full' ? hasFusion : kind === 'small' ? false : !hasLegacy && hasFusion
-    if (wantFusion) {
-      if (fusionHeadLoaded) return (lastHeadLoaded = fusionHeadLoaded)
-      const metaName = storedName(s.files, 'fusion-head-meta')
-      const binName = storedName(s.files, 'fusion-head')
-      if (!metaName || !binName) throw new Error('not-downloaded')
-      const meta = JSON.parse(new TextDecoder().decode(await readModel(metaName))) as HeadMeta
-      const w = await readModel(binName)
-      fusionHeadLoaded = makeHead(meta, w.buffer as ArrayBuffer)
-      lastHeadLoaded = fusionHeadLoaded
-      generation++
-      return fusionHeadLoaded
+    const v2Meta = storedName(s.files, 'fusion-v2-head-meta')
+    const v2Bin = storedName(s.files, 'fusion-v2-head')
+    const v1Meta = storedName(s.files, 'fusion-head-meta')
+    const v1Bin = storedName(s.files, 'fusion-head')
+    const legMeta = storedName(s.files, 'head-meta')
+    const legBin = storedName(s.files, 'head')
+    const hasV2 = v2Meta != null && v2Bin != null
+    const hasV1 = v1Meta != null && v1Bin != null
+    const hasLegacy = legMeta != null && legBin != null
+
+    let slot: 'legacy' | 'v1' | 'v2'
+    if (exact) {
+      // Current build bundles Option 1A merges on head_6fa6ab78.json, so its release token is head_6fa6ab78.json+merges48 (not legacy unmerged head_6fa6ab78.json).
+      const matchLegacy = legMeta != null && (legMeta === 'head_6fa6ab78.json' ? exact === 'head_6fa6ab78.json+merges48' : exact === legMeta)
+      if (hasV2 && exact === v2Meta) slot = 'v2'
+      else if (hasV1 && exact === v1Meta) slot = 'v1'
+      else if (hasLegacy && matchLegacy) slot = 'legacy'
+      else throw new Error('head-version-missing')
+    } else if (kind === 'full') {
+      slot = hasV2 ? 'v2' : hasV1 ? 'v1' : 'legacy'
+    } else if (kind === 'small') {
+      slot = 'legacy'
+    } else {
+      slot = hasLegacy ? 'legacy' : hasV2 ? 'v2' : 'v1'
     }
-    if (legacyHeadLoaded) return (lastHeadLoaded = legacyHeadLoaded)
-    const metaName = storedName(s.files, 'head-meta')
-    const binName = storedName(s.files, 'head')
-    if (!metaName || !binName) throw new Error('not-downloaded')
-    const meta = JSON.parse(new TextDecoder().decode(await readModel(metaName))) as HeadMeta
-    const w = await readModel(binName)
-    legacyHeadLoaded = makeHead(meta, w.buffer as ArrayBuffer)
-    lastHeadLoaded = legacyHeadLoaded
-    generation++
-    return legacyHeadLoaded
+
+    if (slot === 'v2' && fusionV2HeadLoaded && fusionHeadSession) return (lastHeadLoaded = fusionV2HeadLoaded)
+    if (slot === 'v1' && fusionV1HeadLoaded) return (lastHeadLoaded = fusionV1HeadLoaded)
+    if (slot === 'legacy' && legacyHeadLoaded) return (lastHeadLoaded = legacyHeadLoaded)
+
+    const existing = headLoads.get(slot)
+    if (existing) return existing
+
+    const epoch = headEpoch[slot]
+    let wrapped!: Promise<Head>
+    wrapped = (async (): Promise<Head> => {
+      if (slot === 'v2') {
+        if (!v2Meta || !v2Bin) throw new Error('not-downloaded')
+        const meta = JSON.parse(new TextDecoder().decode(await readModel(v2Meta))) as HeadMeta
+        const parsed = makeHead(meta, null)
+        ort ??= await importOrt(ORT_FILES[0])
+        ort.env.wasm.numThreads = threads
+        const t = performance.now()
+        let bytes: Uint8Array | null = await readModel(v2Bin)
+        const sess = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' })
+        bytes = null
+        if (headEpoch.v2 !== epoch) {
+          sess.release().catch(() => {})
+          throw new Error('head-invalidated')
+        }
+        fusionHeadSession = sess
+        lastMs.head_load = Math.round(performance.now() - t)
+        fusionV2HeadLoaded = parsed
+        fusionV2HeadFile = v2Meta
+        lastHeadLoaded = parsed
+        generation++
+        return parsed
+      }
+      if (slot === 'v1') {
+        if (!v1Meta || !v1Bin) throw new Error('not-downloaded')
+        const meta = JSON.parse(new TextDecoder().decode(await readModel(v1Meta))) as HeadMeta
+        const w = await readModel(v1Bin)
+        const parsed = makeHead(meta, w.buffer as ArrayBuffer)
+        if (headEpoch.v1 !== epoch) throw new Error('head-invalidated')
+        fusionV1HeadLoaded = parsed
+        fusionV1HeadFile = v1Meta
+        lastHeadLoaded = parsed
+        generation++
+        return parsed
+      }
+      if (!legMeta || !legBin) throw new Error('not-downloaded')
+      const meta = JSON.parse(new TextDecoder().decode(await readModel(legMeta))) as HeadMeta
+      const w = await readModel(legBin)
+      const parsed = makeHead(meta, w.buffer as ArrayBuffer)
+      if (headEpoch.legacy !== epoch) throw new Error('head-invalidated')
+      legacyHeadLoaded = parsed
+      legacyHeadFile = legMeta
+      lastHeadLoaded = parsed
+      generation++
+      return parsed
+    })().finally(() => {
+      if (headLoads.get(slot) === wrapped) headLoads.delete(slot)
+    })
+
+    headLoads.set(slot, wrapped)
+    return wrapped
   }
 
   async function decode(file: Blob): Promise<Rgba> {
@@ -1047,7 +1169,7 @@ export function createEngine(
   /** The detector's box and the 224 px square (the head's reviewed full-photo list applies when the head is loaded). */
   async function cut(photo: Photo): Promise<{ square: Uint8Array; status: string }> {
     // Taken before the first await: an update landing meanwhile replaces these (forgetLoaded), not this photo's run.
-    const session = detector!, ortD = detectorOnGpu && gpuOrt ? gpuOrt : ort!, head = lastHeadLoaded ?? fusionHeadLoaded ?? legacyHeadLoaded
+    const session = detector!, ortD = detectorOnGpu && gpuOrt ? gpuOrt : ort!, head = lastHeadLoaded ?? activeFusionHead() ?? legacyHeadLoaded
     const raw = photo.bytes
     const orientation = exifOrientation(raw)
     const override = !!head && head.meta.full_photo_overrides.includes(await sha256(raw))
@@ -1066,14 +1188,51 @@ export function createEngine(
     return { square: letterboxCrop(img, box), status }
   }
 
+  async function scoreFusionWith(h: Head, session: Ort.InferenceSession | null, features: FusionFeatures): Promise<Float64Array> {
+    if (!h.fusion) throw new Error('not-downloaded')
+    if (!h.fusion.onnx) return leafScoreStages(h, features, null).mergedP
+    if (!session || !ort) throw new Error('not-downloaded')
+    const bio = features.bio, w1c = features.w1c, w1d = features.w1d
+    if (!bio || !w1c || !w1d) throw new Error('fusion head: missing branch features')
+    const res = await session.run({
+      feat_bio: new ort.Tensor('float32', bio, [1, bio.length]),
+      feat_w1c: new ort.Tensor('float32', w1c, [1, w1c.length]),
+      feat_w1d: new ort.Tensor('float32', w1d, [1, w1d.length]),
+    })
+    const oBio = res.logits_bio, oW1c = res.logits_w1c, oW1d = res.logits_w1d
+    try {
+      return fuseBranchLogits(
+        h,
+        {
+          bio: oBio.data as Float32Array,
+          w1c: oW1c.data as Float32Array,
+          w1d: oW1d.data as Float32Array,
+        },
+        null,
+      ).mergedP
+    } finally {
+      ;(oBio as { dispose?: () => void } | undefined)?.dispose?.()
+      ;(oW1c as { dispose?: () => void } | undefined)?.dispose?.()
+      ;(oW1d as { dispose?: () => void } | undefined)?.dispose?.()
+    }
+  }
+
+  async function scoreFusion(features: FusionFeatures, opts?: { exactHeadFile?: string | null }): Promise<Float64Array> {
+    const h = await loadHead('full', opts)
+    return scoreFusionWith(h, h.fusion?.onnx ? fusionHeadSession : null, features)
+  }
+
   async function run(photo: Photo, kind: ModelKind): Promise<RunResult> {
     await load(kind)
     const t0 = performance.now()
-    // Taken before the first await (see cut): the encoder(s) and input size of this photo's run.
+    // Taken before the first await (see cut): the encoder(s), scoring head, session, and release file of this photo's run.
     const encoder = encoders[kind]!, size = encoderSize[kind]!
     const useFusion = kind === 'full' && fullLoadedFusion === true && !!dinoW1c && !!dinoW1d
     const w1c = useFusion ? dinoW1c : null
     const w1d = useFusion ? dinoW1d : null
+    const runHead = useFusion ? activeFusionHead() : legacyHeadLoaded
+    const runHeadFile = useFusion ? (fusionV2HeadLoaded ? fusionV2HeadFile : fusionV1HeadFile) : legacyHeadFile
+    const runHeadSession = useFusion && runHead?.fusion?.onnx ? fusionHeadSession : null
     const { square, status } = await cut(photo)
     const x =
       kind === 'small'
@@ -1084,7 +1243,8 @@ export function createEngine(
     const feature = Float32Array.from(encOut.data as Float32Array)
     ;(encOut as { dispose?: () => void }).dispose?.()
     let fusionFeatures: FusionFeatures | undefined
-    if (w1c && w1d) {
+    let mergedLeafP: Float64Array | undefined
+    if (w1c && w1d && runHead) {
       const cRes = await w1c.run({ [w1c.inputNames[0]]: new ort!.Tensor('float32', dinoW1cInput(square), [1, 3, 224, 224]) })
       const cOut = cRes[w1c.outputNames[0]]
       const fW1c = Float32Array.from(cOut.data as Float32Array)
@@ -1094,10 +1254,20 @@ export function createEngine(
       const fW1d = Float32Array.from(dOut.data as Float32Array)
       ;(dOut as { dispose?: () => void }).dispose?.()
       fusionFeatures = { bio: feature, w1c: fW1c, w1d: fW1d }
+      mergedLeafP = await scoreFusionWith(runHead, runHeadSession, fusionFeatures)
     }
     const ms = Math.round(performance.now() - t0)
     lastMs.photo = ms
-    return { feature, ...(fusionFeatures ? { fusionFeatures } : {}), square, status, ms }
+    return {
+      feature,
+      ...(fusionFeatures ? { fusionFeatures } : {}),
+      ...(mergedLeafP ? { mergedLeafP } : {}),
+      ...(runHead ? { head: runHead } : {}),
+      ...(runHeadFile ? { headFile: runHeadFile } : {}),
+      square,
+      status,
+      ms,
+    }
   }
 
   // ---------------------------------------------------------------- the sex estimate (team only, lib/sexModel.ts)
@@ -1175,7 +1345,7 @@ export function createEngine(
   }
 
   async function removeModel(kind: ModelKind) {
-    await cancel(kind === 'full' ? ['encoder', ...FUSION_ROLES] : ['student'])
+    await cancel(kind === 'full' ? ['encoder', ...FUSION_ROLES, ...FUSION_V2_ROLES] : ['student'])
     await markBegun(kind, false)
     const s = await stored()
     if (!s) return
@@ -1205,21 +1375,46 @@ export function createEngine(
         detector = null
       }
       if (role === 'head' || role === 'head-meta') {
+        headEpoch.legacy++
+        headLoads.delete('legacy')
         if (lastHeadLoaded === legacyHeadLoaded) lastHeadLoaded = null
         legacyHeadLoaded = null
+        legacyHeadFile = null
       }
       if (role === 'fusion-head' || role === 'fusion-head-meta') {
-        if (lastHeadLoaded === fusionHeadLoaded) lastHeadLoaded = null
-        fusionHeadLoaded = null
+        headEpoch.v1++
+        headLoads.delete('v1')
+        if (lastHeadLoaded === fusionV1HeadLoaded) lastHeadLoaded = null
+        fusionV1HeadLoaded = null
+        fusionV1HeadFile = null
+      }
+      if (role === 'fusion-v2-head' || role === 'fusion-v2-head-meta') {
+        headEpoch.v2++
+        headLoads.delete('v2')
+        fusionHeadSession?.release().catch(() => {})
+        fusionHeadSession = null
+        if (lastHeadLoaded === fusionV2HeadLoaded) lastHeadLoaded = null
+        fusionV2HeadLoaded = null
+        fusionV2HeadFile = null
       }
     }
     encoders[kind]?.release().catch(() => {})
     delete encoders[kind]
     if (kind === 'full') {
+      headEpoch.v1++
+      headEpoch.v2++
+      headLoads.delete('v1')
+      headLoads.delete('v2')
       dinoW1c?.release().catch(() => {})
       dinoW1d?.release().catch(() => {})
+      fusionHeadSession?.release().catch(() => {})
       dinoW1c = null
       dinoW1d = null
+      fusionHeadSession = null
+      fusionV1HeadLoaded = null
+      fusionV1HeadFile = null
+      fusionV2HeadLoaded = null
+      fusionV2HeadFile = null
       fullLoadedFusion = null
     }
     await putStored(cache, s)
@@ -1230,18 +1425,28 @@ export function createEngine(
 
   async function remove() {
     await cancel([...ALL_FULL_ROLES, ...MODEL_ROLES.small, ...SEX_ROLES])
+    headEpoch.legacy++
+    headEpoch.v1++
+    headEpoch.v2++
+    headLoads.clear()
     detector?.release().catch(() => {})
     sexSession?.release().catch(() => {})
     dinoW1c?.release().catch(() => {})
     dinoW1d?.release().catch(() => {})
+    fusionHeadSession?.release().catch(() => {})
     sexSession = null
     dinoW1c = null
     dinoW1d = null
+    fusionHeadSession = null
     for (const e of Object.values(encoders)) e?.release().catch(() => {})
     detector = null
     for (const k of KINDS) delete encoders[k]
     legacyHeadLoaded = null
-    fusionHeadLoaded = null
+    legacyHeadFile = null
+    fusionV1HeadLoaded = null
+    fusionV1HeadFile = null
+    fusionV2HeadLoaded = null
+    fusionV2HeadFile = null
     lastHeadLoaded = null
     fullLoadedFusion = null
     await caches.delete(CACHE)
@@ -1311,18 +1516,19 @@ export function createEngine(
       (kind === 'small'
         ? !!legacyHeadLoaded
         : fullLoadedFusion === true
-          ? !!dinoW1c && !!dinoW1d && !!fusionHeadLoaded
+          ? !!dinoW1c && !!dinoW1d && (!!(fusionV2HeadLoaded && fusionHeadSession) || !!fusionV1HeadLoaded)
           : fullLoadedFusion === false && !!legacyHeadLoaded),
     loadGeneration: () => generation,
     run,
+    scoreFusion,
     head: kind =>
       kind === 'small'
         ? legacyHeadLoaded
         : kind === 'full'
           ? fullLoadedFusion
-            ? fusionHeadLoaded
+            ? activeFusionHead()
             : legacyHeadLoaded
-          : lastHeadLoaded ?? fusionHeadLoaded ?? legacyHeadLoaded,
+          : lastHeadLoaded ?? activeFusionHead() ?? legacyHeadLoaded,
     loadHead,
     stock,
     refreshStock,

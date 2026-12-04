@@ -109,8 +109,8 @@ afterEach(() => {
 })
 
 describe('offlineEngine Slot 1 fusion lifecycle', () => {
-  it('requests caps=versions,fusion, upgrades legacy More accurate by downloading ONLY the 4 delta files (not BioCLIP), retains legacy head for older tabs/saved results, and reuses the loaded BioCLIP session', async () => {
-    expect(LIST_PATH).toBe('models/list.json?caps=versions,fusion')
+  it('requests caps=versions,fusion,fusion2, upgrades legacy More accurate by downloading ONLY the 4 delta files (not BioCLIP), retains legacy head for older tabs/saved results, and reuses the loaded BioCLIP session', async () => {
+    expect(LIST_PATH).toBe('models/list.json?caps=versions,fusion,fusion2')
     const store = memoryCaches()
     const legacyList = makeList(false)
     const fusionList = makeList(true)
@@ -276,5 +276,164 @@ describe('offlineEngine Slot 1 fusion lifecycle', () => {
     expect(Array.from(out.fusionFeatures!.bio)).toEqual([10, 11])
     expect(Array.from(out.fusionFeatures!.w1c)).toEqual([30, 31])
     expect(Array.from(out.fusionFeatures!.w1d)).toEqual([40, 41])
+    expect(out.mergedLeafP).toBeDefined()
+    expect(out.mergedLeafP!.length).toBe(2)
+    expect(out.head?.fusion).toBeTruthy()
+    expect(out.headFile).toBe('head_slot1_7d54b54f.json')
+  })
+
+  it('delta-upgrades v1 Slot 1 -> Option A (fusion2) downloading ONLY head_slot1_v3_26_int8.json + head_slot1_v3_26_mmi.onnx (zero BioCLIP/DINO re-download) and runs ONNX head + scoreFusion()', async () => {
+    const store = memoryCaches()
+    const v1List = makeList(true)
+    const v2Meta: HeadMeta = {
+      schema: 'ithomiini-offline-fusion-head/2',
+      slot: 'slot1',
+      head_sha256: 'slot1test',
+      weights: 'head_slot1_v3_26_int8.bin',
+      onnx_head_mmi: 'head_slot1_v3_26_mmi.onnx',
+      v3_11_beta_display_cal: {
+        species_slot1_frozen: { a: 0.88064, b: 0.979115, c: 0.944051 },
+        genus_slot1_frozen: { a: 1.167092, b: 1.144634, c: 2.180142 },
+      },
+      rows: 2,
+      K: 1,
+      blend_mode: 'prob',
+      T_disp: 0.97,
+      branches: [
+        { name: 'bio', role: 'encoder', input_size: 224, norm: 'clip', l2_normalize_input: true, weight: 0.5, arch: 'res_adapter', dim: 2, bottleneck: 1, residual_scale: 0.2, s: 25, ln_eps: 1e-5, dtype: 'float16' },
+        { name: 'w1c', role: 'dino_w1c', input_size: 224, norm: 'imagenet', l2_normalize_input: false, weight: 0.25, arch: 'res_adapter', dim: 2, bottleneck: 1, residual_scale: 0.2, s: 25, ln_eps: 1e-5, dtype: 'float16' },
+        { name: 'w1d', role: 'dino_w1d', input_size: 208, norm: 'imagenet', l2_normalize_input: false, weight: 0.25, arch: 'res_adapter', dim: 2, bottleneck: 1, residual_scale: 0.2, s: 25, ln_eps: 1e-5, dtype: 'float16' },
+      ],
+      species: ['Sp a', 'Sp b'],
+      leaf2sp: [0, 1],
+      leaves: ['Sp a', 'Sp b'],
+      is_ssp: '00',
+      geo: null,
+      full_photo_overrides: [],
+    }
+    const v2MetaBytes = new TextEncoder().encode(JSON.stringify(v2Meta))
+    const v2OnnxBytes = new Uint8Array([50, 51, 52, 53, 54])
+    const allBytes: Record<string, Uint8Array> = {
+      ...BYTES,
+      'head_slot1_v3_26_int8.json': v2MetaBytes,
+      'head_slot1_v3_26_mmi.onnx': v2OnnxBytes,
+    }
+    const v2List = [
+      ...makeList(false),
+      { ...v1List.find(f => f.role === 'dino-w1c')!, version: 'slot1-3bb-20261204' },
+      { ...v1List.find(f => f.role === 'dino-w1d')!, version: 'slot1-3bb-20261204' },
+      { name: 'head_slot1_v3_26_int8.json', role: 'fusion-v2-head-meta' as const, etag: '"fhm2"', bytes: v2MetaBytes.length, wire: 90, sha256: sha(v2MetaBytes), parts: [sha(v2MetaBytes)], version: 'slot1-3bb-20261204', notes: FUSION_NOTES },
+      { name: 'head_slot1_v3_26_mmi.onnx', role: 'fusion-v2-head' as const, etag: '"fhb2"', bytes: v2OnnxBytes.length, wire: 32, sha256: sha(v2OnnxBytes), parts: [sha(v2OnnxBytes)], version: 'slot1-3bb-20261204' },
+    ]
+
+    const fetchWith = (list: typeof v2List) => {
+      const asked: string[] = []
+      vi.stubGlobal('fetch', async (url: string) => {
+        const u = String(url)
+        asked.push(u)
+        if (u.includes('/ort/')) return new Response('')
+        if (u.includes('list.json')) return Response.json({ files: list, partBytes: 32 * 1024 * 1024 })
+        const f = list.find(x => u.includes(`/models/${x.name}?`))
+        if (!f) return new Response('', { status: 404 })
+        const b = allBytes[f.name]
+        return new Response(b.slice(), { status: 200, headers: { etag: `W/${f.etag.slice(0, -1)}-p0"`, 'x-part-bytes': String(b.length) } })
+      })
+      return asked
+    }
+
+    const createdByTag: number[] = []
+    let disposedHead = 0
+    let releasedHeadSessions = 0
+    const runtime = async () => ({
+      env: { wasm: {}, logLevel: 'error' },
+      InferenceSession: {
+        create: async (b: Uint8Array) => {
+          createdByTag.push(b[0])
+          if (b[0] === 50) await Promise.resolve()
+          return {
+            inputNames: b[0] === 50 ? ['feat_bio', 'feat_w1c', 'feat_w1d'] : ['pixel_values'],
+            outputNames: b[0] === 50 ? ['logits_bio', 'logits_w1c', 'logits_w1d'] : ['out'],
+            release: async () => {
+              if (b[0] === 50) releasedHeadSessions++
+            },
+            run: async () =>
+              b[0] === 50
+                ? {
+                    logits_bio: { data: new Float32Array([3.0, 0.5]), dims: [1, 2], dispose: () => disposedHead++ },
+                    logits_w1c: { data: new Float32Array([2.5, 0.4]), dims: [1, 2], dispose: () => disposedHead++ },
+                    logits_w1d: { data: new Float32Array([2.8, 0.6]), dims: [1, 2], dispose: () => disposedHead++ },
+                  }
+                : { out: { data: new Float32Array([1, 0]), dims: [1, 2], dispose: () => {} } },
+          }
+        },
+      },
+      Tensor: class { constructor(public type: string, public data: Float32Array, public dims: number[]) {} },
+    }) as never
+
+    // 1. Start on v1 Slot 1 and load all sessions into memory
+    fetchWith(v1List)
+    const engine = createEngine(BASE, () => [], { signedIn: () => false, runtime })
+    await engine.download('full', v1List, () => {})
+    await engine.load('full')
+    expect(createdByTag).toEqual([1, 10, 30, 40])
+
+    // 2. Server upgrades to Option A (v2): delta offer is ONLY the 2 new head files!
+    const before = await engine.stored()
+    const off = engine.offer('full', v2List, before)
+    expect(off.state).toBe('update')
+    expect(off.from).toBe('slot1-3bb-20261126')
+    expect(off.to).toBe('slot1-3bb-20261204')
+    expect(off.plain).toBe(v2MetaBytes.length + v2OnnxBytes.length)
+    expect(off.wire).toBe(90 + 32)
+
+    // 3. Download delta upgrade: ZERO BioCLIP, wing_seg, w1c, or w1d re-download!
+    const asked = fetchWith(v2List)
+    await engine.download('full', v2List, () => {})
+    expect(asked.some(u => u.includes('bioclip25h_visual_int8.onnx'))).toBe(false)
+    expect(asked.some(u => u.includes('wing_seg_s2.onnx'))).toBe(false)
+    expect(asked.some(u => u.includes('w1c_pre384_fp16.onnx'))).toBe(false)
+    expect(asked.some(u => u.includes('w1d_pre384_fp16.onnx'))).toBe(false)
+    expect(asked.some(u => u.includes('head_slot1_v3_26_int8.json'))).toBe(true)
+    expect(asked.some(u => u.includes('head_slot1_v3_26_mmi.onnx'))).toBe(true)
+
+    // Distinct v2 roles: v2 head stored AND v1 head retained intact so rollback builds identify offline in airplane mode!
+    const after = storedJson(store)
+    expect(after.files['head_slot1_v3_26_int8.json']?.role).toBe('fusion-v2-head-meta')
+    expect(after.files['head_slot1_v3_26_mmi.onnx']?.role).toBe('fusion-v2-head')
+    expect(after.files['head_slot1_7d54b54f.json']?.role).toBe('fusion-head-meta')
+    expect(after.files['head_slot1_7d54b54f_fp16.bin']?.role).toBe('fusion-head')
+
+    // 4. Overlapping loadHead('full') calls share ONE in-flight ONNX session creation (zero leak)!
+    const [hA, hB] = await Promise.all([engine.loadHead('full'), engine.loadHead('full')])
+    expect(hA).toBe(hB)
+    expect(createdByTag).toEqual([1, 10, 30, 40, 50])
+    expect(hA.fusion?.onnx).toBe(true)
+    expect(hA.betaCal).not.toBeNull()
+
+    // 5. Targeted exactHeadFile loads v1 head (no betaCal) for v1 history entries without mutating scores,
+    //    rejects unmerged legacy head_6fa6ab78.json (distinct from +merges48), and rejects missing versions cleanly with zero unhandledrejection!
+    const hV1 = await engine.loadHead('full', { exactHeadFile: 'head_slot1_7d54b54f.json' })
+    expect(hV1.fusion?.onnx).toBe(false)
+    expect(hV1.betaCal).toBeNull()
+    await expect(engine.loadHead('small', { exactHeadFile: 'head_6fa6ab78.json' })).rejects.toThrow(/head-version-missing/)
+    await expect(engine.loadHead('full', { exactHeadFile: 'head_nonexistent.json' })).rejects.toThrow(/head-version-missing/)
+
+    // 6. scoreFusion() runs ONNX head, disposes all 3 output tensors, and returns calibrated-ready merged probabilities!
+    const merged = await engine.scoreFusion({
+      bio: new Float32Array([1, 0]),
+      w1c: new Float32Array([1, 0]),
+      w1d: new Float32Array([1, 0]),
+    })
+    expect(merged.length).toBe(2)
+    expect(merged[0]).toBeGreaterThan(0.8)
+    expect(merged[0] + merged[1]).toBeCloseTo(1, 6)
+    expect(disposedHead).toBe(3)
+
+    // 7. removeModel('full') cleans up BOTH v2 and retained v1 head files and releases the ONNX head session!
+    await engine.removeModel('full')
+    expect(releasedHeadSessions).toBeGreaterThanOrEqual(1)
+    const afterRemove = storedJson(store)
+    expect(afterRemove.files['head_slot1_v3_26_mmi.onnx']).toBeUndefined()
+    expect(afterRemove.files['head_slot1_7d54b54f_fp16.bin']).toBeUndefined()
   })
 })

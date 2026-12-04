@@ -8,6 +8,7 @@ import { api, apiRoot, ApiError } from './api'
 import { t } from './i18n'
 import type { FieldSexAnswer } from './fieldSex'
 import type { Candidate, Higher } from './identifyResult'
+import type { DisplayConfidence } from './offlineId'
 
 export type Mode = 'online' | 'phone'
 
@@ -25,8 +26,10 @@ export interface ServerAnswer {
   wingBox: [number, number, number, number] | null
   prior: string | null
   ms: number | null
-  /** The worker's active head identifier (e.g. 'head_slot1_3bb_dist_rel_7d54b54f' or 'head_hier_6fa6ab78'). */
+  /** The worker's active head identifier (e.g. 'head_slot1_v3_26_mmi', 'head_slot1_3bb_dist_rel_7d54b54f', or 'head_hier_6fa6ab78'). */
   head?: string | null
+  /** V3-11 smooth Beta display calibration (post-geo_prior top-1 species & genus confidence, Slot 1 only). */
+  displayConfidence?: DisplayConfidence | null
   /** The general sex line (lib/fieldSex.ts): only for the six species it covers. */
   fieldSex?: FieldSexAnswer | null
 }
@@ -50,7 +53,13 @@ export function choiceOrDefault(choice: Mode | null, signedIn: boolean, phoneRea
 }
 
 /** The answer as the tab's ranking: the species, every listed genus's total, and the subspecies per species. */
-export function serverRanking(a: ServerAnswer): { species: Candidate[]; genus: Map<string, number>; ssp: Map<string, Candidate[]>; higher: Higher } {
+export function serverRanking(a: ServerAnswer): {
+  species: Candidate[]
+  genus: Map<string, number>
+  ssp: Map<string, Candidate[]>
+  higher: Higher
+  displayConfidence: DisplayConfidence | null
+} {
   const species = a.species.map(([name, p]) => ({ name, p }))
   const genus = new Map<string, number>(a.genus)
   // A species outside the genus list (rare: the genus list has 3) counts at least its own score.
@@ -64,7 +73,18 @@ export function serverRanking(a: ServerAnswer): { species: Candidate[]; genus: M
     if (!species.some(c => c.name === sp)) continue
     ssp.set(sp, [...(ssp.get(sp) ?? []), { name, p }])
   }
-  return { species, genus, ssp, higher: { tribe: new Map(a.tribe ?? []), subfamily: new Map(a.subfamily ?? []) } }
+  const dc = a.displayConfidence
+  let genera: Record<string, number> | undefined
+  if (dc?.genera && typeof dc.genera === 'object') {
+    const valid: Record<string, number> = {}
+    for (const [k, v] of Object.entries(dc.genera)) if (typeof v === 'number' && Number.isFinite(v)) valid[k] = v
+    if (Object.keys(valid).length) genera = valid
+  }
+  const displayConfidence =
+    dc && typeof dc.species === 'number' && Number.isFinite(dc.species) && typeof dc.genus === 'number' && Number.isFinite(dc.genus)
+      ? { species: dc.species, genus: dc.genus, ...(genera ? { genera } : {}), method: dc.method || 'v3_11_beta_slot1' }
+      : null
+  return { species, genus, ssp, higher: { tribe: new Map(a.tribe ?? []), subfamily: new Map(a.subfamily ?? []) }, displayConfidence }
 }
 
 /** The photo at most `max` px on its longest side, upright (the browser applies the EXIF tag), as a canvas. */

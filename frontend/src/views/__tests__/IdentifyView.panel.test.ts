@@ -468,6 +468,36 @@ describe('IdentifyView: the answer', () => {
     expect(text(host, 'not-ithomiini')).toBe('No parece una Ithomiini.')
   })
 
+  it('Slot 1 V3-11 displayConfidence updates headline-p, rung-genus, and two-genera pair with calibrated labels without breaking certainty cuts or subspecies share', async () => {
+    // 1. Uncertain raw species (0.60 < 0.70) + clear genus (0.80 >= 0.80): displays calibrated 80 % species & 98 % genus while keeping Incierto/clear cuts and subspecies ratio intact.
+    const { host } = await mountWith(
+      answer({
+        subspecies: [['Mechanitis polymnia casabranca', 0.4]],
+        displayConfidence: { species: 0.8008, genus: 0.9773, genera: { Mechanitis: 0.9773 }, method: 'v3_11_beta_slot1' },
+      }),
+    )
+    expect(text(host, 'headline-p')).toBe('80 %')
+    expect(text(host, 'calibrated-label')).toBe('confianza calibrada')
+    expect(text(host, 'closest-raw-note')).toContain('Proporciones relativas')
+    expect(host.querySelector('[data-testid=headline]')!.getAttribute('data-top-p')).toBe('0.8008')
+    expect(text(host, 'species-unsure')).toBe('Incierto')
+    expect(rows(host)).toEqual([['Género Mechanitis confianza calibrada 98 %', 'true']])
+    expect(text(host, 'rung-genus-calibrated')).toBe('confianza calibrada')
+    expect(text(host, 'ssp-hint')).toMatch(/^Si fuera esta especie, la subespecie más parecida: M\. polymnia casabranca \(67 % de esa especie\)/)
+
+    // 2. Two-genera mimicry tie (47 % Mechanitis vs 43 % Melinaea) STILL triggers pair on raw cuts AND displays calibrated V3-11 genus confidences!
+    const { host: pairHost } = await mountWith(
+      answer({
+        ...twoGenera,
+        displayConfidence: { species: 0.6541, genus: 0.8842, genera: { Mechanitis: 0.8842, Melinaea: 0.8634 }, method: 'v3_11_beta_slot1' },
+      }),
+    )
+    expect(pairHost.querySelector('[data-testid=headline]')!.getAttribute('data-pair')).toBe('Mechanitis|Melinaea')
+    expect(text(pairHost, 'pair-0')).toBe('Mechanitis messenoides género 88 %')
+    expect(text(pairHost, 'pair-1')).toBe('o Melinaea isocomma género 86 %')
+    expect(text(pairHost, 'pair-note')).toContain('Confianza calibrada por género')
+  })
+
   it('a species outside Ithomiini: its tribe as a plain label, then «No parece una Ithomiini.»', async () => {
     const { host } = await mountWith(answer({ species: [['Heliconius erato', 0.92]], genus: [['Heliconius', 0.95]], tribe: [['Heliconiini', 0.96]], subfamily: [['Heliconiinae', 0.97]] }))
     // The file leaves out a subfamily it does not trust: the tribe alone.
