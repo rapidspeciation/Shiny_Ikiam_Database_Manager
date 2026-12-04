@@ -433,8 +433,9 @@ test('priority ordering: team (0) runs ahead of public Wings Gallery (1), which 
   const team = identifier.identify({ path: write('team.jpg', 'sleep 20 Genus team 0.9'), first: true }).then(() => done.push('team'));
 
   await Promise.all([pub1, bg, pub2, team]);
+  // Check exact worker execution order (seen.answered avoids HTTP-response loopback races vs in-process promises):
   // pub1 was already running; team (priority 0) jumps ahead of pub2 (priority 1), which jumps ahead of bg (priority 2)!
-  assert.deepEqual(done, ['pub1', 'team', 'pub2', 'bg']);
+  assert.deepEqual(seen.answered, ['Genus pub1', 'Genus team', 'Genus pub2', 'Genus bg']);
   assert.equal(seen.most, 1);
   await app.publicAiId.idle();
   assert.deepEqual(readdirSync(scratch), []);
