@@ -1097,9 +1097,16 @@ def main():
         except Exception as e:  # one photo's problem is that photo's answer
             ename = type(e).__name__
             emsg = f"{ename}: {e}"[:300]
-            invalid_img = ename in ("UnidentifiedImageError", "DecompressionBombError", "DecompressionBombWarning") or (
-                ename in ("OSError", "ValueError")
-                and any(tok in str(e).lower() for tok in ("cannot identify image", "image file is truncated", "decompression bomb"))
+            invalid_img = (
+                ename in ("UnidentifiedImageError", "DecompressionBombError", "DecompressionBombWarning")
+                or (ename == "ModuleNotFoundError" and "pi_heif" in str(e))
+                or (
+                    ename in ("OSError", "ValueError", "SyntaxError")
+                    and any(
+                        tok in str(e).lower()
+                        for tok in ("cannot identify image", "image file is truncated", "broken data stream", "decompression bomb")
+                    )
+                )
             )
             send({"id": jid, "error": emsg, **({"errorCode": "invalid_image"} if invalid_img else {})})
 
