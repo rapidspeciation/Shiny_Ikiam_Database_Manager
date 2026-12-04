@@ -83,6 +83,9 @@ FUSION_ONNX_HEAD_ID = "head_slot1_v3_26_mmi"
 # Sealed V3-11 smooth Beta display calibration parameters (s1701 full fold-0, geo_prior OFF, strictly monotonic).
 SLOT1_BETA_SPECIES = (0.880640, 0.979115, 0.944051)
 SLOT1_BETA_GENUS = (1.167092, 1.144634, 2.180142)
+BETA_METHOD = "v3_11_beta_slot1"
+PIPELINE_REVISION = "slot1-option-a-20261204"
+RAW_TOP_N = 64
 FUSION_HEAD_FILE = "head_slot1_3bb_dist_rel_7d54b54f.pt"
 FUSION_HEAD_SHA256 = "7d54b54f9853c9b6bd41df66138f3695190c3f47fe52880c03a031801712b6d1"
 FUSION_SCHEMA = "slot1_3bb_decoupled_release_bundle/1"
@@ -162,6 +165,29 @@ def load_field_sex(root):
         return FieldSex(fs_dir)
     except Exception as e:
         print(f"Field sex model not loaded: {type(e).__name__}: {e}"[:300], file=sys.stderr)
+        return None
+
+
+def load_life_stage(assets):
+    """Optional life-stage MLP (<root>/app/assets/lifestage_head.pt) on the same 1024-D BioCLIP feature.
+    Loads lifestage.py explicitly from this worker's folder (cannot be shadowed by <dir>/app).
+    Never fatal when absent or invalid."""
+    path = os.path.join(assets, "lifestage_head.pt")
+    if not os.path.isfile(path):
+        return None
+    try:
+        import importlib.util
+
+        ls_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lifestage.py")
+        ls_spec = importlib.util.spec_from_file_location("_worker_lifestage", ls_path)
+        ls_mod = importlib.util.module_from_spec(ls_spec)
+        ls_spec.loader.exec_module(ls_mod)
+        candidate = ls_mod.LifeStagePredictor(path)
+        if candidate.feature_dim != 1024:
+            raise ValueError("life-stage head feature_dim does not match 1024-D BioCLIP feature")
+        return candidate
+    except Exception as e:
+        print(f"Life-stage model not loaded: {type(e).__name__}: {e}"[:300], file=sys.stderr)
         return None
 
 
@@ -291,6 +317,14 @@ class Identifier:
         import torch
         from torch import nn
         import torch.nn.functional as F
+
+        # Bound Pillow decoded pixel count (warns > 50 MP, DecompressionBombError > 100 MP) so crafted PNG/WebP uploads cannot OOM the shared worker.
+        try:
+            from PIL import Image as _PILImage
+
+            _PILImage.MAX_IMAGE_PIXELS = 50_000_000
+        except Exception:
+            pass
 
         torch.set_num_threads(threads)
 
@@ -507,6 +541,7 @@ class Identifier:
         self.imn_mean = np.array(IMN_MEAN, np.float32)[:, None, None]
         self.imn_std = np.array(IMN_STD, np.float32)[:, None, None]
         self.field_sex = load_field_sex(root)
+        self.life_stage = load_life_stage(assets)
         gc.collect()
         self.load_ms = round((time.perf_counter() - t0) * 1000)
         missing_note = ""
@@ -546,10 +581,15 @@ class Identifier:
         f_w1d = self.w1d_sess.run(None, {"pixel_values": x208})[0]
         return f_w1c, f_w1d
 
-    def feature(self, raw, box=None):
+    def feature(self, raw, box=None, yolo=True):
         """The photo's normalised BioCLIP feature (or Slot 1 {bio, w1c, w1d} dict) and its crop's provenance."""
         np = self.np
-        square, prov = self.v6.crop(raw, manual_box=box) if box else self.v6.crop(raw)
+        if box is not None:
+            square, prov = self.v6.crop(raw, manual_box=box)
+        elif not yolo:
+            square, prov = self.v6.crop(raw, yolo=False)
+        else:
+            square, prov = self.v6.crop(raw)
         rgb_u8 = np.asarray(square.convert("RGB"), dtype=np.uint8)
         x = ((rgb_u8.astype(np.float32).transpose(2, 0, 1) / 255.0 - self.mean) / self.std)[None]
         feat = self.encoder.run(None, {"pixel_values": x})[0]
@@ -620,6 +660,67 @@ class Identifier:
         np.add.at(ge, self.leaf2ge, probs)
         return probs, sp, ge, prior
 
+    def _beta_calibration_info(self):
+        beta_cal = getattr(self, "beta_display_cal", None)
+        if beta_cal is None:
+            return None
+        beta_sp, beta_ge = beta_cal
+        return {
+            "method": BETA_METHOD,
+            "species": {"a": float(beta_sp[0]), "b": float(beta_sp[1]), "c": float(beta_sp[2])},
+            "genus": {"a": float(beta_ge[0]), "b": float(beta_ge[1]), "c": float(beta_ge[2])},
+        }
+
+    def _display_confidence(self, sp, ge, sp_order=None, ge_order=None):
+        beta_cal = getattr(self, "beta_display_cal", None)
+        if beta_cal is None or len(sp) == 0 or len(ge) == 0:
+            return None
+        np = self.np
+        if sp_order is None:
+            sp_order = np.argsort(-sp, kind="stable")
+        if ge_order is None:
+            ge_order = np.argsort(-ge, kind="stable")
+        beta_sp, beta_ge = beta_cal
+        top_sp_idx = int(sp_order[0])
+        top_ge_idx = int(ge_order[0])
+        top_sp_genus = self.sp_vocab[top_sp_idx].split()[0]
+        ge_index = getattr(self, "ge_index", None)
+        sp_ge_idx = ge_index.get(top_sp_genus, top_ge_idx) if ge_index is not None else (
+            self.ge_vocab.index(top_sp_genus) if top_sp_genus in self.ge_vocab else top_ge_idx
+        )
+        return {
+            "species": round(_eval_beta_display(sp[top_sp_idx], beta_sp), 4),
+            "genus": round(_eval_beta_display(ge[sp_ge_idx], beta_ge), 4),
+            "genera": {
+                self.ge_vocab[int(j)]: round(_eval_beta_display(ge[int(j)], beta_ge), 4)
+                for j in ge_order[:3]
+            },
+            "method": BETA_METHOD,
+        }
+
+    def _display_confidence_from_probs(self, probs):
+        if getattr(self, "beta_display_cal", None) is None:
+            return None
+        np = self.np
+        sp = np.zeros(len(self.sp_vocab), dtype=np.float64)
+        np.add.at(sp, self.leaf2sp, probs)
+        ge = np.zeros(len(self.ge_vocab), dtype=np.float64)
+        np.add.at(ge, self.leaf2ge, probs)
+        return self._display_confidence(sp, ge)
+
+    def _life_stage_from(self, feat):
+        predictor = getattr(self, "life_stage", None)
+        if predictor is None:
+            return None
+        try:
+            bio_feat = feat["bio"] if isinstance(feat, dict) else feat
+            if not isinstance(bio_feat, self.torch.Tensor):
+                bio_feat = self.torch.from_numpy(self.np.asarray(bio_feat, dtype=self.np.float32))
+            return predictor.predict(bio_feat)
+        except Exception as e:
+            print(f"Life-stage prediction unavailable: {type(e).__name__}: {e}"[:300], file=sys.stderr)
+            return None
+
     def tops(self, feat, side=None, ecuador=None, higher=False, merged_probs=None):
         np = self.np
         probs, sp, ge, prior = self._score_distributions(feat, side, ecuador, merged_probs=merged_probs)
@@ -640,25 +741,9 @@ class Identifier:
             "top": [self.leaves[order[0]], round(float(probs[order[0]]), 4)],
             "prior": side if prior and side in ("East", "West") else ("Ecuador" if prior else None),
         }
-        beta_cal = getattr(self, "beta_display_cal", None)
-        if beta_cal is not None and len(sp_order) > 0 and len(ge_order) > 0:
-            beta_sp, beta_ge = beta_cal
-            top_sp_idx = int(sp_order[0])
-            top_ge_idx = int(ge_order[0])
-            top_sp_genus = self.sp_vocab[top_sp_idx].split()[0]
-            ge_index = getattr(self, "ge_index", None)
-            sp_ge_idx = ge_index.get(top_sp_genus, top_ge_idx) if ge_index is not None else (
-                self.ge_vocab.index(top_sp_genus) if top_sp_genus in self.ge_vocab else top_ge_idx
-            )
-            out["displayConfidence"] = {
-                "species": round(_eval_beta_display(sp[top_sp_idx], beta_sp), 4),
-                "genus": round(_eval_beta_display(ge[sp_ge_idx], beta_ge), 4),
-                "genera": {
-                    self.ge_vocab[j]: round(_eval_beta_display(ge[j], beta_ge), 4)
-                    for j in ge_order[:3]
-                },
-                "method": "v3_11_beta_slot1",
-            }
+        disp = self._display_confidence(sp, ge, sp_order=sp_order, ge_order=ge_order)
+        if disp is not None:
+            out["displayConfidence"] = disp
         if higher and self.higher:
             out.update(higher_totals(sp, self.higher, np))
         return out
@@ -703,6 +788,35 @@ class Identifier:
             "head": getattr(self, "head_id", HEAD_FILE[:-3]),
             "crop": geometry.get("status"),
             "wingBox": prov.get("wing_box"),
+            "ms": round((time.perf_counter() - t0) * 1000),
+            "rssMb": rss_mb(),
+        }
+
+    def predict_raw(self, path, box=None, yolo=True, top_n=RAW_TOP_N):
+        """HF Space-compatible raw leaf distribution (NO geographic prior) for public Wings Gallery requests.
+        Reuses the same loaded Slot 1 Option A backbones, INT8 ONNX head, Option 1A leaf merges, V3-11 Beta
+        display calibration, and optional life-stage head."""
+        t0 = time.perf_counter()
+        np = self.np
+        with open(path, "rb") as f:
+            raw = f.read()
+        feat, prov = self.feature(raw, box=box, yolo=yolo)
+        probs = self._merged_probs(feat)
+        order = np.argsort(-probs, kind="stable")[:top_n]
+        geometry = prov.get("geometry") or {}
+        return {
+            "leaves": [[self.leaves[int(i)], round(float(probs[int(i)]), 5)] for i in order],
+            "full_leaves": [[name, float(prob)] for name, prob in zip(self.leaves, probs)],
+            "leaf_distribution_complete": True,
+            "pipeline_revision": PIPELINE_REVISION if getattr(self, "fusion_backend", None) == "onnx_int8" else getattr(self, "head_id", HEAD_FILE[:-3]),
+            "display_confidence": self._display_confidence_from_probs(probs),
+            "beta_calibration": self._beta_calibration_info(),
+            "sex_prediction": None,
+            "life_stage": self._life_stage_from(feat),
+            "crop_status": geometry.get("status"),
+            "wing_box": prov.get("wing_box"),
+            "boxes": prov.get("boxes") or [],
+            "head": getattr(self, "head_id", HEAD_FILE[:-3]),
             "ms": round((time.perf_counter() - t0) * 1000),
             "rssMb": rss_mb(),
         }
@@ -973,13 +1087,21 @@ def main():
                 out = model.specimen(job if sex_model else {**job, "sex": None}, sex_model)
                 if job.get("sex") and not sex_model:
                     out["sex"] = {"status": "not_scored:sex_model_not_installed"}
+            elif job.get("op") == "predict_raw":
+                out = model.predict_raw(job["path"], box=job.get("box"), yolo=bool(job.get("yolo", True)))
             else:
                 out = model.identify(job["path"], side=job.get("side"), box=job.get("box"), ecuador=job.get("ecuador"))
             if first:
                 out["loadMs"] = model.load_ms
             send({"id": jid, **out})
         except Exception as e:  # one photo's problem is that photo's answer
-            send({"id": jid, "error": f"{type(e).__name__}: {e}"[:300]})
+            ename = type(e).__name__
+            emsg = f"{ename}: {e}"[:300]
+            invalid_img = ename in ("UnidentifiedImageError", "DecompressionBombError", "DecompressionBombWarning") or (
+                ename in ("OSError", "ValueError")
+                and any(tok in str(e).lower() for tok in ("cannot identify image", "image file is truncated", "decompression bomb"))
+            )
+            send({"id": jid, "error": emsg, **({"errorCode": "invalid_image"} if invalid_img else {})})
 
 
 if __name__ == "__main__":

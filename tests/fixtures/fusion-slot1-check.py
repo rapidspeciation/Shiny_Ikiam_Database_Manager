@@ -456,14 +456,23 @@ if HAS_TORCH:
 
         class MockV6:
             def __init__(self, *a, **k):
-                pass
+                self.calls = []
 
-            def crop(self, raw, manual_box=None):
+            def crop(self, raw, manual_box=None, yolo=True):
+                self.calls.append({"manual_box": manual_box, "yolo": yolo})
+
                 class FakeImg:
                     def convert(self, _m):
                         return np.zeros((224, 224, 3), dtype=np.uint8)
 
-                return FakeImg(), {"geometry": {"status": "success"}, "wing_box": [0.1, 0.1, 0.9, 0.9]}
+                status = (
+                    "manual_bbox_square_letterbox"
+                    if manual_box is not None
+                    else ("user_full_image_square_letterbox" if not yolo else "success")
+                )
+                wing_box = manual_box if manual_box is not None else (None if not yolo else [0.1, 0.1, 0.9, 0.9])
+                boxes = [] if (manual_box is not None or not yolo) else [{"box": [0.1, 0.1, 0.9, 0.9], "conf": 0.92}]
+                return FakeImg(), {"geometry": {"status": status}, "wing_box": wing_box, "boxes": boxes}
 
         fake_v6.V6FeatureExtractor = MockV6
 
@@ -611,6 +620,46 @@ if HAS_TORCH:
             assert 0.0 <= ans_onnx["displayConfidence"]["genus"] <= 1.0
             assert isinstance(ans_onnx["displayConfidence"].get("genera"), dict) and len(ans_onnx["displayConfidence"]["genera"]) >= 1
             assert "topGenus" not in ans_onnx["displayConfidence"]
+
+            # Verify predict_raw() parity: auto YOLO, manual box, yolo=False, exact mass sum == 1.0, Beta calibration, life_stage=None
+            raw_auto = m_onnx.predict_raw(photo_a)
+            assert raw_auto["leaf_distribution_complete"] is True
+            assert raw_auto["pipeline_revision"] == worker.PIPELINE_REVISION
+            assert raw_auto["sex_prediction"] is None
+            assert raw_auto["life_stage"] is None
+            assert raw_auto["crop_status"] == "success"
+            assert raw_auto["wing_box"] == [0.1, 0.1, 0.9, 0.9]
+            assert len(raw_auto["boxes"]) == 1
+            assert len(raw_auto["full_leaves"]) == len(m_onnx.leaves)
+            assert len(raw_auto["leaves"]) == min(worker.RAW_TOP_N, len(m_onnx.leaves))
+            mass_sum = sum(p for _, p in raw_auto["full_leaves"])
+            assert abs(mass_sum - 1.0) < 1e-12, mass_sum
+            assert raw_auto["beta_calibration"]["method"] == worker.BETA_METHOD
+            assert raw_auto["display_confidence"]["method"] == worker.BETA_METHOD
+
+            raw_box = m_onnx.predict_raw(photo_a, box=[0.1, 0.2, 0.8, 0.9], yolo=True)
+            assert raw_box["crop_status"] == "manual_bbox_square_letterbox"
+            assert raw_box["wing_box"] == [0.1, 0.2, 0.8, 0.9]
+            assert raw_box["boxes"] == []
+
+            raw_full = m_onnx.predict_raw(photo_a, yolo=False)
+            assert raw_full["crop_status"] == "user_full_image_square_letterbox"
+            assert raw_full["wing_box"] is None
+            assert raw_full["boxes"] == []
+            assert m_onnx.v6.calls[-1] == {"manual_box": None, "yolo": False}
+
+            # Verify _life_stage_from runs on bio feature when predictor is attached
+            class FakeLifeStage:
+                def predict(self, feat_t):
+                    assert tuple(feat_t.shape) == (1, 16)
+                    return {"version": "lifestage-cs6t-20261014", "probs": {"adult": 0.99}, "not_adult": 0.01, "threshold": 0.51, "flag": None}
+
+            m_onnx.life_stage = FakeLifeStage()
+            raw_ls = m_onnx.predict_raw(photo_a)
+            assert raw_ls["life_stage"]["version"] == "lifestage-cs6t-20261014"
+            m_onnx.life_stage = None
+            results["predict_raw_op"] = "ok"
+
             # Tampered ONNX head fails closed
             worker.FUSION_ONNX_HEAD_SHA256 = "f" * 64
             onnx_tamper_err = ""

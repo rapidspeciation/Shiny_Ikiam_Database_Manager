@@ -41,6 +41,7 @@ fusion_pairs=(
   "offline/head_slot1_v3_26_int8.json:29da9c797eab7fe52a1c8a11140db876f42252f7e761bd7efb64e371e5b269b4"
   "onnx/w1c_pre384_fp32.onnx:baddedde2f528b39f6f2a643c2630cb7f325101e9e12b4b2df66104cb1ce1366"
   "onnx/w1d_pre384_fp32.onnx:6e5174daddfca36843fcbf9db52ce593469454ffc24ae946c38c12d41358aa27"
+  "app/assets/lifestage_head.pt:ec5b19fd8723d4cded4406f6a732c6e970ede618913c71fa876a2c23c50d07c8"
 )
 for pair in "${fusion_pairs[@]}"; do
   rel=${pair%%:*}

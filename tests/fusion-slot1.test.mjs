@@ -35,6 +35,7 @@ test('worker.py Slot 1 fusion math, field_sex feat_bio isolation, Option 1A + ge
     assert.equal(res.encode_dino_exact_zero_diff, true);
     assert.equal(res.init_fusion_fallback_tamper, 'ok');
     assert.equal(res.init_onnx_head_and_allow_spinning, 'ok');
+    assert.equal(res.predict_raw_op, 'ok');
   } else {
     t.diagnostic(`torch checks skipped (torch not installed in ${python})`);
   }

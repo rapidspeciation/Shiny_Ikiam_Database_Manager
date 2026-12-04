@@ -49,6 +49,7 @@ import { searchRange } from './search.mjs';
 import { serveOfflineId } from './offline-id.mjs';
 import { frozenStock, headSpecies, syncedAt } from './frozen-stock.mjs';
 import { checkPhoto, fieldPhotos, ithomiiniSpecies, refPhotoUrl, sendRefPhoto } from './identify-photos.mjs';
+import { createPublicAiId, DEFAULT_ALLOWED_ORIGINS } from './public-ai-id.mjs';
 import { createVisitorIdentify } from './visitor-identify.mjs';
 import { AddressLimiter, anonymousSpeciesPhotos, clientAddress, createPublicLists, DriveBudget, publicPhotoFile, queueAdmission } from './public-reads.mjs';
 import { ITHOMIINI_GENERA } from '../frontend/src/lib/ithomiiniGenera.ts';
@@ -364,14 +365,29 @@ export function configFromEnv(env = process.env) {
     // address in 10 minutes (60: a class behind one campus address; the queue's cap and the one worker bound the load,
     // not this).
     anonServerIdentify: env.ANON_SERVER_IDENTIFY === '1',
+    // Public HF Space-compatible AI Identifier API for Shiny_Ikiam_Wings_Gallery (/api/public/ai-id/*;
+    // server/public-ai-id.mjs): on by default wherever the identifier is installed (PUBLIC_AIID=0 disables it).
+    publicAiId: env.PUBLIC_AIID !== '0',
     ...(() => {
       const pos = v => { const n = Number(v); return v !== undefined && v !== '' && Number.isFinite(n) && n > 0 ? n : null; };
       const posInt = v => { const n = pos(v); return n !== null && Number.isInteger(n) ? n : null; };
       const q = posInt(env.ANON_IDENTIFY_QUEUE), p = posInt(env.ANON_IDENTIFY_PER_10MIN), t = pos(env.ANON_IDENTIFY_TIMEOUT_S);
+      const pq = posInt(env.PUBLIC_AIID_MAX_WAITING), pp = posInt(env.PUBLIC_AIID_PER_MIN), pt = pos(env.PUBLIC_AIID_TIMEOUT_S), pb = posInt(env.PUBLIC_AIID_MAX_BYTES);
+      const extraOrigins = String(env.PUBLIC_AIID_CORS_ORIGINS || '')
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
       const nice = env.IDENTIFIER_NICE !== undefined && env.IDENTIFIER_NICE !== '' && Number.isInteger(Number(env.IDENTIFIER_NICE)) ? Number(env.IDENTIFIER_NICE) : 10;
       const threads = posInt(env.IDENTIFIER_THREADS), idle = pos(env.IDENTIFIER_IDLE_MINUTES);
       return {
         anonIdentify: { ...(q ? { maxWaiting: q } : {}), ...(p ? { perWindow: p } : {}), ...(t ? { timeoutMs: t * 1000 } : {}) },
+        publicAiIdOptions: {
+          ...(extraOrigins.length ? { allowedOrigins: [...DEFAULT_ALLOWED_ORIGINS, ...extraOrigins] } : {}),
+          ...(pq ? { maxWaiting: pq } : {}),
+          ...(pp ? { perMinute: pp } : {}),
+          ...(pt ? { timeoutMs: pt * 1000 } : {}),
+          ...(pb ? { maxFileBytes: pb } : {}),
+        },
         identifierOptions: {
           // The one identifier process (the team's and visitors' photos: shared, so the server never reads two at once):
           // 3 cores (IDENTIFIER_THREADS) at nice 10 (IDENTIFIER_NICE). Measured on claudeclaw, 17 Nov 2026
@@ -977,6 +993,17 @@ export async function createApp(config = {}, options = {}) {
         poll: new AddressLimiter({ limit: 1500, windowMs: 10 * 60_000, ...config.anonLimits?.visitorPoll }),
       }
     : null;
+  // Public Wings Gallery AI Identifier API (/api/public/ai-id/*; server/public-ai-id.mjs): reuses the app's single
+  // identifier worker at priority 1 (team priority 0 always runs ahead), strict CORS allowlist, tight 503 busy cap.
+  const publicAiId =
+    config.publicAiId !== false
+      ? createPublicAiId({
+          identifier: assistant?.identifier ?? null,
+          identifierDir: config.identifierDir ?? null,
+          ...(config.publicAiIdScratch ? { scratch: config.publicAiIdScratch } : {}),
+          ...(config.publicAiIdOptions ?? {}),
+        })
+      : null;
   // A visitor's names join the iNaturalist queue only while fewer than 20 wait, and 300 a day for all visitors.
   const anonQueue = queueAdmission(speciesPhotos, { waiting: 20, perDay: 300, ...config.anonLimits?.queue });
   const refPhotoOptions = options.fetchRefPhoto ? { fetchImpl: options.fetchRefPhoto } : {};
@@ -1057,6 +1084,11 @@ export async function createApp(config = {}, options = {}) {
       // The Wings Gallery's files of the photo readings, for its update_data.yml: public (the collection's
       // predictions, on the gallery already), gzip when accepted, an ETag and Last-Modified.
       if ((method === 'GET' || method === 'HEAD') && path.startsWith('/api/public/gallery/')) return sendGalleryFile(req, res, publicGallery, path.slice('/api/public/gallery/'.length));
+      // Public Wings Gallery AI Identifier endpoints (HF Space-compatible, strict CORS, rate-limited, priority 1).
+      if (path.startsWith('/api/public/ai-id/')) {
+        if (!publicAiId) return json(res, 503, { error: { code: 'UNAVAILABLE', message: 'Public AI Identifier is disabled' } });
+        return await publicAiId.handle(req, res, path.slice('/api/public/ai-id'.length), url);
+      }
       // Shares are normally caught by the service worker; if it was not active yet,
       // open the import screen and let the person share again.
       if (method === 'POST' && path === '/share-target') {
@@ -2259,6 +2291,8 @@ export async function createApp(config = {}, options = {}) {
     speciesPhotos,
     /** Visitors' photos for the server's identifier (null when ANON_SERVER_IDENTIFY is off). */
     visitorIdentify,
+    /** Public Wings Gallery AI Identifier handler (null when PUBLIC_AIID=0). */
+    publicAiId,
     listen: async (port = config.port, host = config.host) => {
       // The open login on loopback only, whatever address the caller gives here.
       if (config.labOpenLogin && !LOOPBACK.test(String(host ?? '')))
@@ -2279,6 +2313,7 @@ export async function createApp(config = {}, options = {}) {
       }
       t3Bridge?.close();
       visitorIdentify?.close();
+      publicAiId?.close();
       assistant?.close?.();
       whatsapp?.relay.close();
       checks.close();

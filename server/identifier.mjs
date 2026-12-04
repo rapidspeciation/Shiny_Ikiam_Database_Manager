@@ -167,6 +167,27 @@ export function createIdentifier({ dir = null, python = null, script = SCRIPT, a
     return out;
   }
 
+  function enqueue(job, { first = false, priority = null, signal = null, ticket = null } = {}) {
+    const rank = first ? 0 : Number.isInteger(priority) ? priority : 2;
+    return new Promise(resolve => {
+      if (signal?.aborted) return resolve({ error: 'Cancelled.', cancelled: true });
+      const entry = { job, resolve, rank, ticket };
+      if (signal) {
+        const leave = () => {
+          const i = queue.indexOf(entry);
+          if (i < 0) return;
+          queue.splice(i, 1);
+          resolve({ error: 'Cancelled.', cancelled: true });
+        };
+        signal.addEventListener('abort', leave, { once: true });
+        entry.stop = () => signal.removeEventListener('abort', leave);
+      }
+      const at = queue.findIndex(q => q.rank > rank);
+      queue.splice(at < 0 ? queue.length : at, 0, entry);
+      pump();
+    });
+  }
+
   return {
     /** A photo on this server (`path`): { species, subspecies, genus, top, crop, wingBox, prior, ms } or { error }. */
     /**
@@ -176,25 +197,26 @@ export function createIdentifier({ dir = null, python = null, script = SCRIPT, a
      */
     identify({ path, side = null, box = null, first = false, priority = null, signal = null, ticket = null }) {
       const job = { id: String(++seq), path, ...(side ? { side } : {}), ...(box ? { box } : {}) };
-      const rank = first ? 0 : Number.isInteger(priority) ? priority : 2;
-      return new Promise(resolve => {
-        if (signal?.aborted) return resolve({ error: 'Cancelled.', cancelled: true });
-        const entry = { job, resolve, rank, ticket };
-        if (signal) {
-          const leave = () => {
-            const i = queue.indexOf(entry);
-            if (i < 0) return;
-            queue.splice(i, 1);
-            resolve({ error: 'Cancelled.', cancelled: true });
-          };
-          signal.addEventListener('abort', leave, { once: true });
-          entry.stop = () => signal.removeEventListener('abort', leave);
-        }
-        const at = queue.findIndex(q => q.rank > rank);
-        queue.splice(at < 0 ? queue.length : at, 0, entry);
-        pump();
-      });
+      return enqueue(job, { first, priority, signal, ticket });
     },
+    /** Raw HF Space-compatible leaf distribution for public Wings Gallery requests, sharing the same single queue & worker. */
+    predictRaw({ path, box = null, yolo = true, first = false, priority = 1, signal = null, ticket = null }) {
+      const job = {
+        id: String(++seq),
+        op: 'predict_raw',
+        path,
+        ...(box ? { box } : {}),
+        ...(yolo === false ? { yolo: false } : {}),
+      };
+      return enqueue(job, { first, priority, signal, ticket });
+    },
+    /** Live queue occupancy for HF Space-compatible /status reporting (`waitingHigh` excludes rank-2 background scans). */
+    queueStats: () => ({
+      active: current ? 1 : 0,
+      waiting: queue.length,
+      waitingHigh: queue.filter(q => q.rank <= 1).length,
+      concurrency: 1,
+    }),
     /**
      * A ticket's place: { state: 'running' | 'waiting', ahead (photos before it, the one being read included),
      * waitMs (the estimate until its answer: the mean of the last photos' times) }, or null when it is not here.

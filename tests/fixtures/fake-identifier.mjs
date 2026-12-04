@@ -27,7 +27,17 @@ createInterface({ input: process.stdin }).on('line', line => {
   let text;
   try {
     const bytes = readFileSync(job.path);
-    text = (bytes[0] === 0xff && bytes[1] === 0xd8 ? bytes.subarray(2) : bytes).toString('utf8').trim();
+    const offset =
+      bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+        ? 3
+        : bytes[0] === 0xff && bytes[1] === 0xd8
+          ? 2
+          : bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+            ? 8
+            : bytes.length >= 12 && bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP'
+              ? 12
+              : 0;
+    text = bytes.subarray(offset).toString('utf8').trim();
   } catch (e) {
     return say({ id: job.id, error: `FileNotFoundError: ${job.path}` });
   }
@@ -38,9 +48,49 @@ createInterface({ input: process.stdin }).on('line', line => {
 function answer(job, text) {
   if (text === 'slow') return;
   if (text === 'crash') process.exit(3);
-  const m = /^(\S+) (\S+) ([\d.]+)$/.exec(text);
-  if (!m) return say({ id: job.id, error: 'UnidentifiedImageError: cannot identify image file' });
+  const m = /^(\S+) (\S+) ([\d.]+)(?:\s+(.*))?$/.exec(text);
+  if (!m) return say({ id: job.id, error: 'UnidentifiedImageError: cannot identify image file', errorCode: 'invalid_image' });
   const p = Number(m[3]);
+  const extra = m[4] || '';
+  if (job.op === 'predict_raw') {
+    const nLeaves = extra.includes('full15300') ? 15300 : 12;
+    const topName = `${m[1]} ${m[2]}`;
+    const rest = Math.max(0, 1 - p);
+    const each = rest / (nLeaves - 1);
+    const fullLeaves = [[topName, p]];
+    for (let i = 1; i < nLeaves; i++) fullLeaves.push([`Taxon${i} sp${i}`, each]);
+    const cropStatus = job.box
+      ? 'manual_bbox_square_letterbox'
+      : job.yolo === false
+        ? 'user_full_image_square_letterbox'
+        : extra.includes('centre')
+          ? 'centre_crop_fallback'
+          : 'success';
+    const out = {
+      id: job.id,
+      leaves: fullLeaves.slice(0, 64).map(([n, v]) => [n, Math.round(v * 1e5) / 1e5]),
+      full_leaves: fullLeaves,
+      leaf_distribution_complete: true,
+      pipeline_revision: 'slot1-option-a-20261204',
+      display_confidence: { species: 0.72, genus: 0.85, genera: { [m[1]]: 0.85 }, method: 'v3_11_beta_slot1' },
+      beta_calibration: {
+        method: 'v3_11_beta_slot1',
+        species: { a: 0.88064, b: 0.979115, c: 0.944051 },
+        genus: { a: 1.167092, b: 1.144634, c: 2.180142 },
+      },
+      sex_prediction: null,
+      life_stage: { version: 'lifestage-cs6t-20261014', probs: { adult: 0.99, larva: 0.002, pupa: 0, egg: 0.003, label: 0.002, prep: 0.003 }, not_adult: 0.01, threshold: 0.51, flag: null },
+      crop_status: cropStatus,
+      wing_box: job.box ?? (job.yolo === false ? null : [0.05, 0.05, 0.95, 0.95]),
+      boxes: job.box || job.yolo === false ? [] : [{ box: [0.05, 0.05, 0.95, 0.95], conf: 0.91 }],
+      head: 'head_slot1_v3_26_mmi',
+      ms: 5,
+      pid: process.pid,
+    };
+    if (!loaded) out.loadMs = 10;
+    loaded = true;
+    return say(out);
+  }
   const out = {
     id: job.id,
     species: [[`${m[1]} ${m[2]}`, p], [`${m[1]} other`, (1 - p) * 0.9], ['Tiny one', 0.004]],
