@@ -193,10 +193,30 @@ export function immatureIdBlock(imm) {
     const rp = prob(obj.raw_prob);
     return p !== null && rp !== null ? { name: obj.name, prob: p, raw_prob: rp } : null;
   };
-  const family = taxon(imm.family);
-  const genus = taxon(imm.genus);
-  const species = taxon(imm.species);
-  if (!family || !genus || !species) return null;
+  const isAbstain = imm.decision_rank === 'abstain';
+  const abstainReason = isAbstain
+    ? imm.abstain_reason === 'inconsistent_taxonomy'
+      ? 'inconsistent_taxonomy'
+      : 'below_family_threshold'
+    : null;
+  let family = null;
+  let genus = null;
+  let species = null;
+  if (abstainReason === 'inconsistent_taxonomy') {
+    if (imm.family !== null && imm.family !== undefined && !taxon(imm.family)) return null;
+    if (imm.genus !== null && imm.genus !== undefined && !taxon(imm.genus)) return null;
+    if (imm.species !== null && imm.species !== undefined && !taxon(imm.species)) return null;
+  } else if (isAbstain) {
+    family = imm.family === null ? null : taxon(imm.family);
+    genus = imm.genus === null ? null : taxon(imm.genus);
+    species = imm.species === null ? null : taxon(imm.species);
+    if ((imm.family !== null && !family) || (imm.genus !== null && !genus) || (imm.species !== null && !species)) return null;
+  } else {
+    family = taxon(imm.family);
+    genus = taxon(imm.genus);
+    species = taxon(imm.species);
+    if (!family || !genus || !species) return null;
+  }
   if (!Array.isArray(imm.top3_genera) || imm.top3_genera.length === 0) return null;
   const top3_genera = [];
   for (const g of imm.top3_genera.slice(0, 3)) {
@@ -212,12 +232,6 @@ export function immatureIdBlock(imm) {
   const cGen = Number(cut.genus);
   const cFam = Number(cut.family);
   if (![cSp, cGen, cFam].every(v => Number.isFinite(v) && v >= 0 && v <= 1)) return null;
-  const abstainReason =
-    imm.decision_rank === 'abstain'
-      ? imm.abstain_reason === 'inconsistent_taxonomy'
-        ? 'inconsistent_taxonomy'
-        : 'below_family_threshold'
-      : null;
   return {
     triggered: true,
     stage: imm.stage,

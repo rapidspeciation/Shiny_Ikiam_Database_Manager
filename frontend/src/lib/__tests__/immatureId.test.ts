@@ -9,7 +9,7 @@ import {
   center70Crop,
   center70CropBox,
   center70EncoderInput,
-  compositeRgbaOnGrey,
+  compositeRgbaOnBlack,
   decodeImmatureLogits,
   evalImmatureBeta,
   IMMATURE_MODEL_VERSION,
@@ -131,8 +131,8 @@ describe('ImmLep-v1 center-70% crop, routing, Smooth Beta & parsing', () => {
     expect(x[112 * 224 + 112]).toBeCloseTo((1 - 0.48145466) / 0.26862954, 5)
   })
 
-  it('transparent PNG alpha-composites onto neutral grey (128,128,128) before center-70% crop with Python parity', () => {
-    // 60x40 RGBA test image with transparent red (255,0,0,0), semi-transparent red (255,0,0,128),
+  it('transparent PNG alpha-composites onto black (0,0,0) before center-70% crop with Python parity while keeping grey-128 letterbox', () => {
+    // 60x40 RGBA test image with transparent red (255,0,0,0), Sol's semi-transparent pixel (201,41,77,13),
     // semi-transparent green (20,200,80,64), and opaque blue (10,40,220,255).
     const W = 60, H = 40
     const rgba = new Uint8ClampedArray(W * H * 4)
@@ -142,7 +142,7 @@ describe('ImmLep-v1 center-70% crop, routing, Smooth Beta & parsing', () => {
         if (y < H / 2 && x < W / 2) {
           rgba[i] = 255; rgba[i + 1] = 0; rgba[i + 2] = 0; rgba[i + 3] = 0
         } else if (y < H / 2) {
-          rgba[i] = 255; rgba[i + 1] = 0; rgba[i + 2] = 0; rgba[i + 3] = 128
+          rgba[i] = 201; rgba[i + 1] = 41; rgba[i + 2] = 77; rgba[i + 3] = 13
         } else if (x < W / 2) {
           rgba[i] = 20; rgba[i + 1] = 200; rgba[i + 2] = 80; rgba[i + 3] = 64
         } else {
@@ -150,24 +150,27 @@ describe('ImmLep-v1 center-70% crop, routing, Smooth Beta & parsing', () => {
         }
       }
     }
-    const comp = compositeRgbaOnGrey({ width: W, height: H, data: rgba })
+    const comp = compositeRgbaOnBlack({ width: W, height: H, data: rgba })
     const px = (x: number, y: number) => {
       const i = (y * W + x) * 4
       return [comp.data[i], comp.data[i + 1], comp.data[i + 2], comp.data[i + 3]]
     }
-    expect(px(15, 10)).toEqual([128, 128, 128, 255])
-    expect(px(45, 10)).toEqual([192, 64, 64, 255])
-    expect(px(15, 30)).toEqual([101, 146, 116, 255])
+    expect(px(15, 10)).toEqual([0, 0, 0, 255])
+    expect(px(45, 10)).toEqual([10, 2, 4, 255])
+    expect(px(15, 30)).toEqual([5, 50, 20, 255])
     expect(px(45, 30)).toEqual([10, 40, 220, 255])
 
     const tsTensor = center70EncoderInput({ width: W, height: H, data: rgba })
-    // Sample inside TL quadrant (row 70, col 56) -> neutral grey (never red 255 or black 0)
+    // Letterbox padding at top row stays neutral grey (128,128,128)
     const greyR = (128 / 255 - 0.48145466) / 0.26862954
-    const greyG = (128 / 255 - 0.4578275) / 0.26130258
-    const greyB = (128 / 255 - 0.40821073) / 0.27577711
-    expect(tsTensor[70 * 224 + 56]).toBeCloseTo(greyR, 4)
-    expect(tsTensor[224 * 224 + 70 * 224 + 56]).toBeCloseTo(greyG, 4)
-    expect(tsTensor[2 * 224 * 224 + 70 * 224 + 56]).toBeCloseTo(greyB, 4)
+    expect(tsTensor[112]).toBeCloseTo(greyR, 4)
+    // Sample inside TL quadrant (row 70, col 56) -> black (0,0,0), never red 255
+    const blkR = (0 - 0.48145466) / 0.26862954
+    const blkG = (0 - 0.4578275) / 0.26130258
+    const blkB = (0 - 0.40821073) / 0.27577711
+    expect(tsTensor[70 * 224 + 56]).toBeCloseTo(blkR, 4)
+    expect(tsTensor[224 * 224 + 70 * 224 + 56]).toBeCloseTo(blkG, 4)
+    expect(tsTensor[2 * 224 * 224 + 70 * 224 + 56]).toBeCloseTo(blkB, 4)
 
     // Same-file transparent PNG cross-language parity with Python tools/identifier/immature_id.py when venv is present
     const pyBin = '/home/manuel/agent-work/offline_fusion_20261126/.venv/bin/python'
@@ -293,9 +296,14 @@ describe('ImmLep-v1 center-70% crop, routing, Smooth Beta & parsing', () => {
     const inconsistentAbstain: ImmatureIdResult = {
       ...validTriggered,
       decision_rank: 'abstain',
+      family: null,
+      genus: null,
+      species: null,
       abstain_reason: 'inconsistent_taxonomy',
     }
     expect(parseImmatureId(inconsistentAbstain)).toEqual(inconsistentAbstain)
+    // Non-abstain payloads MUST carry non-null family/genus/species
+    expect(parseImmatureId({ ...validTriggered, family: null })).toBeNull()
     expect(parseImmatureId(null)).toBeNull()
     expect(parseImmatureId({ triggered: true, stage: 'adult' })).toBeNull()
     expect(parseImmatureId({ triggered: false, stage: 'larva', decision_rank: 'unsupported_stage', model_version: 'x' })).toBeNull()
@@ -373,23 +381,26 @@ describe.skipIf(!HAS_STAGE)('WASM onnxruntime-web 20/20 golden parity on head_im
         expect(res.triggered).toBe(true)
         expect(res.stage).toBe(it.stage)
         expect(res.decision_rank).toBe(exp.decision_rank)
-        expect(res.family.name).toBe(exp.family)
-        expect(res.genus.name).toBe(exp.genus)
-        expect(res.species.name).toBe(exp.species)
+        expect(res.family).not.toBeNull()
+        expect(res.genus).not.toBeNull()
+        expect(res.species).not.toBeNull()
+        expect(res.family!.name).toBe(exp.family)
+        expect(res.genus!.name).toBe(exp.genus)
+        expect(res.species!.name).toBe(exp.species)
         expect(res.top3_genera.map(g => g.name)).toEqual(exp.top3_genera)
-        expect(res.top3_genera[0].prob).toBe(res.genus.prob)
-        expect(res.top3_genera[0].family).toBe(res.family.name)
+        expect(res.top3_genera[0].prob).toBe(res.genus!.prob)
+        expect(res.top3_genera[0].family).toBe(res.family!.name)
         expect(res.abstain_reason).toBe(exp.decision_rank === 'abstain' ? 'below_family_threshold' : null)
-        expect(res.species.prob).toBeLessThanOrEqual(res.genus.prob)
-        expect(res.genus.prob).toBeLessThanOrEqual(res.family.prob)
+        expect(res.species!.prob).toBeLessThanOrEqual(res.genus!.prob)
+        expect(res.genus!.prob).toBeLessThanOrEqual(res.family!.prob)
 
         const diff = Math.max(
-          Math.abs(res.family.raw_prob - exp.raw_p_fam),
-          Math.abs(res.genus.raw_prob - exp.raw_p_gen),
-          Math.abs(res.species.raw_prob - exp.raw_p_sp),
-          Math.abs(res.family.prob - exp.cal_p_fam),
-          Math.abs(res.genus.prob - exp.cal_p_gen),
-          Math.abs(res.species.prob - exp.cal_p_sp),
+          Math.abs(res.family!.raw_prob - exp.raw_p_fam),
+          Math.abs(res.genus!.raw_prob - exp.raw_p_gen),
+          Math.abs(res.species!.raw_prob - exp.raw_p_sp),
+          Math.abs(res.family!.prob - exp.cal_p_fam),
+          Math.abs(res.genus!.prob - exp.cal_p_gen),
+          Math.abs(res.species!.prob - exp.cal_p_sp),
         )
         expect(diff).toBeLessThanOrEqual(1e-4)
         if (diff > maxDiff) maxDiff = diff
@@ -419,9 +430,27 @@ describe.skipIf(!HAS_STAGE)('WASM onnxruntime-web 20/20 golden parity on head_im
       const res = decodeImmatureLogits(logits, bundle, 'larva', 0.96)
       expect(res.decision_rank).toBe('abstain')
       expect(res.abstain_reason).toBe('inconsistent_taxonomy')
+      expect(res.family).toBeNull()
+      expect(res.genus).toBeNull()
+      expect(res.species).toBeNull()
       expect(res.top3_genera).toHaveLength(3)
       for (const g of res.top3_genera) expect(incompatGenNames.has(g.name)).toBe(false)
     }
+
+    // Mixed-mass Sol F1 test: 0.33 on conflicting leaf 649 (Sesiidae/Biblis hyperia) + 0.34 on coherent
+    // Sesiidae leaf 839 + 0.33 on leaf 0 -> conflicting mass must NOT support confirmed Sesiidae (0.34 -> 75.29% < 85%)
+    const mixedLogits = new Float64Array(bundle.nLeaves).fill(-100)
+    mixedLogits[649] = Math.log(0.33)
+    mixedLogits[839] = Math.log(0.34)
+    mixedLogits[0] = Math.log(0.33)
+    const resMixed = decodeImmatureLogits(mixedLogits, bundle, 'larva', 0.95)
+    expect(resMixed.decision_rank).toBe('abstain')
+    expect(resMixed.abstain_reason).toBe('below_family_threshold')
+    expect(resMixed.family?.name).toBe('Sesiidae')
+    expect(resMixed.family?.raw_prob).toBeCloseTo(0.34, 4)
+    expect(resMixed.family?.prob).toBeCloseTo(0.7529, 4)
+    expect(resMixed.family!.prob).toBeLessThan(0.85)
+    expect(resMixed.top3_genera.map(g => g.name)).not.toContain('Sesia')
 
     // Even as runner-up behind a coherent species, Sesia (leaf 649) must never appear in top3_genera
     const runnerLogits = new Float64Array(bundle.nLeaves).fill(-20)
@@ -710,7 +739,7 @@ describe('offlineEngine ImmLep-v1 lifecycle and full-BioCLIP-only guard', () => 
       expect(larvaRes.immatureId.stage).toBe('larva')
       expect(larvaRes.immatureId.route_score).toBeGreaterThanOrEqual(0.85)
       expect(larvaRes.immatureId.decision_rank).toBe('species')
-      expect(larvaRes.immatureId.species.name).toBe('Syntomeida epilais')
+      expect(larvaRes.immatureId.species?.name).toBe('Syntomeida epilais')
     }
 
     // 6. Removing 'full' cleans up all 5 immature files while keeping 'small' intact

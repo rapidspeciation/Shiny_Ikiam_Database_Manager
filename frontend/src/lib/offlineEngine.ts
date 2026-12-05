@@ -1206,10 +1206,6 @@ export function createEngine(
       canvas.width = img.naturalWidth
       canvas.height = img.naturalHeight
       const ctx = canvas.getContext('2d', { willReadFrequently: true })!
-      if (typeof ctx.fillRect === 'function') {
-        ctx.fillStyle = 'rgb(128, 128, 128)'
-        ctx.fillRect(0, 0, canvas.width, canvas.height)
-      }
       ctx.drawImage(img, 0, 0)
       const data = ctx.getImageData(0, 0, canvas.width, canvas.height)
       canvas.width = canvas.height = 0

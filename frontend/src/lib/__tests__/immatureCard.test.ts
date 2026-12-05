@@ -14,6 +14,10 @@ describe('immatureCard', () => {
       expect(r).not.toBeNull()
       if (!r || !r.triggered) continue
       expect(r.cutoffs).toEqual(CUTOFFS)
+      if (!r.species || !r.genus || !r.family) {
+        expect(r.decision_rank).toBe('abstain')
+        continue
+      }
       expect(r.species.prob).toBeLessThanOrEqual(r.genus.prob)
       expect(r.genus.prob).toBeLessThanOrEqual(r.family.prob)
       const expected = r.species.prob >= 0.9 ? 'species' : r.genus.prob >= 0.85 ? 'genus' : r.family.prob >= 0.85 ? 'family' : 'abstain'

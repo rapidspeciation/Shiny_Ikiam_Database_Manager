@@ -69,32 +69,32 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def _to_rgb_grey_bg(im):
-    """Convert a PIL Image to RGB, compositing any alpha/transparency onto neutral grey (128, 128, 128)."""
+def _to_rgb_black_bg(im):
+    """Convert a PIL Image to RGB, compositing any alpha/transparency onto black (0, 0, 0) for 3-way browser parity."""
     from PIL import Image
 
     if im.mode == "RGB" and "transparency" not in im.info:
         return im
     has_alpha = im.mode in ("RGBA", "LA", "PA", "RGBa", "La") or "transparency" in im.info
     if has_alpha:
-        bg = Image.new("RGBA", im.size, (128, 128, 128, 255))
+        bg = Image.new("RGBA", im.size, (0, 0, 0, 255))
         return Image.alpha_composite(bg, im.convert("RGBA")).convert("RGB")
     return im.convert("RGB")
 
 
 def open_exif_rgb(raw_bytes: bytes):
-    """Decode raw image bytes into an EXIF-oriented RGB PIL Image (alpha composited on neutral grey 128)."""
+    """Decode raw image bytes into an EXIF-oriented RGB PIL Image (alpha composited on black 0)."""
     from PIL import Image, ImageOps
 
     with Image.open(io.BytesIO(raw_bytes)) as im:
-        return _to_rgb_grey_bg(ImageOps.exif_transpose(im))
+        return _to_rgb_black_bg(ImageOps.exif_transpose(im))
 
 
 def crop_center70_tensor(pil_rgb) -> np.ndarray:
     """Center-70% crop -> grey-(128,128,128) square letterbox -> 224x224 BICUBIC -> BioCLIP NCHW float32."""
     from PIL import Image
 
-    pil_rgb = _to_rgb_grey_bg(pil_rgb)
+    pil_rgb = _to_rgb_black_bg(pil_rgb)
     w, h = pil_rgb.size
     cw = max(1, round(w * 0.70))
     ch = max(1, round(h * 0.70))
@@ -266,74 +266,106 @@ class ImmatureIdentifier:
         e = np.exp(z)
         probs = e / np.sum(e)
 
-        fam_p = np.bincount(self.leaf_to_fam, weights=probs, minlength=self.n_fam)
-        gen_p = np.bincount(self.leaf_to_gen, weights=probs, minlength=self.n_gen)
+        fam_p_all = np.bincount(self.leaf_to_fam, weights=probs, minlength=self.n_fam)
+        gen_p_all = np.bincount(self.leaf_to_gen, weights=probs, minlength=self.n_gen)
 
-        f_star = int(np.argmax(fam_p))
+        f_star = int(np.argmax(fam_p_all))
         gc = self.fam_to_gen[f_star]
-        g_star = int(gc[int(np.argmax(gen_p[gc]))])
+        g_star = int(gc[int(np.argmax(gen_p_all[gc]))])
         sc = self.gen_to_sp[g_star]
         s_star = int(sc[int(np.argmax(probs[sc]))])
 
-        raw_fam = float(fam_p[f_star])
-        raw_gen = float(gen_p[g_star])
-        raw_sp = float(probs[s_star])
+        # Coherent-only probability mass (zeroing out incompatible leaves without renormalizing)
+        probs_coh = probs.copy()
+        for bad_leaf in self.incompatible_leaves:
+            probs_coh[bad_leaf] = 0.0
+        fam_p_coh = np.bincount(self.leaf_to_fam, weights=probs_coh, minlength=self.n_fam)
+        gen_p_coh = np.bincount(self.leaf_to_gen, weights=probs_coh, minlength=self.n_gen)
 
-        pf = eval_smooth_beta(raw_fam, self.cal_fam)
-        pg = min(eval_smooth_beta(raw_gen, self.cal_gen), pf)
-        ps = min(eval_smooth_beta(raw_sp, self.cal_sp), pg)
+        order_g = np.argsort(-gen_p_coh, kind="stable")
 
         if s_star in self.incompatible_leaves:
             decision_rank = "abstain"
             abstain_reason = "inconsistent_taxonomy"
-        elif ps >= self.tau_sp:
-            decision_rank = "species"
-            abstain_reason = None
-        elif pg >= self.tau_gen:
-            decision_rank = "genus"
-            abstain_reason = None
-        elif pf >= self.tau_fam:
-            decision_rank = "family"
-            abstain_reason = None
+            family_obj = None
+            genus_obj = None
+            species_obj = None
+            top3_genera = []
+            for g in order_g:
+                gi = int(g)
+                if gi in self.incompatible_genera:
+                    continue
+                rg = float(gen_p_coh[gi])
+                top3_genera.append(
+                    {
+                        "name": self.gen_names[gi],
+                        "family": self.fam_names[self.gen_to_fam_idx[gi]],
+                        "prob": round(eval_smooth_beta(rg, self.cal_gen), 4),
+                        "raw_prob": round(rg, 4),
+                    }
+                )
+                if len(top3_genera) >= 3:
+                    break
         else:
-            decision_rank = "abstain"
-            abstain_reason = "below_family_threshold"
+            raw_fam = float(fam_p_coh[f_star])
+            raw_gen = float(gen_p_coh[g_star])
+            raw_sp = float(probs_coh[s_star])
 
-        order_g = np.argsort(-gen_p, kind="stable")
-        top3_genera = []
-        if g_star not in self.incompatible_genera:
-            top3_genera.append(
-                {
-                    "name": self.gen_names[g_star],
-                    "family": self.fam_names[self.gen_to_fam_idx[g_star]],
-                    "prob": round(pg, 4),
-                    "raw_prob": round(raw_gen, 4),
-                }
-            )
-        for g in order_g:
-            gi = int(g)
-            if gi == g_star or gi in self.incompatible_genera:
-                continue
-            rg = float(gen_p[gi])
-            top3_genera.append(
-                {
-                    "name": self.gen_names[gi],
-                    "family": self.fam_names[self.gen_to_fam_idx[gi]],
-                    "prob": round(eval_smooth_beta(rg, self.cal_gen), 4),
-                    "raw_prob": round(rg, 4),
-                }
-            )
-            if len(top3_genera) >= 3:
-                break
+            pf = eval_smooth_beta(raw_fam, self.cal_fam)
+            pg = min(eval_smooth_beta(raw_gen, self.cal_gen), pf)
+            ps = min(eval_smooth_beta(raw_sp, self.cal_sp), pg)
+
+            if ps >= self.tau_sp:
+                decision_rank = "species"
+                abstain_reason = None
+            elif pg >= self.tau_gen:
+                decision_rank = "genus"
+                abstain_reason = None
+            elif pf >= self.tau_fam:
+                decision_rank = "family"
+                abstain_reason = None
+            else:
+                decision_rank = "abstain"
+                abstain_reason = "below_family_threshold"
+
+            family_obj = {"name": self.fam_names[f_star], "prob": round(pf, 4), "raw_prob": round(raw_fam, 4)}
+            genus_obj = {"name": self.gen_names[g_star], "prob": round(pg, 4), "raw_prob": round(raw_gen, 4)}
+            species_obj = {"name": self.sp_names[s_star], "prob": round(ps, 4), "raw_prob": round(raw_sp, 4)}
+
+            top3_genera = []
+            if g_star not in self.incompatible_genera:
+                top3_genera.append(
+                    {
+                        "name": self.gen_names[g_star],
+                        "family": self.fam_names[self.gen_to_fam_idx[g_star]],
+                        "prob": round(pg, 4),
+                        "raw_prob": round(raw_gen, 4),
+                    }
+                )
+            for g in order_g:
+                gi = int(g)
+                if gi == g_star or gi in self.incompatible_genera:
+                    continue
+                rg = float(gen_p_coh[gi])
+                top3_genera.append(
+                    {
+                        "name": self.gen_names[gi],
+                        "family": self.fam_names[self.gen_to_fam_idx[gi]],
+                        "prob": round(eval_smooth_beta(rg, self.cal_gen), 4),
+                        "raw_prob": round(rg, 4),
+                    }
+                )
+                if len(top3_genera) >= 3:
+                    break
 
         return {
             "triggered": True,
             "stage": stage,
             "route_score": round(float(route_score), 4),
             "decision_rank": decision_rank,
-            "family": {"name": self.fam_names[f_star], "prob": round(pf, 4), "raw_prob": round(raw_fam, 4)},
-            "genus": {"name": self.gen_names[g_star], "prob": round(pg, 4), "raw_prob": round(raw_gen, 4)},
-            "species": {"name": self.sp_names[s_star], "prob": round(ps, 4), "raw_prob": round(raw_sp, 4)},
+            "family": family_obj,
+            "genus": genus_obj,
+            "species": species_obj,
             "top3_genera": top3_genera,
             "cutoffs": {"species": self.tau_sp, "genus": self.tau_gen, "family": self.tau_fam},
             "model_version": self.model_version,

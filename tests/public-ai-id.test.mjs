@@ -709,15 +709,15 @@ test('public-ai-id: /metadata advertises immature_id fail-closed (SHA-256 + kill
     });
   }
 
-  // 5. immatureIdBlock preserves abstain_reason: 'inconsistent_taxonomy'
+  // 5. immatureIdBlock suppresses family/genus/species to null on inconsistent_taxonomy and requires non-null on confirmed ranks
   const incBlock = immatureIdBlock({
     triggered: true,
     stage: 'larva',
     route_score: 0.96,
     decision_rank: 'abstain',
-    family: { name: 'Sesiidae', prob: 0.99, raw_prob: 0.99 },
-    genus: { name: 'Sesia', prob: 0.99, raw_prob: 0.99 },
-    species: { name: 'Biblis hyperia', prob: 0.99, raw_prob: 0.99 },
+    family: null,
+    genus: null,
+    species: null,
     top3_genera: [{ name: 'Syntomeida', family: 'Erebidae', prob: 0.01, raw_prob: 0.01 }],
     cutoffs: { species: 0.9, genus: 0.85, family: 0.85 },
     model_version: IMMATURE_MODEL_VERSION,
@@ -725,5 +725,16 @@ test('public-ai-id: /metadata advertises immature_id fail-closed (SHA-256 + kill
   });
   assert.equal(incBlock?.decision_rank, 'abstain');
   assert.equal(incBlock?.abstain_reason, 'inconsistent_taxonomy');
+  assert.equal(incBlock?.family, null);
+  assert.equal(incBlock?.genus, null);
+  assert.equal(incBlock?.species, null);
+  assert.equal(
+    immatureIdBlock({
+      ...incBlock,
+      decision_rank: 'species',
+      abstain_reason: null,
+    }),
+    null,
+  );
   await app.publicAiId.idle();
 });

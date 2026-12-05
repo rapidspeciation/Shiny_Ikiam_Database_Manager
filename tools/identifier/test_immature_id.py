@@ -107,16 +107,16 @@ class TestImmatureRoutingAndKillSwitch(unittest.TestCase):
         upright = imm_mod.open_exif_rgb(buf.getvalue())
         self.assertEqual(upright.size, (200, 100))
 
-    def test_transparent_png_composited_on_neutral_grey_before_center70(self):
+    def test_transparent_png_composited_on_black_before_center70(self):
         # 60x40 RGBA PNG with 4 quadrants inside the center-70% crop (42x28, x in [9,51), y in [6,34)):
-        #   TL: fully transparent red (255, 0, 0, 0) -> must become neutral grey (128, 128, 128)
-        #   TR: semi-transparent red (255, 0, 0, 128) -> (192, 64, 64)
-        #   BL: semi-transparent green (20, 200, 80, 64) -> (101, 146, 116)
+        #   TL: fully transparent red (255, 0, 0, 0) -> must become black (0, 0, 0)
+        #   TR: Sol's semi-transparent pixel (201, 41, 77, 13) -> (10, 2, 4)
+        #   BL: semi-transparent green (20, 200, 80, 64) -> (5, 50, 20)
         #   BR: opaque blue (10, 40, 220, 255) -> (10, 40, 220)
         W, H = 60, 40
         arr = np.zeros((H, W, 4), dtype=np.uint8)
         arr[: H // 2, : W // 2] = (255, 0, 0, 0)
-        arr[: H // 2, W // 2 :] = (255, 0, 0, 128)
+        arr[: H // 2, W // 2 :] = (201, 41, 77, 13)
         arr[H // 2 :, : W // 2] = (20, 200, 80, 64)
         arr[H // 2 :, W // 2 :] = (10, 40, 220, 255)
         rgba_im = Image.fromarray(arr, mode="RGBA")
@@ -125,21 +125,24 @@ class TestImmatureRoutingAndKillSwitch(unittest.TestCase):
 
         rgb_from_bytes = imm_mod.open_exif_rgb(buf.getvalue())
         self.assertEqual(rgb_from_bytes.mode, "RGB")
-        self.assertEqual(rgb_from_bytes.getpixel((15, 10)), (128, 128, 128))
-        self.assertEqual(rgb_from_bytes.getpixel((45, 10)), (192, 64, 64))
-        self.assertEqual(rgb_from_bytes.getpixel((15, 30)), (101, 146, 116))
+        self.assertEqual(rgb_from_bytes.getpixel((15, 10)), (0, 0, 0))
+        self.assertEqual(rgb_from_bytes.getpixel((45, 10)), (10, 2, 4))
+        self.assertEqual(rgb_from_bytes.getpixel((15, 30)), (5, 50, 20))
         self.assertEqual(rgb_from_bytes.getpixel((45, 30)), (10, 40, 220))
 
         x_bytes = imm_mod.crop_center70_tensor(rgb_from_bytes)
         x_direct = imm_mod.crop_center70_tensor(rgba_im)
         np.testing.assert_allclose(x_bytes, x_direct, atol=1e-6)
-        # Sample inside top-left quadrant of the 42x28 letterboxed image (row ~70, col ~56) -> neutral grey
+        # Letterbox padding at top row stays neutral grey (128, 128, 128)
         grey_r = (128.0 / 255.0 - imm_mod.BIOCLIP_MEAN[0]) / imm_mod.BIOCLIP_STD[0]
-        grey_g = (128.0 / 255.0 - imm_mod.BIOCLIP_MEAN[1]) / imm_mod.BIOCLIP_STD[1]
-        grey_b = (128.0 / 255.0 - imm_mod.BIOCLIP_MEAN[2]) / imm_mod.BIOCLIP_STD[2]
-        self.assertAlmostEqual(float(x_bytes[0, 0, 70, 56]), grey_r, places=4)
-        self.assertAlmostEqual(float(x_bytes[0, 1, 70, 56]), grey_g, places=4)
-        self.assertAlmostEqual(float(x_bytes[0, 2, 70, 56]), grey_b, places=4)
+        self.assertAlmostEqual(float(x_bytes[0, 0, 0, 112]), grey_r, places=4)
+        # Sample inside top-left quadrant of the 42x28 letterboxed image (row 70, col 56) -> black (0, 0, 0)
+        blk_r = (0.0 - imm_mod.BIOCLIP_MEAN[0]) / imm_mod.BIOCLIP_STD[0]
+        blk_g = (0.0 - imm_mod.BIOCLIP_MEAN[1]) / imm_mod.BIOCLIP_STD[1]
+        blk_b = (0.0 - imm_mod.BIOCLIP_MEAN[2]) / imm_mod.BIOCLIP_STD[2]
+        self.assertAlmostEqual(float(x_bytes[0, 0, 70, 56]), blk_r, places=4)
+        self.assertAlmostEqual(float(x_bytes[0, 1, 70, 56]), blk_g, places=4)
+        self.assertAlmostEqual(float(x_bytes[0, 2, 70, 56]), blk_b, places=4)
 
 
 class TestImmatureGoldenParityAndFailClosed(unittest.TestCase):
@@ -210,9 +213,27 @@ class TestImmatureGoldenParityAndFailClosed(unittest.TestCase):
             res = self.ident.decode_logits(logits, stage="larva", route_score=0.96)
             self.assertEqual(res["decision_rank"], "abstain", f"leaf {leaf}")
             self.assertEqual(res["abstain_reason"], "inconsistent_taxonomy", f"leaf {leaf}")
+            self.assertIsNone(res["family"], f"leaf {leaf}: family must be None")
+            self.assertIsNone(res["genus"], f"leaf {leaf}: genus must be None")
+            self.assertIsNone(res["species"], f"leaf {leaf}: species must be None")
             self.assertEqual(len(res["top3_genera"]), 3)
             for cand in res["top3_genera"]:
                 self.assertNotIn(cand["name"], incompat_gen_names, f"leaf {leaf}: leaked {cand['name']}")
+
+        # Mixed-mass Sol F1 test: 0.33 on conflicting leaf 649 (Sesiidae/Biblis hyperia) + 0.34 on coherent
+        # Sesiidae leaf 839 + 0.33 on leaf 0 -> conflicting mass must NOT support confirmed Sesiidae (0.34 -> 75.29% < 85%)
+        mixed = np.full(self.ident.n_leaves, -100.0, dtype=np.float64)
+        mixed[649] = np.log(0.33)
+        mixed[839] = np.log(0.34)
+        mixed[0] = np.log(0.33)
+        res_mixed = self.ident.decode_logits(mixed, stage="larva", route_score=0.95)
+        self.assertEqual(res_mixed["decision_rank"], "abstain")
+        self.assertEqual(res_mixed["abstain_reason"], "below_family_threshold")
+        self.assertEqual(res_mixed["family"]["name"], "Sesiidae")
+        self.assertAlmostEqual(res_mixed["family"]["raw_prob"], 0.34, places=4)
+        self.assertAlmostEqual(res_mixed["family"]["prob"], 0.7529, places=4)
+        self.assertLess(res_mixed["family"]["prob"], 0.85)
+        self.assertNotIn("Sesia", [g["name"] for g in res_mixed["top3_genera"]])
 
         # Even as a strong runner-up behind a coherent species, Sesia (leaf 649) must never appear in top3_genera
         logits = np.full(self.ident.n_leaves, -20.0, dtype=np.float64)

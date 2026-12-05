@@ -67,19 +67,32 @@ export interface ImmatureGenusCandidate {
   raw_prob: number
 }
 
-export interface ImmatureTriggeredResult {
+export interface ImmatureTriggeredBase {
   triggered: true
   stage: ImmatureStage
   route_score: number
-  decision_rank: ImmatureDecisionRank
-  family: ImmatureTaxonProb
-  genus: ImmatureTaxonProb
-  species: ImmatureTaxonProb
   top3_genera: ImmatureGenusCandidate[]
   cutoffs: { species: number; genus: number; family: number }
   model_version: string
-  abstain_reason: null | 'below_family_threshold' | 'inconsistent_taxonomy'
 }
+
+export interface ImmatureConfirmedResult extends ImmatureTriggeredBase {
+  decision_rank: 'species' | 'genus' | 'family'
+  family: ImmatureTaxonProb
+  genus: ImmatureTaxonProb
+  species: ImmatureTaxonProb
+  abstain_reason: null
+}
+
+export interface ImmatureAbstainResult extends ImmatureTriggeredBase {
+  decision_rank: 'abstain'
+  family: ImmatureTaxonProb | null
+  genus: ImmatureTaxonProb | null
+  species: ImmatureTaxonProb | null
+  abstain_reason: 'below_family_threshold' | 'inconsistent_taxonomy'
+}
+
+export type ImmatureTriggeredResult = ImmatureConfirmedResult | ImmatureAbstainResult
 
 export interface ImmatureUnsupportedStageResult {
   triggered: false
@@ -133,10 +146,30 @@ export function parseImmatureId(raw: unknown): ImmatureIdResult | null {
     const rp = prob(o.raw_prob)
     return p !== null && rp !== null ? { name: o.name, prob: p, raw_prob: rp } : null
   }
-  const family = taxon(r.family)
-  const genus = taxon(r.genus)
-  const species = taxon(r.species)
-  if (!family || !genus || !species) return null
+  const isAbstain = r.decision_rank === 'abstain'
+  const abstainReason = isAbstain
+    ? r.abstain_reason === 'inconsistent_taxonomy'
+      ? ('inconsistent_taxonomy' as const)
+      : ('below_family_threshold' as const)
+    : null
+  let family: ImmatureTaxonProb | null = null
+  let genus: ImmatureTaxonProb | null = null
+  let species: ImmatureTaxonProb | null = null
+  if (abstainReason === 'inconsistent_taxonomy') {
+    if (r.family !== null && r.family !== undefined && !taxon(r.family)) return null
+    if (r.genus !== null && r.genus !== undefined && !taxon(r.genus)) return null
+    if (r.species !== null && r.species !== undefined && !taxon(r.species)) return null
+  } else if (isAbstain) {
+    family = r.family === null ? null : taxon(r.family)
+    genus = r.genus === null ? null : taxon(r.genus)
+    species = r.species === null ? null : taxon(r.species)
+    if ((r.family !== null && !family) || (r.genus !== null && !genus) || (r.species !== null && !species)) return null
+  } else {
+    family = taxon(r.family)
+    genus = taxon(r.genus)
+    species = taxon(r.species)
+    if (!family || !genus || !species) return null
+  }
   if (!Array.isArray(r.top3_genera) || !r.top3_genera.length) return null
   const top3: ImmatureGenusCandidate[] = []
   for (const item of r.top3_genera.slice(0, 3)) {
@@ -152,24 +185,18 @@ export function parseImmatureId(raw: unknown): ImmatureIdResult | null {
   if (!cut || typeof cut !== 'object') return null
   const cSp = Number(cut.species), cGen = Number(cut.genus), cFam = Number(cut.family)
   if (![cSp, cGen, cFam].every(v => Number.isFinite(v) && v >= 0 && v <= 1)) return null
-  return {
+  const base: ImmatureTriggeredBase = {
     triggered: true,
     stage: r.stage,
     route_score: routeScore,
-    decision_rank: r.decision_rank,
-    family,
-    genus,
-    species,
     top3_genera: top3,
     cutoffs: { species: cSp, genus: cGen, family: cFam },
     model_version: modelVersion,
-    abstain_reason:
-      r.decision_rank === 'abstain'
-        ? r.abstain_reason === 'inconsistent_taxonomy'
-          ? 'inconsistent_taxonomy'
-          : 'below_family_threshold'
-        : null,
   }
+  if (r.decision_rank === 'abstain') {
+    return { ...base, decision_rank: 'abstain', family, genus, species, abstain_reason: abstainReason! }
+  }
+  return { ...base, decision_rank: r.decision_rank, family: family!, genus: genus!, species: species!, abstain_reason: null }
 }
 
 /**

@@ -1709,8 +1709,8 @@ export function center70CropBox(W: number, H: number): [number, number, number, 
   return [x0, y0, x0 + cw, y0 + ch]
 }
 
-/** Composite RGBA onto neutral grey (128, 128, 128) when any pixel has alpha < 255; bit-identical zero-copy NO-OP on opaque images. */
-export function compositeRgbaOnGrey(img: Rgba): Rgba {
+/** Composite RGBA onto black (0, 0, 0) when any pixel has alpha < 255 (exact 3-way parity with Pillow & browser JPEG); zero-copy NO-OP on opaque images. */
+export function compositeRgbaOnBlack(img: Rgba): Rgba {
   const d = img.data
   let hasAlpha = false
   for (let i = 3; i < d.length; i += 4) {
@@ -1729,24 +1729,23 @@ export function compositeRgbaOnGrey(img: Rgba): Rgba {
       out[i + 2] = d[i + 2]
       out[i + 3] = 255
     } else if (a === 0) {
-      out[i] = 128
-      out[i + 1] = 128
-      out[i + 2] = 128
+      out[i] = 0
+      out[i + 1] = 0
+      out[i + 2] = 0
       out[i + 3] = 255
     } else {
-      const inv = 255 - a
-      out[i] = Math.floor((d[i] * a + 128 * inv + 127) / 255)
-      out[i + 1] = Math.floor((d[i + 1] * a + 128 * inv + 127) / 255)
-      out[i + 2] = Math.floor((d[i + 2] * a + 128 * inv + 127) / 255)
+      out[i] = Math.floor((d[i] * a + 127) / 255)
+      out[i + 1] = Math.floor((d[i + 1] * a + 127) / 255)
+      out[i + 2] = Math.floor((d[i + 2] * a + 127) / 255)
       out[i + 3] = 255
     }
   }
   return { width: img.width, height: img.height, data: out }
 }
 
-/** Center-70% crop -> grey-(128,128,128) square letterbox -> 224x224 Pillow-exact BICUBIC RGB bytes (alpha composited on grey 128). */
+/** Center-70% crop -> grey-(128,128,128) square letterbox -> 224x224 Pillow-exact BICUBIC RGB bytes (alpha composited on black 0). */
 export function center70Crop(img: Rgba, size = 224): Uint8Array {
-  const opaque = compositeRgbaOnGrey(img)
+  const opaque = compositeRgbaOnBlack(img)
   return letterboxCrop(opaque, center70CropBox(opaque.width, opaque.height), size)
 }
 
@@ -1893,45 +1892,74 @@ export function decodeImmatureLogits(
   for (let i = 0; i < bundle.nLeaves; i++) probs[i] = logits[i]
   softmaxInPlace(probs)
 
-  const famP = new Float64Array(bundle.nFam)
-  const genP = new Float64Array(bundle.nGen)
+  const famPAll = new Float64Array(bundle.nFam)
+  const genPAll = new Float64Array(bundle.nGen)
   for (let i = 0; i < bundle.nLeaves; i++) {
-    famP[bundle.leafToFam[i]] += probs[i]
-    genP[bundle.leafToGen[i]] += probs[i]
+    famPAll[bundle.leafToFam[i]] += probs[i]
+    genPAll[bundle.leafToGen[i]] += probs[i]
   }
 
   let fStar = 0
-  for (let f = 1; f < bundle.nFam; f++) if (famP[f] > famP[fStar]) fStar = f
+  for (let f = 1; f < bundle.nFam; f++) if (famPAll[f] > famPAll[fStar]) fStar = f
   const gc = bundle.famToGen[fStar]
   let gStar = gc[0]
-  for (let i = 1; i < gc.length; i++) if (genP[gc[i]] > genP[gStar]) gStar = gc[i]
+  for (let i = 1; i < gc.length; i++) if (genPAll[gc[i]] > genPAll[gStar]) gStar = gc[i]
   const sc = bundle.genToSp[gStar]
   let sStar = sc[0]
   for (let i = 1; i < sc.length; i++) if (probs[sc[i]] > probs[sStar]) sStar = sc[i]
 
-  const rawFam = famP[fStar]
-  const rawGen = genP[gStar]
-  const rawSp = probs[sStar]
+  // Coherent-only probability mass (zeroing out incompatible leaves without renormalizing)
+  const probsCoh = new Float64Array(probs)
+  for (const badLeaf of bundle.incompatibleLeaves) probsCoh[badLeaf] = 0
+  const famPCoh = new Float64Array(bundle.nFam)
+  const genPCoh = new Float64Array(bundle.nGen)
+  for (let i = 0; i < bundle.nLeaves; i++) {
+    famPCoh[bundle.leafToFam[i]] += probsCoh[i]
+    genPCoh[bundle.leafToGen[i]] += probsCoh[i]
+  }
+
+  const orderG = Array.from({ length: bundle.nGen }, (_, i) => i).sort((a, b) => genPCoh[b] - genPCoh[a] || a - b)
+
+  if (bundle.incompatibleLeaves.has(sStar)) {
+    const top3: ImmatureGenusCandidate[] = []
+    for (const g of orderG) {
+      if (bundle.incompatibleGenera.has(g)) continue
+      top3.push({
+        name: bundle.genNames[g],
+        family: bundle.famNames[bundle.genToFamIdx[g]],
+        prob: round4(evalImmatureBeta(genPCoh[g], bundle.calGen)),
+        raw_prob: round4(genPCoh[g]),
+      })
+      if (top3.length >= 3) break
+    }
+    return {
+      triggered: true,
+      stage,
+      route_score: round4(routeScore),
+      decision_rank: 'abstain',
+      family: null,
+      genus: null,
+      species: null,
+      top3_genera: top3,
+      cutoffs: { species: bundle.tauSp, genus: bundle.tauGen, family: bundle.tauFam },
+      model_version: bundle.modelVersion,
+      abstain_reason: 'inconsistent_taxonomy',
+    }
+  }
+
+  const rawFam = famPCoh[fStar]
+  const rawGen = genPCoh[gStar]
+  const rawSp = probsCoh[sStar]
 
   const pf = evalImmatureBeta(rawFam, bundle.calFam)
   const pg = Math.min(evalImmatureBeta(rawGen, bundle.calGen), pf)
   const ps = Math.min(evalImmatureBeta(rawSp, bundle.calSp), pg)
 
-  let decisionRank: ImmatureDecisionRank
-  let abstainReason: null | 'below_family_threshold' | 'inconsistent_taxonomy' = null
-  if (bundle.incompatibleLeaves.has(sStar)) {
-    decisionRank = 'abstain'
-    abstainReason = 'inconsistent_taxonomy'
-  } else if (ps >= bundle.tauSp) decisionRank = 'species'
-  else if (pg >= bundle.tauGen) decisionRank = 'genus'
-  else if (pf >= bundle.tauFam) decisionRank = 'family'
-  else {
-    decisionRank = 'abstain'
-    abstainReason = 'below_family_threshold'
-  }
+  const familyObj = { name: bundle.famNames[fStar], prob: round4(pf), raw_prob: round4(rawFam) }
+  const genusObj = { name: bundle.genNames[gStar], prob: round4(pg), raw_prob: round4(rawGen) }
+  const speciesObj = { name: bundle.spNames[sStar], prob: round4(ps), raw_prob: round4(rawSp) }
 
-  // top3_genera: g_star first (if coherent), then highest coherent global gen_p indices (!= g_star), up to 3
-  const orderG = Array.from({ length: bundle.nGen }, (_, i) => i).sort((a, b) => genP[b] - genP[a] || a - b)
+  // top3_genera: g_star first (if coherent), then highest coherent global genPCoh indices (!= g_star), up to 3
   const top3: ImmatureGenusCandidate[] = []
   if (!bundle.incompatibleGenera.has(gStar)) {
     top3.push({
@@ -1946,25 +1974,27 @@ export function decodeImmatureLogits(
     top3.push({
       name: bundle.genNames[g],
       family: bundle.famNames[bundle.genToFamIdx[g]],
-      prob: round4(evalImmatureBeta(genP[g], bundle.calGen)),
-      raw_prob: round4(genP[g]),
+      prob: round4(evalImmatureBeta(genPCoh[g], bundle.calGen)),
+      raw_prob: round4(genPCoh[g]),
     })
     if (top3.length >= 3) break
   }
 
-  return {
-    triggered: true,
+  const base = {
+    triggered: true as const,
     stage,
     route_score: round4(routeScore),
-    decision_rank: decisionRank,
-    family: { name: bundle.famNames[fStar], prob: round4(pf), raw_prob: round4(rawFam) },
-    genus: { name: bundle.genNames[gStar], prob: round4(pg), raw_prob: round4(rawGen) },
-    species: { name: bundle.spNames[sStar], prob: round4(ps), raw_prob: round4(rawSp) },
+    family: familyObj,
+    genus: genusObj,
+    species: speciesObj,
     top3_genera: top3,
     cutoffs: { species: bundle.tauSp, genus: bundle.tauGen, family: bundle.tauFam },
     model_version: bundle.modelVersion,
-    abstain_reason: abstainReason,
   }
+  if (ps >= bundle.tauSp) return { ...base, decision_rank: 'species', abstain_reason: null }
+  if (pg >= bundle.tauGen) return { ...base, decision_rank: 'genus', abstain_reason: null }
+  if (pf >= bundle.tauFam) return { ...base, decision_rank: 'family', abstain_reason: null }
+  return { ...base, decision_rank: 'abstain', abstain_reason: 'below_family_threshold' }
 }
 
 export interface LifeStageHead {
