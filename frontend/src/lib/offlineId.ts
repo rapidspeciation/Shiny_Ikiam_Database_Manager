@@ -766,6 +766,7 @@ export type FileRole =
   | 'immature-hierarchy'
   | 'immature-calibrator'
   | 'immature-taxonomy'
+  | 'immature-lifestage'
 
 /** The base files each model needs: the detector and legacy head serve both, each has its own encoder. */
 export const MODEL_ROLES: Record<ModelKind, FileRole[]> = {
@@ -780,8 +781,8 @@ export const FUSION_FULL_ROLES: FileRole[] = ['detector', 'encoder', ...FUSION_R
 export const FUSION_V2_ROLES: FileRole[] = ['dino-w1c', 'dino-w1d', 'fusion-v2-head-meta', 'fusion-v2-head']
 /** All 6 roles needed to run `full` with Slot 1 Option A (v2 INT8 ONNX head). */
 export const FUSION_V2_FULL_ROLES: FileRole[] = ['detector', 'encoder', ...FUSION_V2_ROLES]
-/** The 4 optional ImmLep-v1 immature-stage (caterpillar & pupa) files (< 1 MB total; runs ONLY with full BioCLIP encoder). */
-export const IMMATURE_ROLES: FileRole[] = ['immature-head', 'immature-hierarchy', 'immature-calibrator', 'immature-taxonomy']
+/** The 5 optional ImmLep-v1 immature-stage (caterpillar & pupa) + life-stage router files (~2.0 MB total; runs ONLY with full BioCLIP encoder). */
+export const IMMATURE_ROLES: FileRole[] = ['immature-head', 'immature-hierarchy', 'immature-calibrator', 'immature-taxonomy', 'immature-lifestage']
 /** Union of legacy, fusion v1, fusion v2, and immature roles for `full` (used when removing `full`). */
 export const ALL_FULL_ROLES: FileRole[] = [...MODEL_ROLES.full, ...FUSION_ROLES, 'fusion-v2-head-meta', 'fusion-v2-head', ...IMMATURE_ROLES]
 export const ENCODER_ROLE: Record<ModelKind, FileRole> = { full: 'encoder', small: 'student' }
@@ -795,7 +796,7 @@ export function hasFusionV2Listing(listed: readonly { role: string }[] | null | 
 export function hasFusionListing(listed: readonly { role: string }[] | null | undefined): boolean {
   return hasFusionV2Listing(listed) || (!!listed && FUSION_ROLES.every(r => listed.some(f => f.role === r)))
 }
-/** Whether a server/public listing offers all 4 ImmLep-v1 immature files. */
+/** Whether a server/public listing offers all 5 ImmLep-v1 immature files (head + metadata + life-stage router). */
 export function hasImmatureListing(listed: readonly { role: string }[] | null | undefined): boolean {
   return !!listed && IMMATURE_ROLES.every(r => listed.some(f => f.role === r))
 }
@@ -804,7 +805,7 @@ export function fullRolesFor(listed: readonly { role: string }[] | null | undefi
   const base = hasFusionV2Listing(listed) ? FUSION_V2_FULL_ROLES : hasFusionListing(listed) ? FUSION_FULL_ROLES : MODEL_ROLES.full
   return hasImmatureListing(listed) ? [...base, ...IMMATURE_ROLES] : base
 }
-/** Whether the phone has the complete 4-file ImmLep-v1 immature bundle stored alongside the full BioCLIP encoder. */
+/** Whether the phone has the complete 5-file ImmLep-v1 immature bundle stored alongside the full BioCLIP encoder. */
 export function immatureStored(stored: Record<string, StoredFile> | null | undefined): boolean {
   return rolesStored(['encoder', ...IMMATURE_ROLES], stored ?? null)
 }
@@ -836,6 +837,7 @@ export function roleOf(name: string, role?: string | null): FileRole {
   if (name === 'w2_hierarchy_meta.json') return 'immature-hierarchy'
   if (name === 'w2_calibrator_frozen.json') return 'immature-calibrator'
   if (name === 'immature_taxonomy_names.json') return 'immature-taxonomy'
+  if (name.startsWith('lifestage_head')) return 'immature-lifestage'
   return name.endsWith('.json') ? 'head-meta' : 'head'
 }
 
@@ -1908,4 +1910,136 @@ export function decodeImmatureLogits(
     model_version: bundle.modelVersion,
     abstain_reason: abstainReason,
   }
+}
+
+export interface LifeStageHead {
+  schema: string
+  version: string
+  sourceSha256: string
+  classes: readonly LifeStageClass[]
+  dim: number
+  hidden: number
+  temperature: number
+  thresholdNotAdult: number
+  mu: Float32Array
+  sd: Float32Array
+  b0: Float32Array
+  b1: Float32Array
+  w0: Uint16Array
+  w1: Uint16Array
+}
+
+export interface LifeStageHeadOutput {
+  probs: Record<LifeStageClass, number>
+  notAdult: number
+  threshold: number
+}
+
+/**
+ * Parse the compact zero-dependency FP16 life-stage MLP binary (`lifestage_head_cs6t_fp16.bin`, schema
+ * `wings-lifestage-fp16-bin/1`): magic `"LS1\0"` + uint32 hdrLen + UTF-8 JSON header + contiguous
+ * float32[dim] mu, float32[dim] sd, float32[hidden] b0, float32[6] b1, float16[hidden*dim] w0, float16[6*hidden] w1.
+ */
+export function parseLifeStageHead(buf: ArrayBuffer): LifeStageHead {
+  if (buf.byteLength < 8) throw new Error('lifestage head: truncated header')
+  const u8 = new Uint8Array(buf)
+  if (u8[0] !== 0x4c || u8[1] !== 0x53 || u8[2] !== 0x31 || u8[3] !== 0x00) {
+    throw new Error('lifestage head: bad magic (expected LS1\\0)')
+  }
+  const view = new DataView(buf)
+  const hdrLen = view.getUint32(4, true)
+  const payloadStart = 8 + hdrLen
+  if (hdrLen === 0 || payloadStart > buf.byteLength) throw new Error('lifestage head: invalid header length')
+  const hdr = JSON.parse(new TextDecoder().decode(u8.subarray(8, payloadStart))) as Record<string, unknown>
+  if (hdr.schema !== 'wings-lifestage-fp16-bin/1') throw new Error(`lifestage head: unexpected schema ${String(hdr.schema)}`)
+  const classes = hdr.classes
+  if (!Array.isArray(classes) || classes.length !== LIFESTAGE_CLASSES.length || classes.some((c, i) => c !== LIFESTAGE_CLASSES[i])) {
+    throw new Error('lifestage head: unexpected classes')
+  }
+  const dim = Number(hdr.dim)
+  const hidden = Number(hdr.hidden)
+  const temperature = Number(hdr.temperature)
+  const thresholdNotAdult = Number(hdr.threshold_not_adult)
+  if (!Number.isInteger(dim) || dim <= 0 || !Number.isInteger(hidden) || hidden <= 0) throw new Error('lifestage head: invalid dims')
+  if (!Number.isFinite(temperature) || temperature <= 0) throw new Error('lifestage head: invalid temperature')
+  if (!Number.isFinite(thresholdNotAdult) || thresholdNotAdult < 0 || thresholdNotAdult > 1) throw new Error('lifestage head: invalid threshold')
+  const nCls = classes.length
+  const expectedPayload = (dim + dim + hidden + nCls) * 4 + (hidden * dim + nCls * hidden) * 2
+  if (buf.byteLength - payloadStart !== expectedPayload) {
+    throw new Error(`lifestage head: payload size ${buf.byteLength - payloadStart} != expected ${expectedPayload}`)
+  }
+  // Ensure 4-byte alignment for typed-array views (the published binary has payloadStart === 320).
+  const payloadBuf = payloadStart % 4 === 0 ? buf : buf.slice(payloadStart)
+  let off = payloadStart % 4 === 0 ? payloadStart : 0
+  const takeF32 = (len: number) => {
+    const arr = new Float32Array(payloadBuf, off, len)
+    off += len * 4
+    return arr
+  }
+  const takeU16 = (len: number) => {
+    const arr = new Uint16Array(payloadBuf, off, len)
+    off += len * 2
+    return arr
+  }
+  const mu = takeF32(dim)
+  const sd = takeF32(dim)
+  const b0 = takeF32(hidden)
+  const b1 = takeF32(nCls)
+  const w0 = takeU16(hidden * dim)
+  const w1 = takeU16(nCls * hidden)
+  return {
+    schema: hdr.schema,
+    version: typeof hdr.version === 'string' ? hdr.version : 'lifestage-cs6t-20261014',
+    sourceSha256: typeof hdr.source_sha256 === 'string' ? hdr.source_sha256 : '',
+    classes: LIFESTAGE_CLASSES,
+    dim,
+    hidden,
+    temperature,
+    thresholdNotAdult,
+    mu,
+    sd,
+    b0,
+    b1,
+    w0,
+    w1,
+  }
+}
+
+/**
+ * Run the FP16 life-stage MLP on a 1024-D BioCLIP crop feature (L2-normalized internally to match tools/identifier/lifestage.py).
+ * Returns unrounded 6-class probabilities, `notAdult = 1 - P(adult)`, and `threshold`. (< 1.5 ms in JS, 0 extra encoder passes).
+ */
+export function runLifeStageHead(head: LifeStageHead, feat: Float32Array): LifeStageHeadOutput {
+  const { dim, hidden, mu, sd, b0, b1, w0, w1, temperature, thresholdNotAdult } = head
+  if (feat.length !== dim) throw new Error(`lifestage head: expected dim ${dim}, got ${feat.length}`)
+  const unit = l2NormalizeBioFeature(feat)
+  const z = new Float64Array(dim)
+  for (let j = 0; j < dim; j++) z[j] = (unit[j] - mu[j]) / sd[j]
+  const tab = halfTable()
+  const h = new Float64Array(hidden)
+  for (let i = 0; i < hidden; i++) {
+    let s = b0[i]
+    const row = i * dim
+    for (let j = 0; j < dim; j++) s += tab[w0[row + j]] * z[j]
+    h[i] = geluExact(s)
+  }
+  const nCls = LIFESTAGE_CLASSES.length
+  const logits = new Float64Array(nCls)
+  const invT = 1 / temperature
+  for (let k = 0; k < nCls; k++) {
+    let s = b1[k]
+    const row = k * hidden
+    for (let i = 0; i < hidden; i++) s += tab[w1[row + i]] * h[i]
+    logits[k] = s * invT
+  }
+  softmaxInPlace(logits)
+  const probs = {
+    adult: logits[0],
+    larva: logits[1],
+    pupa: logits[2],
+    egg: logits[3],
+    label: logits[4],
+    prep: logits[5],
+  }
+  return { probs, notAdult: 1 - logits[0], threshold: thresholdNotAdult }
 }

@@ -63,8 +63,8 @@ export const PUBLIC_FUSION_FILES: PublicFile[] = [
     parts: ["9cd7a24b053a8a08555650d1d78def86d5685f5b586201c7928d9afe3aa3fecb", "7b47129aeb1ad6eaf429f85b31f6309883711c77a82b42e0cbbc529a2ebf2bba"] },
 ]
 
-// ImmLep-v1 immature-stage (caterpillar & pupa) head + hierarchy + Smooth Beta calibrator + taxonomy names.
-// Matches server/offline-id.mjs IMMATURE_MODELS, pinned to HF commit 181ee2114c26df003a18be073e65c8eaadf6b28c (< 1 MB total).
+// ImmLep-v1 immature-stage (caterpillar & pupa) head + life-stage router + hierarchy + Smooth Beta calibrator + taxonomy names.
+// Matches server/offline-id.mjs IMMATURE_MODELS (~2.0 MB total; pinned to HF commits 181ee211 / 8874ae58).
 export const PUBLIC_IMMATURE_FILES: PublicFile[] = [
   { name: "head_immature_c1_s101_int8.onnx", role: "immature-head", bytes: 885688, sha256: "bb5dccb1ad7175aadb74f0f3204eb42ab0eddded94e665b23ce2c05fa4be4b22", version: "immlep_v1_c1_s101_int8",
     url: "https://huggingface.co/fr4nzzch/butterfly-id-slot1-fusion-onnx/resolve/181ee2114c26df003a18be073e65c8eaadf6b28c/immature_v1/head_immature_c1_s101_int8.onnx",
@@ -78,6 +78,9 @@ export const PUBLIC_IMMATURE_FILES: PublicFile[] = [
   { name: "immature_taxonomy_names.json", role: "immature-taxonomy", bytes: 29697, sha256: "7eaec1b6922c9bf3e95e8991962e2353d3057b2d28262483f039528a1f7dcb32", version: "immlep_v1_c1_s101_int8",
     url: "https://huggingface.co/fr4nzzch/butterfly-id-slot1-fusion-onnx/resolve/181ee2114c26df003a18be073e65c8eaadf6b28c/immature_v1/immature_taxonomy_names.json",
     parts: ["7eaec1b6922c9bf3e95e8991962e2353d3057b2d28262483f039528a1f7dcb32"] },
+  { name: "lifestage_head_cs6t_fp16.bin", role: "immature-lifestage", bytes: 1065304, sha256: "26446fa4f5fe6aa8cabc54e274ff645d8212ef68e65b91298ec433b30e424324", version: "immlep_v1_c1_s101_int8",
+    url: "https://huggingface.co/fr4nzzch/butterfly-id-slot1-fusion-onnx/resolve/8874ae5843d7c813147b2fe195d007448934ff45/immature_v1/lifestage_head_cs6t_fp16.bin",
+    parts: ["26446fa4f5fe6aa8cabc54e274ff645d8212ef68e65b91298ec433b30e424324"] },
 ]
 
 export const PUBLIC_FILES: PublicFile[] = [

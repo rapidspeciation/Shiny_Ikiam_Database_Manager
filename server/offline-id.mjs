@@ -194,9 +194,9 @@ const FUSION_V1_NAMES = new Set(FUSION_MODELS.map(m => m.name));
 const FUSION_V2_NAMES = new Set(FUSION_MODELS_V2.map(m => m.name));
 
 /**
- * ImmLep-v1 immature-stage (caterpillar & pupa) head + metadata bundle, negotiated fail-closed via
- * `?caps=versions,...,immature1`. Served plain (`packed: false`, < 1 MB total) so adding it never forces
- * re-compressing existing 637 MB BioCLIP/DINO parts. All 4 files must exist and match their pinned bytes + SHA-256.
+ * ImmLep-v1 immature-stage (caterpillar & pupa) head + life-stage router + metadata bundle, negotiated fail-closed
+ * via `?caps=versions,...,immature1`. Served plain (`packed: false`, ~2 MB total) so adding it never forces
+ * re-compressing existing 637 MB BioCLIP/DINO parts. All 5 files must exist and match their pinned bytes + SHA-256.
  */
 export const IMMATURE_VERSION = 'immlep_v1_c1_s101_int8';
 export const IMMATURE_MODELS = [
@@ -236,6 +236,16 @@ export const IMMATURE_MODELS = [
     role: 'immature-taxonomy',
     bytes: 29697,
     sha256: '7eaec1b6922c9bf3e95e8991962e2353d3057b2d28262483f039528a1f7dcb32',
+    optional: true,
+    packed: false,
+    version: IMMATURE_VERSION,
+  },
+  {
+    name: 'lifestage_head_cs6t_fp16.bin',
+    path: 'immature_v1/lifestage_head_cs6t_fp16.bin',
+    role: 'immature-lifestage',
+    bytes: 1065304,
+    sha256: '26446fa4f5fe6aa8cabc54e274ff645d8212ef68e65b91298ec433b30e424324',
     optional: true,
     packed: false,
     version: IMMATURE_VERSION,
@@ -574,7 +584,7 @@ export async function serveOfflineId(req, res, { page = 'prueba-offline', path, 
           if (bundle) for (const { m, s } of bundle) await pushEntry(m, s);
         }
         if (includeImmature) {
-          // Fail-closed: all 4 ImmLep-v1 files must exist and match exact bytes + SHA-256.
+          // Fail-closed: all 5 ImmLep-v1 files must exist and match exact bytes + SHA-256.
           const immBundle = await fusionBundleUsable(identifierDir, IMMATURE_MODELS);
           if (immBundle) for (const { m, s } of immBundle) await pushEntry(m, s);
         }

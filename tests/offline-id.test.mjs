@@ -795,7 +795,7 @@ test('Slot 1 Option A (?caps=versions,fusion,fusion2): serves INT8 ONNX head, pr
   }
 });
 
-test('ImmLep-v1 (?caps=versions,fusion,fusion2,immature1): fail-closed 4-file bundle, packed:false (no part re-compression), 404 on tamper/missing', async () => {
+test('ImmLep-v1 (?caps=versions,fusion,fusion2,immature1): fail-closed 5-file bundle (incl. lifestage_head_cs6t_fp16.bin), packed:false, 404 on tamper/missing', async () => {
   const { port, ident, server, signIn } = await setup();
   const p = '/prueba-offline/models';
   const origImm = IMMATURE_MODELS.map(m => ({ bytes: m.bytes, sha256: m.sha256 }));

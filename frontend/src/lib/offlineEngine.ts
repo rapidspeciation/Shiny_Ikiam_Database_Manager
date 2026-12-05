@@ -45,11 +45,13 @@ import {
   isCurrent,
   offerFor,
   parseImmatureBundle,
+  parseLifeStageHead,
   partKey,
   rolesStored,
   readDetectorMasks,
   roleOf,
   routeImmatureLifeStage,
+  runLifeStageHead,
   selectMasks,
   storedName,
   studentInput,
@@ -64,6 +66,7 @@ import {
   type ImmatureIdResult,
   type ImmatureStage,
   type ImmatureTaxonomyMeta,
+  type LifeStageHead,
   type LifeStageProbs,
   type ModelKind,
   type Rgba,
@@ -648,6 +651,7 @@ export function createEngine(
       retire(immatureSession)
       immatureSession = null
       immatureBundle = null
+      lifeStageHead = null
     }
   }
 
@@ -1000,9 +1004,10 @@ export function createEngine(
   let dinoW1c: Ort.InferenceSession | null = null
   let dinoW1d: Ort.InferenceSession | null = null
   let fusionHeadSession: Ort.InferenceSession | null = null
-  /** Optional ImmLep-v1 immature head session + metadata bundle (loaded ONLY when full BioCLIP encoder + 4 immature files are stored). */
+  /** Optional ImmLep-v1 immature head session, metadata bundle, and FP16 life-stage router (loaded ONLY when full BioCLIP encoder + all 5 immature files are stored). */
   let immatureSession: Ort.InferenceSession | null = null
   let immatureBundle: ImmatureBundle | null = null
+  let lifeStageHead: LifeStageHead | null = null
   let legacyHeadLoaded: Head | null = null
   let legacyHeadFile: string | null = null
   let fusionV1HeadLoaded: Head | null = null
@@ -1256,7 +1261,20 @@ export function createEngine(
     return immatureStored(s?.files)
   }
 
-  /** Load full BioCLIP encoder (if not already loaded) + ImmLep-v1 ONNX head & metadata; never runs on student. */
+  /** Load just the ~1 MB FP16 life-stage MLP (no ONNX session; used on every full run to skip adults in < 1.5 ms). */
+  async function loadLifeStageHead(): Promise<LifeStageHead | null> {
+    if (lifeStageHead) return lifeStageHead
+    const s = await stored()
+    if (!s || !immatureStored(s.files)) return null
+    const lsFile = storedName(s.files, 'immature-lifestage')
+    if (!lsFile) return null
+    const raw = await readModel(lsFile)
+    const buf = raw.byteOffset === 0 && raw.byteLength === raw.buffer.byteLength ? (raw.buffer as ArrayBuffer) : (raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer)
+    lifeStageHead = parseLifeStageHead(buf)
+    return lifeStageHead
+  }
+
+  /** Load full BioCLIP encoder (if not already loaded) + ImmLep-v1 ONNX head, metadata & FP16 life-stage router; never runs on student. */
   async function loadImmature(): Promise<boolean> {
     const s = await stored()
     if (!s || !immatureStored(s.files)) return false
@@ -1273,6 +1291,7 @@ export function createEngine(
       bytes = null
       lastMs.full_load = Math.round(performance.now() - t)
     }
+    if (!lifeStageHead) await loadLifeStageHead()
     if (!immatureBundle || !immatureSession) {
       const t = performance.now()
       const headFile = storedName(s.files, 'immature-head')
@@ -1418,10 +1437,19 @@ export function createEngine(
       fusionFeatures = { bio: feature, w1c: fW1c, w1d: fW1d }
       mergedLeafP = await scoreFusionWith(runHead, runHeadSession, fusionFeatures)
     }
-    // Conditional ImmLep-v1: runs ONLY when full BioCLIP encoder is active and immature files are present (never on student).
+    // Conditional ImmLep-v1: runs ONLY when full BioCLIP encoder is active and all 5 immature files are installed (never on student).
+    // Automatic path: runs the tiny FP16 life-stage MLP (< 1.5 ms) on the already-computed BioCLIP feature with 0 extra encoder passes on adults/eggs.
     let immatureId: ImmatureIdResult | null | undefined
-    if (kind === 'full' && opts && (opts.lifeStageProbs !== undefined || opts.stage !== undefined)) {
-      immatureId = await runImmatureWithImage(img, opts)
+    if (kind === 'full') {
+      if (opts && (opts.lifeStageProbs !== undefined || opts.stage !== undefined)) {
+        immatureId = await runImmatureWithImage(img, opts)
+      } else {
+        const lsHead = await loadLifeStageHead().catch(() => null)
+        if (lsHead) {
+          const ls = runLifeStageHead(lsHead, feature)
+          immatureId = await runImmatureWithImage(img, { lifeStageProbs: ls.probs, lifeStageThreshold: ls.threshold })
+        }
+      }
     }
     const ms = Math.round(performance.now() - t0)
     lastMs.photo = ms
@@ -1582,6 +1610,7 @@ export function createEngine(
       fusionHeadSession = null
       immatureSession = null
       immatureBundle = null
+      lifeStageHead = null
       fusionV1HeadLoaded = null
       fusionV1HeadFile = null
       fusionV2HeadLoaded = null
@@ -1612,6 +1641,7 @@ export function createEngine(
     fusionHeadSession = null
     immatureSession = null
     immatureBundle = null
+    lifeStageHead = null
     for (const e of Object.values(encoders)) e?.release().catch(() => {})
     detector = null
     for (const k of KINDS) delete encoders[k]

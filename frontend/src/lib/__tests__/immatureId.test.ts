@@ -12,8 +12,11 @@ import {
   IMMATURE_MODEL_VERSION,
   IMMATURE_ROLES,
   l2NormalizeBioFeature,
+  LIFESTAGE_CLASSES,
   parseImmatureBundle,
+  parseLifeStageHead,
   routeImmatureLifeStage,
+  runLifeStageHead,
   type HeadMeta,
   type ImmatureCalibratorMeta,
   type ImmatureHierarchyMeta,
@@ -23,7 +26,74 @@ import { createEngine } from '../offlineEngine'
 
 const STAGE_DIR = '/home/manuel/agent-work/immature_deploy_20261205/hf_stage/immature_v1'
 const GOLDEN_PATH = '/home/manuel/agent-work/immature_deploy_20261205/test_fixtures/immature_golden_20.json'
+const LIFESTAGE_BIN_PATH = `${STAGE_DIR}/lifestage_head_cs6t_fp16.bin`
+const LIFESTAGE_GOLDEN_PATH = '/home/manuel/agent-work/immature_deploy_20261205/test_fixtures/lifestage_golden_20.json'
 const HAS_STAGE = existsSync(`${STAGE_DIR}/head_immature_c1_s101_int8.onnx`) && existsSync(GOLDEN_PATH)
+const HAS_LIFESTAGE_STAGE = existsSync(LIFESTAGE_BIN_PATH) && existsSync(LIFESTAGE_GOLDEN_PATH)
+
+/** Encode a finite float32 as IEEE-754 float16 (for compact synthetic life-stage binary fixtures). */
+function f32ToF16(val: number): number {
+  const u32 = new Uint32Array(new Float32Array([val]).buffer)[0]
+  const sign = (u32 >>> 16) & 0x8000
+  const exp = ((u32 >>> 23) & 0xff) - 127 + 15
+  const mant = u32 & 0x7fffff
+  if (val === 0) return sign
+  if (exp <= 0) return sign
+  if (exp >= 31) return sign | 0x7c00
+  return sign | (exp << 10) | ((mant + 0x1000) >>> 13)
+}
+
+/** Build a valid wings-lifestage-fp16-bin/1 binary buffer for unit/engine tests. */
+function makeSyntheticLifeStageBin(opts: {
+  dim: number
+  hidden: number
+  temperature?: number
+  threshold?: number
+  mu: number[]
+  sd: number[]
+  b0: number[]
+  b1: number[]
+  w0: number[]
+  w1: number[]
+}): Uint8Array {
+  const hdrObj = {
+    schema: 'wings-lifestage-fp16-bin/1',
+    version: 'lifestage-cs6t-20261014',
+    source_sha256: '0'.repeat(64),
+    classes: [...LIFESTAGE_CLASSES],
+    dim: opts.dim,
+    hidden: opts.hidden,
+    temperature: opts.temperature ?? 1.0,
+    threshold_not_adult: opts.threshold ?? 0.51,
+  }
+  const hdrBytes = new TextEncoder().encode(JSON.stringify(hdrObj))
+  const pad = (4 - ((8 + hdrBytes.length) % 4)) % 4
+  const hdrPadded = new Uint8Array(hdrBytes.length + pad)
+  hdrPadded.set(hdrBytes)
+  hdrPadded.fill(0x20, hdrBytes.length)
+  const payloadBytes = (opts.mu.length + opts.sd.length + opts.b0.length + opts.b1.length) * 4 + (opts.w0.length + opts.w1.length) * 2
+  const out = new Uint8Array(8 + hdrPadded.length + payloadBytes)
+  out.set([0x4c, 0x53, 0x31, 0x00], 0)
+  new DataView(out.buffer).setUint32(4, hdrPadded.length, true)
+  out.set(hdrPadded, 8)
+  let off = 8 + hdrPadded.length
+  const putF32 = (arr: number[]) => {
+    new Float32Array(out.buffer, off, arr.length).set(arr)
+    off += arr.length * 4
+  }
+  const putF16 = (arr: number[]) => {
+    const u16 = new Uint16Array(out.buffer, off, arr.length)
+    for (let i = 0; i < arr.length; i++) u16[i] = f32ToF16(arr[i])
+    off += arr.length * 2
+  }
+  putF32(opts.mu)
+  putF32(opts.sd)
+  putF32(opts.b0)
+  putF32(opts.b1)
+  putF16(opts.w0)
+  putF16(opts.w1)
+  return out
+}
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -229,6 +299,50 @@ describe.skipIf(!HAS_STAGE)('WASM onnxruntime-web 20/20 golden parity on head_im
   })
 })
 
+describe.skipIf(!HAS_LIFESTAGE_STAGE)('FP16 life-stage MLP 20/20 golden parity on lifestage_head_cs6t_fp16.bin', () => {
+  it('reproduces all 20 golden vectors within max |prob diff| <= 1e-4 and L2-normalizes raw encoder features', () => {
+    const raw = readFileSync(LIFESTAGE_BIN_PATH)
+    const buf = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer
+    const head = parseLifeStageHead(buf)
+    expect(head.schema).toBe('wings-lifestage-fp16-bin/1')
+    expect(head.dim).toBe(1024)
+    expect(head.hidden).toBe(512)
+    expect(head.thresholdNotAdult).toBeCloseTo(0.510004, 5)
+
+    const golden = JSON.parse(readFileSync(LIFESTAGE_GOLDEN_PATH, 'utf8')) as {
+      items: { feat: number[]; probs: number[] }[]
+    }
+    expect(golden.items).toHaveLength(20)
+    let maxDiff = 0
+    for (const it of golden.items) {
+      const f = Float32Array.from(it.feat)
+      const out = runLifeStageHead(head, f)
+      const got = LIFESTAGE_CLASSES.map(c => out.probs[c])
+      expect(out.notAdult).toBeCloseTo(1 - out.probs.adult, 10)
+      let expTop = 0, gotTop = 0
+      for (let k = 0; k < 6; k++) {
+        if (it.probs[k] > it.probs[expTop]) expTop = k
+        if (got[k] > got[gotTop]) gotTop = k
+        const d = Math.abs(got[k] - it.probs[k])
+        if (d > maxDiff) maxDiff = d
+        expect(d).toBeLessThanOrEqual(1e-4)
+      }
+      expect(gotTop).toBe(expTop)
+    }
+    expect(maxDiff).toBeLessThanOrEqual(1e-4)
+
+    // Raw un-normalized BioCLIP feature (e.g. scaled by 17.5x) produces identical probabilities
+    const scaled = Float32Array.from(golden.items[0].feat, v => v * 17.5)
+    const outScaled = runLifeStageHead(head, scaled)
+    const outUnit = runLifeStageHead(head, Float32Array.from(golden.items[0].feat))
+    for (const c of LIFESTAGE_CLASSES) expect(outScaled.probs[c]).toBeCloseTo(outUnit.probs[c], 6)
+
+    // Malformed buffers fail closed
+    expect(() => parseLifeStageHead(new ArrayBuffer(4))).toThrow(/truncated/)
+    expect(() => parseLifeStageHead(new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0]).buffer)).toThrow(/magic/)
+  })
+})
+
 describe('offlineEngine ImmLep-v1 lifecycle and full-BioCLIP-only guard', () => {
   const BASE = 'https://immature.test/prueba-offline/'
   const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
@@ -286,6 +400,25 @@ describe('offlineEngine ImmLep-v1 lifecycle and full-BioCLIP-only guard', () => 
     gen_to_fam_idx: [0, 0, 1],
   }
 
+  // Synthetic dim=2, hidden=3 FP16 life-stage MLP:
+  //   feat ~ [1, 0]  -> h = [gelu(6), 0, 0] -> adult (~0.999)
+  //   feat ~ [0, 1]  -> h = [0, gelu(6), 0] -> larva (~0.999)
+  //   feat ~ [-1, 0] -> h = [0, 0, gelu(6)] -> egg   (~0.999)
+  const miniLifeStageBin = makeSyntheticLifeStageBin({
+    dim: 2,
+    hidden: 3,
+    temperature: 1.0,
+    threshold: 0.51,
+    mu: [0, 0],
+    sd: [1, 1],
+    b0: [0, 0, 0],
+    b1: [0, 0, 0, 0, 0, 0],
+    // w0: [3, 2] -> row0=[6,0], row1=[0,6], row2=[-6,0]
+    w0: [6, 0, 0, 6, -6, 0],
+    // w1: [6, 3] -> adult=[2,0,0], larva=[0,2,0], pupa=[0,0,0], egg=[0,0,2], label=[0,0,0], prep=[0,0,0]
+    w1: [2, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0],
+  })
+
   const BYTES: Record<string, Uint8Array> = {
     'wing_seg_s2.onnx': new Uint8Array([1, 2, 3, 4]),
     'bioclip25h_visual_int8.onnx': new Uint8Array([10, 11, 12, 13]),
@@ -296,6 +429,7 @@ describe('offlineEngine ImmLep-v1 lifecycle and full-BioCLIP-only guard', () => 
     'w2_hierarchy_meta.json': new TextEncoder().encode(JSON.stringify(miniHier)),
     'w2_calibrator_frozen.json': new TextEncoder().encode(JSON.stringify(miniCal)),
     'immature_taxonomy_names.json': new TextEncoder().encode(JSON.stringify(miniTax)),
+    'lifestage_head_cs6t_fp16.bin': miniLifeStageBin,
   }
 
   function memoryEnv() {
@@ -341,10 +475,11 @@ describe('offlineEngine ImmLep-v1 lifecycle and full-BioCLIP-only guard', () => 
       mk('w2_hierarchy_meta.json', 'immature-hierarchy'),
       mk('w2_calibrator_frozen.json', 'immature-calibrator'),
       mk('immature_taxonomy_names.json', 'immature-taxonomy'),
+      mk('lifestage_head_cs6t_fp16.bin', 'immature-lifestage'),
     ] as never[]
   }
 
-  it('runs ImmLep-v1 ONLY on full BioCLIP encoder when triggered, zero extra passes on adults/eggs, and never on student', async () => {
+  it('automatically routes via lifestage_head_cs6t_fp16.bin in run(photo, "full"): adult skip (0 extra), larva trigger (1 extra), egg unsupported (0 extra), never on student', async () => {
     memoryEnv()
     const list = makeList()
     vi.stubGlobal('fetch', async (url: string) => {
@@ -356,6 +491,7 @@ describe('offlineEngine ImmLep-v1 lifecycle and full-BioCLIP-only guard', () => 
       return new Response(b.slice(), { status: 200, headers: { etag: `W/${f.etag.slice(0, -1)}-p0"`, 'x-part-bytes': String(b.length) } })
     })
 
+    let nextBioFeat = new Float32Array([10, 0]) // un-normalized adult vector (tests internal L2-norm too!)
     const runCounts: Record<number, number> = {}
     const runtime = async () => ({
       env: { wasm: {}, logLevel: 'error' },
@@ -377,7 +513,7 @@ describe('offlineEngine ImmLep-v1 lifecycle and full-BioCLIP-only guard', () => 
               if (tag === 77) {
                 return { logits: { data: new Float32Array([10, 0, -2]), dims: [1, 3], dispose: () => {} } }
               }
-              return { out: { data: new Float32Array([1, 0]), dims: [1, 2], dispose: () => {} } }
+              return { out: { data: new Float32Array(nextBioFeat), dims: [1, 2], dispose: () => {} } }
             },
           }
         },
@@ -390,30 +526,33 @@ describe('offlineEngine ImmLep-v1 lifecycle and full-BioCLIP-only guard', () => 
     const engine = createEngine(BASE, () => [], { signedIn: () => false, runtime })
     const photo = { blob: new Blob([]), bytes: new ArrayBuffer(4), name: 'p.jpg', type: 'image/jpeg', size: 4 }
 
-    // 1. Small (student) ONLY: immatureReady is false, never runs immature even with larva probs!
+    // 1. Small (student) ONLY: immatureReady is false, NEVER runs lifestage or immature even on larva vector!
     await engine.download('small', list, () => {})
     expect(await engine.immatureReady()).toBe(false)
-    const smallRes = await engine.run(photo, 'small', { lifeStageProbs: [0.01, 0.96, 0.01, 0.01, 0.005, 0.005] })
+    nextBioFeat = new Float32Array([0, 10])
+    const smallRes = await engine.run(photo, 'small')
     expect(smallRes.immatureId).toBeUndefined()
     expect(runCounts[77] ?? 0).toBe(0)
     expect(await engine.runImmature(photo, { stage: 'larva' })).toBeNull()
 
-    // 2. Full (BioCLIP) download includes the 4 immature files
+    // 2. Full (BioCLIP) download includes all 5 immature files (including lifestage_head_cs6t_fp16.bin)
     await engine.download('full', list, () => {})
     expect(await engine.immatureReady()).toBe(true)
 
-    // Adult photo: BioCLIP runs ONCE, immature head runs 0 times
+    // 3. Automatic adult skip (NO opts passed!): BioCLIP runs ONCE, immature head runs 0 times
+    nextBioFeat = new Float32Array([10, 0])
     runCounts[10] = 0
     runCounts[77] = 0
-    const adultRes = await engine.run(photo, 'full', { lifeStageProbs: [0.97, 0.01, 0.005, 0.005, 0.005, 0.005] })
+    const adultRes = await engine.run(photo, 'full')
     expect(adultRes.immatureId).toBeNull()
     expect(runCounts[10]).toBe(1)
     expect(runCounts[77]).toBe(0)
 
-    // Egg photo: BioCLIP runs ONCE, immature head runs 0 times, returns unsupported egg object
+    // 4. Automatic egg unsupported (NO opts passed!): BioCLIP runs ONCE, immature head runs 0 times
+    nextBioFeat = new Float32Array([-10, 0])
     runCounts[10] = 0
     runCounts[77] = 0
-    const eggRes = await engine.run(photo, 'full', { lifeStageProbs: [0.05, 0.01, 0.01, 0.91, 0.01, 0.01] })
+    const eggRes = await engine.run(photo, 'full')
     expect(eggRes.immatureId).toEqual({
       triggered: false,
       stage: 'egg',
@@ -424,20 +563,22 @@ describe('offlineEngine ImmLep-v1 lifecycle and full-BioCLIP-only guard', () => 
     expect(runCounts[10]).toBe(1)
     expect(runCounts[77]).toBe(0)
 
-    // Larva photo (>= 0.85): BioCLIP runs TWICE (wing + center-70%), immature head runs ONCE
+    // 5. Automatic larva trigger (NO opts passed!): BioCLIP runs TWICE (wing + center-70%), immature head runs ONCE
+    nextBioFeat = new Float32Array([0, 10])
     runCounts[10] = 0
     runCounts[77] = 0
-    const larvaRes = await engine.run(photo, 'full', { lifeStageProbs: [0.01, 0.95, 0.02, 0.01, 0.005, 0.005] })
+    const larvaRes = await engine.run(photo, 'full')
     expect(runCounts[10]).toBe(2)
     expect(runCounts[77]).toBe(1)
     expect(larvaRes.immatureId?.triggered).toBe(true)
     if (larvaRes.immatureId?.triggered) {
       expect(larvaRes.immatureId.stage).toBe('larva')
+      expect(larvaRes.immatureId.route_score).toBeGreaterThanOrEqual(0.85)
       expect(larvaRes.immatureId.decision_rank).toBe('species')
       expect(larvaRes.immatureId.species.name).toBe('Syntomeida epilais')
     }
 
-    // Removing 'full' cleans up all 4 immature files while keeping 'small' intact
+    // 6. Removing 'full' cleans up all 5 immature files while keeping 'small' intact
     await engine.removeModel('full')
     expect(await engine.immatureReady()).toBe(false)
     const st = await engine.stored()

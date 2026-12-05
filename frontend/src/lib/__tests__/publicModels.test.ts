@@ -80,7 +80,7 @@ describe('public Slot 1 Option A fusion matches server/offline-id.mjs FUSION_MOD
     }
   })
 
-  it('signed-out engine offers Option A + ImmLep-v1 for fresh phones (~775 MB), delta-updates legacy full (~126 MB, no BioCLIP), delta-updates Option A (< 1 MB), and sees server copy as current', async () => {
+  it('signed-out engine offers Option A + ImmLep-v1 for fresh phones (~776 MB), delta-updates legacy full (~127 MB, no BioCLIP), delta-updates Option A (~2 MB), and sees server copy as current', async () => {
     vi.stubGlobal('self', { crossOriginIsolated: false })
     vi.stubGlobal('navigator', { onLine: true })
     const engine = createEngine('https://ithomiini-ikiam.com/prueba-offline/', () => [], { signedIn: () => false })
@@ -91,11 +91,11 @@ describe('public Slot 1 Option A fusion matches server/offline-id.mjs FUSION_MOD
     expect(hasFusionV2Listing(files)).toBe(true)
     expect(hasImmatureListing(files)).toBe(true)
 
-    const IMM_BYTES = 945604
+    const IMM_BYTES = 2010908
     const FULL_BYTES = 773848831 + IMM_BYTES
     const FULL_ROLES = [...FUSION_V2_FULL_ROLES, ...IMMATURE_ROLES]
 
-    // Fresh signed-out phone: full is 10 files (detector + encoder + 4 Option A + 4 ImmLep-v1) = 774,794,435 B
+    // Fresh signed-out phone: full is 11 files (detector + encoder + 4 Option A + 5 ImmLep-v1) = 775,859,739 B
     const freshSize = engine.toDownload('full', files, null)
     expect(freshSize).toEqual({ plain: FULL_BYTES, wire: FULL_BYTES, total: FULL_BYTES })
     const freshOffer = engine.offer('full', files, null)
@@ -151,10 +151,10 @@ describe('public Slot 1 Option A fusion matches server/offline-id.mjs FUSION_MOD
 })
 
 describe('public ImmLep-v1 immature bundle matches server/offline-id.mjs IMMATURE_MODELS', () => {
-  it('lists the exact same 4 immature_v1 files, bytes and SHA-256 pinned to HF commit 181ee2114c26df003a18be073e65c8eaadf6b28c', async () => {
+  it('lists the exact same 5 immature_v1 files, bytes and SHA-256 pinned to HF commits 181ee211 / 8874ae58', async () => {
     const url = new URL('../../../../server/offline-id.mjs', import.meta.url).href
     const { IMMATURE_MODELS, IMMATURE_VERSION } = await import(/* @vite-ignore */ url)
-    expect(PUBLIC_IMMATURE_FILES).toHaveLength(4)
+    expect(PUBLIC_IMMATURE_FILES).toHaveLength(5)
     const pub = publicListing()
     for (const srv of IMMATURE_MODELS) {
       const f = pub.find(x => x.role === srv.role)!
@@ -166,7 +166,8 @@ describe('public ImmLep-v1 immature bundle matches server/offline-id.mjs IMMATUR
         sha256: srv.sha256,
         version: IMMATURE_VERSION,
       })
-      expect(f.url).toBe(`https://huggingface.co/fr4nzzch/butterfly-id-slot1-fusion-onnx/resolve/181ee2114c26df003a18be073e65c8eaadf6b28c/immature_v1/${srv.name}`)
+      const commit = srv.role === 'immature-lifestage' ? '8874ae5843d7c813147b2fe195d007448934ff45' : '181ee2114c26df003a18be073e65c8eaadf6b28c'
+      expect(f.url).toBe(`https://huggingface.co/fr4nzzch/butterfly-id-slot1-fusion-onnx/resolve/${commit}/immature_v1/${srv.name}`)
     }
   })
 })
