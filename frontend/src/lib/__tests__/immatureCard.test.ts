@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { immatureCard } from '../immatureCard'
+import { immatureCard, immatureSummary } from '../immatureCard'
 import { parseImmatureId } from '../identifyResult'
 import { CUTOFFS, EGG, IMMATURE_FIXTURES, INTERNAL, LARVA_ABSTAIN, LARVA_FAMILY, LARVA_GENUS, LARVA_SPECIES, PUPA_GENUS } from './fixtures/immatureFixtures'
 
@@ -68,6 +68,16 @@ describe('immatureCard', () => {
   it('pupa genus and egg', () => {
     expect(view(PUPA_GENUS)).toMatchObject({ kind: 'taxon', stage: 'pupa', rank: 'genus', name: 'Methona' })
     expect(view(EGG)).toEqual({ kind: 'egg', stage: 'egg' })
+  })
+
+  it('the history summary: the confirmed taxon and its %, or the stage alone; nothing for an adult', () => {
+    const sum = (raw: unknown) => immatureSummary(parseImmatureId(raw))
+    expect(immatureSummary(null)).toBeNull()
+    expect(sum(LARVA_SPECIES)).toEqual({ stage: 'larva', rank: 'species', name: 'Mechanitis polymnia', p: 0.9305 })
+    expect(sum(LARVA_FAMILY)).toEqual({ stage: 'larva', rank: 'family', name: 'Nymphalidae', p: 0.9127 })
+    expect(sum(PUPA_GENUS)).toEqual({ stage: 'pupa', rank: 'genus', name: 'Methona', p: 0.8702 })
+    expect(sum(LARVA_ABSTAIN)).toEqual({ stage: 'larva', rank: 'abstain' })
+    expect(sum(EGG)).toEqual({ stage: 'egg', rank: 'unsupported_stage' })
   })
 
   it('no internal field reaches the view', () => {

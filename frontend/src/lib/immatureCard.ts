@@ -69,3 +69,21 @@ export function immatureCard(r: ImmatureIdResult | null | undefined): ImmatureCa
     alternatives,
   }
 }
+
+/**
+ * What «Mis identificaciones» keeps of an immature answer (lib/identifyLog.ts `imm`): the stage and, when a rank is
+ * confirmed, its taxon and calibrated score; abstain and egg keep no taxon. Only stored when there is an answer, so
+ * adult entries stay as they were.
+ */
+export type ImmatureLogSummary =
+  | { stage: 'larva' | 'pupa'; rank: ImmatureCardRank; name: string; p: number }
+  | { stage: 'larva' | 'pupa'; rank: 'abstain' }
+  | { stage: 'egg'; rank: 'unsupported_stage' }
+
+export function immatureSummary(r: ImmatureIdResult | null | undefined): ImmatureLogSummary | null {
+  const v = immatureCard(r)
+  if (!v) return null
+  if (v.kind === 'egg') return { stage: 'egg', rank: 'unsupported_stage' }
+  if (v.kind === 'abstain') return { stage: v.stage, rank: 'abstain' }
+  return { stage: v.stage, rank: v.rank, name: v.name, p: v.p }
+}

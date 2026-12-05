@@ -8,18 +8,14 @@ import { computed } from 'vue'
 import type { ImmatureIdResult } from '../../lib/identifyResult'
 import { immatureCard } from '../../lib/immatureCard'
 import { percent } from '../../lib/identifyResult'
-import { locale } from '../../lib/i18n'
+import { t } from '../../lib/i18n'
 
 const props = defineProps<{ result: ImmatureIdResult | null | undefined }>()
 const card = computed(() => immatureCard(props.result))
 
-// The stage badges by language: «Pupa» and «Huevo» already mean the bare stage elsewhere in the app.
-const STAGE = {
-  larva: { es: 'Oruga', en: 'Caterpillar ID' },
-  pupa: { es: 'Pupa', en: 'Pupa ID' },
-  egg: { es: 'Huevo', en: 'Egg' },
-} as const
-const stageWord = computed(() => (card.value ? STAGE[card.value.stage][locale.value === 'en' ? 'en' : 'es'] : ''))
+// The stage badge, the same word in both languages' own terms (as «Mis identificaciones» names it).
+const STAGE = { larva: 'Oruga', pupa: 'Pupa', egg: 'Huevo' } as const
+const stageWord = computed(() => (card.value ? t(STAGE[card.value.stage]) : ''))
 </script>
 
 <template>

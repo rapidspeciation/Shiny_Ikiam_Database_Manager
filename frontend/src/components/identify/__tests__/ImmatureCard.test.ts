@@ -59,7 +59,7 @@ describe('ImmatureCard', () => {
 
   it('caterpillar species, English', async () => {
     const el = await mount(LARVA_SPECIES, 'en')
-    expect(text(el, 'immature-stage')).toBe('Caterpillar ID')
+    expect(text(el, 'immature-stage')).toBe('Caterpillar')
     expect(text(el, 'immature-rank')).toBe('Species')
     expect(el.textContent).toContain('Other genera')
   })
@@ -102,7 +102,7 @@ describe('ImmatureCard', () => {
 
   it('pupa genus', async () => {
     const el = await mount(PUPA_GENUS, 'en')
-    expect(text(el, 'immature-stage')).toBe('Pupa ID')
+    expect(text(el, 'immature-stage')).toBe('Pupa')
     expect(text(el, 'immature-rank')).toBe('Genus')
     expect(q(el, 'immature-name i')?.textContent).toBe('Methona')
   })

@@ -145,6 +145,10 @@ describe('IdentifyView with the immature answer', () => {
     const card = host.querySelector('[data-testid=immature-card]')!
     const toggle = host.querySelector<HTMLButtonElement>('[data-testid=adult-toggle]')!
     expect(card.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // the own photo sits between the card and the toggle: the card's subject, not part of the adult reference
+    const ownFig = host.querySelector('[data-testid=own-photo]')!
+    expect(card.compareDocumentPosition(ownFig) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(ownFig.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(toggle.textContent).toContain('Referencia (alas de adulto)')
     expect(toggle.textContent).toContain('Entrenada con adultos; no aplica aquí')

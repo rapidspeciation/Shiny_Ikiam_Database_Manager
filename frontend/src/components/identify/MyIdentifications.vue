@@ -10,11 +10,17 @@ import PhotoThumb from './PhotoThumb.vue'
 import { percent } from '../../lib/identifyResult'
 import { locale } from '../../lib/i18n'
 import type { LogEntry } from '../../lib/identifyLog'
+import { t } from '../../lib/i18n'
 
 defineProps<{ entries: (LogEntry & { reprocess: boolean; reason?: string | null })[]; current: string | null; busy: boolean }>()
 defineEmits<{ load: [at: string]; reprocess: [at: string]; copy: [at: string]; download: [at: string]; forget: [] }>()
 const when = (iso: string) => new Date(iso).toLocaleString(locale.value === 'es' ? 'es' : 'en', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 const SEX = { female: '♀', male: '♂', unsure: '' } as const
+/** A caterpillar / pupa / egg item: its stage word, and its taxon when one was confirmed (else «Sin identificar»). */
+const STAGE = { larva: 'Oruga', pupa: 'Pupa', egg: 'Huevo' } as const
+const stageOf = (e: LogEntry) => (e.imm ? t(STAGE[e.imm.stage]) : '')
+const immName = (e: LogEntry) => (e.imm && 'name' in e.imm ? e.imm.name : null)
+const label = (e: LogEntry) => (e.imm ? (immName(e) ?? `${stageOf(e)} · ${t('Sin identificar')}`) : (e.pick ?? e.ai))
 </script>
 
 <template>
@@ -27,12 +33,24 @@ const SEX = { female: '♀', male: '♂', unsure: '' } as const
           type="button"
           class="flex min-w-0 flex-1 items-center gap-3 rounded-md py-0.5 pl-1 text-left hover:bg-surface-sunken disabled:cursor-wait"
           :disabled="busy"
-          :aria-label="$t('Ver {name}', { name: e.pick ?? e.ai })"
+          :aria-label="$t('Ver {name}', { name: label(e) })"
           data-testid="history-load"
           @click="$emit('load', e.at)"
         >
-          <PhotoThumb :src="e.thumb" :size="48" :label="e.pick ?? e.ai" :selected="e.at === current" inert />
-          <span class="min-w-0 flex-1">
+          <PhotoThumb :src="e.thumb" :size="48" :label="label(e)" :selected="e.at === current" inert />
+          <!-- a caterpillar / pupa / egg: the immature answer, never the adult wing guess -->
+          <span v-if="e.imm" class="min-w-0 flex-1" data-testid="history-immature" :data-rank="e.imm.rank">
+            <template v-if="'name' in e.imm"
+              ><i v-if="e.imm.rank !== 'family'" class="font-medium">{{ e.imm.name }}</i><span v-else class="font-medium">{{ e.imm.name }}</span>{{ ' '
+              }}<span class="hist-stage">{{ stageOf(e) }}</span></template
+            >
+            <span v-else class="font-medium">{{ stageOf(e) }} · {{ $t('Sin identificar') }}</span>
+            <span class="block text-xs text-fg-muted">
+              {{ when(e.at) }}<template v-if="'p' in e.imm"> · {{ percent(e.imm.p) }}</template><template v-if="e.pick"> · {{ $t('Su elección') }}: <i>{{ e.pick }}</i></template>
+            </span>
+            <span v-if="e.reason" class="block text-xs font-medium text-pending-text" role="status" data-testid="history-reason">{{ e.reason }}</span>
+          </span>
+          <span v-else class="min-w-0 flex-1">
             <i class="font-medium">{{ e.pick ?? e.ai }}</i>
             <span class="block text-xs text-fg-muted">
               {{ when(e.at) }} · {{ percent(e.p) }}<template v-if="e.pick && e.pick !== e.ai"> · {{ $t('la IA sugería {ai}', { ai: e.ai }) }}</template><template v-if="e.sex && e.sex.call !== 'unsure'"> · <span class="whitespace-nowrap">{{ SEX[e.sex.call] }}<template v-if="e.sex.pct != null"> {{ e.sex.pct }} %</template></span></template>
@@ -43,7 +61,8 @@ const SEX = { female: '♀', male: '♂', unsure: '' } as const
         <span v-else class="flex min-w-0 flex-1 items-center gap-3 pl-1">
           <img v-if="e.thumb" :src="e.thumb" alt="" class="size-12 rounded-md object-cover" />
           <span class="min-w-0 flex-1">
-            <i>{{ e.pick ?? e.ai }}</i>
+            <i v-if="!e.imm || (immName(e) && e.imm.rank !== 'family')">{{ label(e) }}</i
+            ><span v-else>{{ label(e) }}</span>
             <span class="block text-xs text-fg-muted">{{ when(e.at) }} · {{ $t('foto no guardada') }}</span>
           </span>
         </span>
@@ -62,3 +81,16 @@ const SEX = { female: '♀', male: '♂', unsure: '' } as const
     <button class="btn mt-3" @click="$emit('forget')"><RotateCcw :size="14" />{{ $t('Borrar la lista') }}</button>
   </details>
 </template>
+
+<style scoped>
+.hist-stage {
+  border-radius: 0.25rem;
+  background: var(--brand-soft);
+  color: var(--brand-text);
+  padding: 0 0.375rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.125rem;
+  white-space: nowrap;
+}
+</style>

@@ -40,6 +40,7 @@ import PhotoViewer, { type ViewerPhoto } from '../components/identify/PhotoViewe
 import MyIdentifications from '../components/identify/MyIdentifications.vue'
 import TaxonPick from '../components/identify/TaxonPick.vue'
 import ImmatureCard from '../components/identify/ImmatureCard.vue'
+import { immatureSummary } from '../lib/immatureCard'
 import { bestPhotos, bestThumb, fieldAndMuseum, loadCurated, viewerPhoto } from '../lib/bestPhotos'
 import { curatedPhotos } from '../lib/curatedPhotos'
 import type { RefPhoto } from '../lib/identifyRefs'
@@ -56,7 +57,7 @@ import { locale, t, tn } from '../lib/i18n'
 import { CACHE as OFFLINE_CACHE, chooseModel, createEngine, KINDS, type Listing, type ModelFile, type Offer } from '../lib/offlineEngine'
 import { applyGeoPrior, displayConfidence, displayHeadMeta, leafScoreStages, speciesSides, subspeciesBySpecies, sumSpecies, type DisplayConfidence, type FusionFeatures, type Head, type ModelKind, type Side } from '../lib/offlineId'
 import { readPhoto, takePhoto, type Photo } from '../lib/offlinePhoto'
-import { engineOf, epithet, genusPair, groupByGenus, headline, higherRanks, isIthomiini, percent, rank, ranksAbove, rungs, shortName, taxonOf, SSP_MIN, SSP_SHARE, subspeciesHint, THRESHOLDS, type Candidate, type Higher, type ImmatureIdResult, type StockDetail, type Taxonomy } from '../lib/identifyResult'
+import { engineOf, epithet, genusPair, groupByGenus, headline, higherRanks, isIthomiini, percent, rank, ranksAbove, rungs, shortName, taxonOf, SSP_MIN, SSP_SHARE, subspeciesHint, THRESHOLDS, type Candidate, type Higher, type ImmatureIdResult, parseImmatureId, type StockDetail, type Taxonomy } from '../lib/identifyResult'
 import { forHead, loadTaxonomy } from '../lib/taxonomy'
 import { referencePhotos, savedPhotos, subspeciesFirst, subspeciesRefPhotos, taxonRange, type Refs } from '../lib/identifyRefs'
 import { comparePlace, exifGps, photoCountry, warmShapes, type Place as PhotoPlace } from '../lib/photoCountry'
@@ -1881,7 +1882,9 @@ async function rememberNow({ r, top: top1, compared: cmp, pick: pk, side: sd, se
       /* full or private: the line only */
     }
   }
-  log.value = writeLog({ at: r.at, thumb, ai: top1.name, p: top1.p, pick: pk, side: sd, sex: sex ?? before?.sex ?? null, v, saved }, log.value)
+  // a caterpillar / pupa / egg answer: the list names it, not the adult wing guess (adult entries unchanged)
+  const imm = immatureSummary(r.source === 'online' && r.server ? parseImmatureId(r.server.immature_id) : r.immatureId)
+  log.value = writeLog({ at: r.at, thumb, ai: top1.name, p: top1.p, pick: pk, side: sd, sex: sex ?? before?.sex ?? null, v, saved, ...(imm ? { imm } : {}) }, log.value)
   historyStore()
     .then(h => prune(h, log.value.map(e => e.at)))
     .catch(() => null)
@@ -2187,6 +2190,14 @@ onBeforeUnmount(() => {
         <template v-else-if="result && ranked">
           <template v-if="immature">
             <ImmatureCard class="mb-3" :result="immature" />
+            <!-- the person's own photo, whole, as the subject of the card (the adult comparison has its own when opened) -->
+            <figure v-if="adultFolded" class="mb-3" data-testid="own-photo">
+              <button type="button" class="own-zoom relative block w-full overflow-hidden rounded-md border border-border bg-photo-mat" :aria-label="$t('Ver su foto en grande')" data-testid="zoom-mine" @click="openViewer('mine')">
+                <img :src="mineUrl ?? result.crop" alt="" class="mx-auto max-h-[min(60vh,26rem)] w-full object-contain" />
+                <span class="own-zoom-badge" aria-hidden="true"><ZoomIn :size="16" /></span>
+              </button>
+              <figcaption class="mt-1 text-xs text-fg-muted">{{ $t('Su foto') }}</figcaption>
+            </figure>
             <button
               type="button"
               class="mb-3 flex min-h-12 w-full items-center justify-between gap-3 rounded-md border border-border-strong bg-surface px-3 py-2 text-left hover:bg-surface-sunken"
@@ -2200,15 +2211,6 @@ onBeforeUnmount(() => {
               </span>
               <ChevronDown :size="18" class="shrink-0 text-fg-muted transition-transform" :class="adultOpen ? 'rotate-180' : ''" aria-hidden="true" />
             </button>
-            <div v-if="adultFolded" class="grid grid-cols-2 gap-2" data-testid="own-photo">
-              <figure class="min-w-0">
-                <button type="button" class="own-zoom relative block w-full overflow-hidden rounded-md" :aria-label="$t('Ver su foto en grande')" data-testid="zoom-mine" @click="openViewer('mine')">
-                  <img :src="result.crop" alt="" class="aspect-square w-full rounded-md bg-photo-mat object-cover" />
-                  <span class="own-zoom-badge" aria-hidden="true"><ZoomIn :size="16" /></span>
-                </button>
-                <figcaption class="mt-1 text-xs text-fg-muted">{{ $t('Su foto') }}</figcaption>
-              </figure>
-            </div>
           </template>
           <p v-if="noWings && !immature" class="mb-3 flex gap-2 rounded-md border border-pending-edge bg-cell-pending p-3 text-sm text-pending-text" role="alert">
             <TriangleAlert :size="18" class="mt-0.5 shrink-0" />

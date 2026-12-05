@@ -4,6 +4,8 @@
  * here (localStorage), never sent. The photo and the whole result, to load an item again, are in
  * lib/identifyHistory.ts (`saved`: they are there).
  */
+import type { ImmatureLogSummary } from './immatureCard'
+
 export interface LogEntry {
   at: string
   thumb: string
@@ -17,6 +19,8 @@ export interface LogEntry {
   v?: { id: string | null; sex: string | null }
   /** The photo and the result are kept (lib/identifyHistory.ts): the item loads again. */
   saved?: boolean
+  /** A caterpillar / pupa / egg answer (lib/immatureCard.ts): the list names it instead of the adult wing guess. Absent for adults. */
+  imm?: ImmatureLogSummary
 }
 const KEY = 'identify:log'
 export const LOG_MAX = 30
