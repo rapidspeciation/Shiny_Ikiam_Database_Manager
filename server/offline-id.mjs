@@ -192,6 +192,56 @@ const ALL_FUSION_MODELS = [...FUSION_MODELS, ...FUSION_MODELS_V2];
 const FUSION_ROLES = new Set(ALL_FUSION_MODELS.map(m => m.role));
 const FUSION_V1_NAMES = new Set(FUSION_MODELS.map(m => m.name));
 const FUSION_V2_NAMES = new Set(FUSION_MODELS_V2.map(m => m.name));
+
+/**
+ * ImmLep-v1 immature-stage (caterpillar & pupa) head + metadata bundle, negotiated fail-closed via
+ * `?caps=versions,...,immature1`. Served plain (`packed: false`, < 1 MB total) so adding it never forces
+ * re-compressing existing 637 MB BioCLIP/DINO parts. All 4 files must exist and match their pinned bytes + SHA-256.
+ */
+export const IMMATURE_VERSION = 'immlep_v1_c1_s101_int8';
+export const IMMATURE_MODELS = [
+  {
+    name: 'head_immature_c1_s101_int8.onnx',
+    path: 'immature_v1/head_immature_c1_s101_int8.onnx',
+    role: 'immature-head',
+    bytes: 885688,
+    sha256: 'bb5dccb1ad7175aadb74f0f3204eb42ab0eddded94e665b23ce2c05fa4be4b22',
+    optional: true,
+    packed: false,
+    version: IMMATURE_VERSION,
+  },
+  {
+    name: 'w2_hierarchy_meta.json',
+    path: 'immature_v1/w2_hierarchy_meta.json',
+    role: 'immature-hierarchy',
+    bytes: 29305,
+    sha256: '43f3b20f87eb3d58094ed5eb132519eb1db86aa80c8c9ebae73abc2476029f36',
+    optional: true,
+    packed: false,
+    version: IMMATURE_VERSION,
+  },
+  {
+    name: 'w2_calibrator_frozen.json',
+    path: 'immature_v1/w2_calibrator_frozen.json',
+    role: 'immature-calibrator',
+    bytes: 914,
+    sha256: 'caef746355d62ea93133fdacb91c3424b09fa934a816d324c584e367f19e44c6',
+    optional: true,
+    packed: false,
+    version: IMMATURE_VERSION,
+  },
+  {
+    name: 'immature_taxonomy_names.json',
+    path: 'immature_v1/immature_taxonomy_names.json',
+    role: 'immature-taxonomy',
+    bytes: 29697,
+    sha256: '7eaec1b6922c9bf3e95e8991962e2353d3057b2d28262483f039528a1f7dcb32',
+    optional: true,
+    packed: false,
+    version: IMMATURE_VERSION,
+  },
+];
+const IMMATURE_ROLES = new Set(IMMATURE_MODELS.map(m => m.role));
 /** The models whose parts are precompressed (deduplicated by filename so shared w1c/w1d are compressed once). */
 const PACKED = [...new Map([...MODELS, ...FUSION_MODELS, ...FUSION_MODELS_V2].filter(m => m.packed !== false).map(m => [m.name, m])).values()];
 
@@ -242,7 +292,7 @@ export function checkPhoneManifest(m) {
   if (!Object.hasOwn(MANIFESTS, m.role)) return fail('role must be "sex" or "student"');
   if (typeof m.version !== 'string' || !/^[\w .:+()-]{1,80}$/.test(m.version) || !m.version.trim()) return fail('version: 1 to 80 letters, digits, spaces or . _ : + ( ) -');
   if (typeof m.file !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*\.onnx$/.test(m.file) || m.file.includes('..')) return fail('file: a bare .onnx file name (in offline/)');
-  if ([...MODELS, ...ALL_FUSION_MODELS].some(x => x.role !== m.role && x.name === m.file)) return fail('file: the name of an identifier model');
+  if ([...MODELS, ...ALL_FUSION_MODELS, ...IMMATURE_MODELS].some(x => x.role !== m.role && x.name === m.file)) return fail('file: the name of an identifier model');
   if (!Number.isSafeInteger(m.bytes) || m.bytes <= 0) return fail('bytes: the file size, a positive integer');
   if (typeof m.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(m.sha256)) return fail('sha256: 64 lowercase hex characters');
   const n = m.notes;
@@ -308,7 +358,7 @@ async function fromManifest(identifierDir, role) {
  * are any (left out when a manifest is invalid), plus FUSION_MODELS when `fusion` is requested. `problems`: why
  * something is not offered (a manifest), for tools/identifier/check_phone_models.mjs.
  */
-export async function phoneModels(identifierDir, { versioned = true, fusion = false, fusion2 = false } = {}) {
+export async function phoneModels(identifierDir, { versioned = true, fusion = false, fusion2 = false, immature1 = false } = {}) {
   if (!versioned) return { models: COMPAT_MODELS, problems: [] };
   const manifests = Object.fromEntries(await Promise.all(Object.keys(MANIFESTS).map(async role => [role, await fromManifest(identifierDir, role)])));
   const models = MODELS.flatMap(m => {
@@ -317,18 +367,21 @@ export async function phoneModels(identifierDir, { versioned = true, fusion = fa
   });
   if (fusion2) models.push(...FUSION_MODELS_V2);
   else if (fusion) models.push(...FUSION_MODELS);
+  if (immature1) models.push(...IMMATURE_MODELS);
   return { models, problems: Object.values(manifests).flatMap(v => (v?.why ? [v.why] : [])) };
 }
 
 /**
  * The capabilities a client names to get the versioned listing (list.json?caps=versions) and optional Slot 1 fusion
- * entries (`fusion` for v1 FP16 head, `fusion2` for Option A INT8 ONNX head + V3-11 Beta; offlineEngine.ts sends
- * `versions,fusion,fusion2`). A client without `versions` gets COMPAT_MODELS (L1 and B); `versions` without `fusion`
- * gets the exact prior listing; `versions,fusion` without `fusion2` keeps receiving v1 FUSION_MODELS.
+ * entries (`fusion` for v1 FP16 head, `fusion2` for Option A INT8 ONNX head + V3-11 Beta, `immature1` for ImmLep-v1
+ * caterpillar & pupa head; offlineEngine.ts sends `versions,fusion,fusion2,immature1`). A client without `versions`
+ * gets COMPAT_MODELS (L1 and B); `versions` without `fusion` gets the exact prior listing; `versions,fusion` without
+ * `fusion2` keeps receiving v1 FUSION_MODELS.
  */
 export const LIST_CAPS = 'versions';
 export const LIST_CAPS_FUSION = 'fusion';
 export const LIST_CAPS_FUSION_V2 = 'fusion2';
+export const LIST_CAPS_IMMATURE = 'immature1';
 const L1_ENTRY = { name: STUDENT_L1.name, path: `offline/${STUDENT_L1.name}`, role: 'student', sha256: STUDENT_L1.sha256, optional: true, packed: false, version: STUDENT_L1.version, input: STUDENT_L1.input };
 export const COMPAT_MODELS = MODELS.map(m => (m.role === 'student' ? L1_ENTRY : m));
 const parseCaps = req => new Set((new URL(req.url, 'http://x').searchParams.get('caps') ?? '').split(',').filter(Boolean));
@@ -340,6 +393,10 @@ const namesFusion = req => {
 const namesFusionV2 = req => {
   const c = parseCaps(req);
   return c.has(LIST_CAPS) && c.has(LIST_CAPS_FUSION_V2);
+};
+const namesImmature = req => {
+  const c = parseCaps(req);
+  return c.has(LIST_CAPS) && c.has(LIST_CAPS_IMMATURE);
 };
 
 /** Fail-closed check for a 4-file Slot 1 fusion bundle: all 4 must exist with pinned bytes & SHA-256. */
@@ -475,6 +532,7 @@ export async function serveOfflineId(req, res, { page = 'prueba-offline', path, 
         const packed = await compressedParts(identifierDir);
         const includeFusion = namesFusion(req);
         const includeFusionV2 = namesFusionV2(req);
+        const includeImmature = namesImmature(req);
         const pushEntry = async (m, s) => {
           const parts = packed[m.name]?.parts;
           // `wire`: the bytes the parts take on the wire for this browser's Accept-Encoding.
@@ -515,22 +573,30 @@ export async function serveOfflineId(req, res, { page = 'prueba-offline', path, 
           if (!bundle && includeFusion) bundle = await fusionBundleUsable(identifierDir, FUSION_MODELS);
           if (bundle) for (const { m, s } of bundle) await pushEntry(m, s);
         }
+        if (includeImmature) {
+          // Fail-closed: all 4 ImmLep-v1 files must exist and match exact bytes + SHA-256.
+          const immBundle = await fusionBundleUsable(identifierDir, IMMATURE_MODELS);
+          if (immBundle) for (const { m, s } of immBundle) await pushEntry(m, s);
+        }
         const body = JSON.stringify({ files, partBytes: PART_BYTES });
         res.writeHead(200, { ...isolated, 'content-type': 'application/json', 'cache-control': 'no-store', vary: 'accept-encoding', 'content-length': Buffer.byteLength(body) });
         return res.end(req.method === 'HEAD' ? undefined : body);
       }
-      // Either listing's files: older builds download L1/B or v1 Slot 1 by name; fusion2-capable builds download Option A files.
+      // Either listing's files: older builds download L1/B or v1 Slot 1 by name; fusion2/immature1-capable builds download Option A and ImmLep-v1 files.
       const baseModels = (await phoneModels(identifierDir, { versioned: true })).models;
       const model =
         baseModels.find(m => m.name === name) ??
         FUSION_MODELS_V2.find(m => m.name === name) ??
         FUSION_MODELS.find(m => m.name === name) ??
+        IMMATURE_MODELS.find(m => m.name === name) ??
         COMPAT_MODELS.find(m => m.name === name);
       if (!model) throw new HttpError(404, 'File not found');
       if (FUSION_ROLES.has(model.role)) {
         const okV2 = FUSION_V2_NAMES.has(model.name) && Boolean(await fusionBundleUsable(identifierDir, FUSION_MODELS_V2));
         const okV1 = !okV2 && FUSION_V1_NAMES.has(model.name) && Boolean(await fusionBundleUsable(identifierDir, FUSION_MODELS));
         if (!okV2 && !okV1) throw new HttpError(404, 'File not found');
+      } else if (IMMATURE_ROLES.has(model.role)) {
+        if (!(await fusionBundleUsable(identifierDir, IMMATURE_MODELS))) throw new HttpError(404, 'File not found');
       } else if (model.sha256 && !(await usable(identifierDir, model, await stat(join(identifierDir, model.path)).catch(() => null)))) {
         throw new HttpError(404, 'File not found');
       }

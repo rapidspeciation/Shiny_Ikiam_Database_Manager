@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { request } from 'node:http';
 import { gunzipSync, zstdDecompressSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
-import { serveOfflineId, MODELS, FUSION_MODELS, FUSION_VERSION, FUSION_NOTES, FUSION_MODELS_V2, FUSION_V2_VERSION, FUSION_V2_NOTES, COMPAT_MODELS, PART_BYTES, SEX, SEX_B, SEX_MANIFEST, STUDENT, STUDENT_L1, STUDENT_MANIFEST, checkPhoneManifest, checkSexManifest, contentVersion, modelsWithoutParts, phoneModels, pickEncoding, precompressParts } from '../server/offline-id.mjs';
+import { serveOfflineId, MODELS, FUSION_MODELS, FUSION_VERSION, FUSION_NOTES, FUSION_MODELS_V2, FUSION_V2_VERSION, FUSION_V2_NOTES, IMMATURE_MODELS, IMMATURE_VERSION, COMPAT_MODELS, PART_BYTES, SEX, SEX_B, SEX_MANIFEST, STUDENT, STUDENT_L1, STUDENT_MANIFEST, checkPhoneManifest, checkSexManifest, contentVersion, modelsWithoutParts, phoneModels, pickEncoding, precompressParts } from '../server/offline-id.mjs';
 
 const student = MODELS.find(m => m.role === 'student');
 const sex = MODELS.find(m => m.role === 'sex');
@@ -789,6 +789,83 @@ test('Slot 1 Option A (?caps=versions,fusion,fusion2): serves INT8 ONNX head, pr
     FUSION_MODELS_V2.forEach((m, i) => {
       m.bytes = origV2[i].bytes;
       m.sha256 = origV2[i].sha256;
+    });
+    server.close();
+    server.closeAllConnections();
+  }
+});
+
+test('ImmLep-v1 (?caps=versions,fusion,fusion2,immature1): fail-closed 4-file bundle, packed:false (no part re-compression), 404 on tamper/missing', async () => {
+  const { port, ident, server, signIn } = await setup();
+  const p = '/prueba-offline/models';
+  const origImm = IMMATURE_MODELS.map(m => ({ bytes: m.bytes, sha256: m.sha256 }));
+  try {
+    signIn();
+    mkdirSync(join(ident, 'immature_v1'), { recursive: true });
+    for (let idx = 0; idx < IMMATURE_MODELS.length; idx++) {
+      const m = IMMATURE_MODELS[idx];
+      const b = Buffer.alloc(600 + idx * 77);
+      for (let i = 0; i < b.length; i++) b[i] = ((i * (idx + 7)) % 251) & 0x7f;
+      writeFileSync(join(ident, m.path), b);
+      m.bytes = b.length;
+      m.sha256 = sha256Of(b);
+    }
+
+    // 1. Without immature1 cap (or without versions cap), the 4 files are NOT listed.
+    const noImm = JSON.parse((await raw(port, `${p}/list.json?caps=versions,fusion,fusion2`)).body);
+    assert.equal(noImm.files.some(f => f.role.startsWith('immature-')), false);
+    const immOnly = JSON.parse((await raw(port, `${p}/list.json?caps=immature1`)).body);
+    assert.equal(immOnly.files.some(f => f.role.startsWith('immature-')), false);
+
+    // 2. With versions + immature1, all 4 files are listed plain (packed: false, encoding: null).
+    const withImm = JSON.parse((await raw(port, `${p}/list.json?caps=versions,fusion,fusion2,immature1`, { 'accept-encoding': 'zstd, gzip' })).body);
+    assert.equal(withImm.files.length, MODELS.length + IMMATURE_MODELS.length);
+    for (const m of IMMATURE_MODELS) {
+      const entry = withImm.files.find(f => f.name === m.name);
+      assert.ok(entry, `missing ${m.name}`);
+      assert.equal(entry.role, m.role);
+      assert.equal(entry.bytes, m.bytes);
+      assert.equal(entry.sha256, m.sha256);
+      assert.equal(entry.version, IMMATURE_VERSION);
+      assert.equal(entry.encoding, null);
+      const got = await raw(port, `${p}/${m.name}?part=0`, { 'accept-encoding': 'zstd' });
+      assert.equal(got.status, 200);
+      assert.equal(got.headers['content-encoding'], undefined);
+      assert.deepEqual(got.body, readFileSync(join(ident, m.path)));
+    }
+
+    // 3. packed: false — modelsWithoutParts NEVER flags the 4 immature files.
+    const without = await modelsWithoutParts(ident);
+    for (const m of IMMATURE_MODELS) assert.equal(without.includes(m.name), false);
+
+    // 4. Fail-closed: corrupting 1 byte of 1 file hides ALL 4 from list.json and returns 404 for all 4.
+    const calPath = join(ident, IMMATURE_MODELS[2].path);
+    const origCal = readFileSync(calPath);
+    const badCal = Buffer.from(origCal);
+    badCal[0] ^= 0xff;
+    writeFileSync(calPath + '.bad', badCal);
+    renameSync(calPath + '.bad', calPath);
+    const tampered = JSON.parse((await raw(port, `${p}/list.json?caps=versions,fusion,fusion2,immature1`)).body);
+    assert.equal(tampered.files.some(f => f.role.startsWith('immature-')), false);
+    assert.equal((await raw(port, `${p}/${IMMATURE_MODELS[0].name}?part=0`)).status, 404);
+    assert.equal((await raw(port, `${p}/${IMMATURE_MODELS[2].name}?part=0`)).status, 404);
+    writeFileSync(calPath + '.ok', origCal);
+    renameSync(calPath + '.ok', calPath);
+    assert.equal(JSON.parse((await raw(port, `${p}/list.json?caps=versions,immature1`)).body).files.some(f => f.role === 'immature-head'), true);
+
+    // 5. Missing 1 file hides ALL 4.
+    renameSync(calPath, calPath + '.away');
+    assert.equal(JSON.parse((await raw(port, `${p}/list.json?caps=versions,immature1`)).body).files.some(f => f.role.startsWith('immature-')), false);
+    assert.equal((await raw(port, `${p}/${IMMATURE_MODELS[0].name}?part=0`)).status, 404);
+    renameSync(calPath + '.away', calPath);
+
+    // 6. checkPhoneManifest rejects colliding with head_immature_c1_s101_int8.onnx.
+    const nb = Buffer.from('x');
+    assert.match(checkPhoneManifest({ ...newManifest(nb), file: IMMATURE_MODELS[0].name }).why ?? '', /identifier model/);
+  } finally {
+    IMMATURE_MODELS.forEach((m, i) => {
+      m.bytes = origImm[i].bytes;
+      m.sha256 = origImm[i].sha256;
     });
     server.close();
     server.closeAllConnections();

@@ -22,6 +22,8 @@
  */
 
 import leafMerges6fa6ab78 from '../../../tools/identifier/leaf_merges_6fa6ab78.json'
+import type { ImmatureDecisionRank, ImmatureGenusCandidate, ImmatureIdResult, ImmatureStage, ImmatureTriggeredResult, ImmatureUnsupportedStageResult } from './identifyResult'
+export type { ImmatureDecisionRank, ImmatureGenusCandidate, ImmatureIdResult, ImmatureStage, ImmatureTriggeredResult, ImmatureUnsupportedStageResult }
 
 export interface Rgba { width: number; height: number; data: Uint8ClampedArray | Uint8Array }
 
@@ -760,6 +762,10 @@ export type FileRole =
   | 'fusion-head-meta'
   | 'fusion-v2-head'
   | 'fusion-v2-head-meta'
+  | 'immature-head'
+  | 'immature-hierarchy'
+  | 'immature-calibrator'
+  | 'immature-taxonomy'
 
 /** The base files each model needs: the detector and legacy head serve both, each has its own encoder. */
 export const MODEL_ROLES: Record<ModelKind, FileRole[]> = {
@@ -774,8 +780,10 @@ export const FUSION_FULL_ROLES: FileRole[] = ['detector', 'encoder', ...FUSION_R
 export const FUSION_V2_ROLES: FileRole[] = ['dino-w1c', 'dino-w1d', 'fusion-v2-head-meta', 'fusion-v2-head']
 /** All 6 roles needed to run `full` with Slot 1 Option A (v2 INT8 ONNX head). */
 export const FUSION_V2_FULL_ROLES: FileRole[] = ['detector', 'encoder', ...FUSION_V2_ROLES]
-/** Union of legacy, fusion v1, and fusion v2 roles for `full` (used when removing `full`). */
-export const ALL_FULL_ROLES: FileRole[] = [...MODEL_ROLES.full, ...FUSION_ROLES, 'fusion-v2-head-meta', 'fusion-v2-head']
+/** The 4 optional ImmLep-v1 immature-stage (caterpillar & pupa) files (< 1 MB total; runs ONLY with full BioCLIP encoder). */
+export const IMMATURE_ROLES: FileRole[] = ['immature-head', 'immature-hierarchy', 'immature-calibrator', 'immature-taxonomy']
+/** Union of legacy, fusion v1, fusion v2, and immature roles for `full` (used when removing `full`). */
+export const ALL_FULL_ROLES: FileRole[] = [...MODEL_ROLES.full, ...FUSION_ROLES, 'fusion-v2-head-meta', 'fusion-v2-head', ...IMMATURE_ROLES]
 export const ENCODER_ROLE: Record<ModelKind, FileRole> = { full: 'encoder', small: 'student' }
 export const MODEL_LABEL: Record<ModelKind, string> = { full: 'modelo completo', small: 'modelo pequeño' }
 
@@ -787,9 +795,18 @@ export function hasFusionV2Listing(listed: readonly { role: string }[] | null | 
 export function hasFusionListing(listed: readonly { role: string }[] | null | undefined): boolean {
   return hasFusionV2Listing(listed) || (!!listed && FUSION_ROLES.every(r => listed.some(f => f.role === r)))
 }
-/** The roles `full` targets against a given listing: Slot 1 Option A when offered, else Slot 1 v1, else legacy head_6fa6ab78. */
+/** Whether a server/public listing offers all 4 ImmLep-v1 immature files. */
+export function hasImmatureListing(listed: readonly { role: string }[] | null | undefined): boolean {
+  return !!listed && IMMATURE_ROLES.every(r => listed.some(f => f.role === r))
+}
+/** The roles `full` targets against a given listing: Slot 1 Option A when offered, else Slot 1 v1, else legacy head_6fa6ab78, plus ImmLep-v1 when offered. */
 export function fullRolesFor(listed: readonly { role: string }[] | null | undefined): FileRole[] {
-  return hasFusionV2Listing(listed) ? FUSION_V2_FULL_ROLES : hasFusionListing(listed) ? FUSION_FULL_ROLES : MODEL_ROLES.full
+  const base = hasFusionV2Listing(listed) ? FUSION_V2_FULL_ROLES : hasFusionListing(listed) ? FUSION_FULL_ROLES : MODEL_ROLES.full
+  return hasImmatureListing(listed) ? [...base, ...IMMATURE_ROLES] : base
+}
+/** Whether the phone has the complete 4-file ImmLep-v1 immature bundle stored alongside the full BioCLIP encoder. */
+export function immatureStored(stored: Record<string, StoredFile> | null | undefined): boolean {
+  return rolesStored(['encoder', ...IMMATURE_ROLES], stored ?? null)
 }
 /** Whether the phone has the complete 6-file Slot 1 Option A (v2 ONNX) bundle stored for `full`. */
 export function fullStoredFusionV2(stored: Record<string, StoredFile> | null | undefined): boolean {
@@ -815,6 +832,10 @@ export function roleOf(name: string, role?: string | null): FileRole {
   if (name.startsWith('w1d_')) return 'dino-w1d'
   if (name.startsWith('head_slot1_v3_26')) return name.endsWith('.json') ? 'fusion-v2-head-meta' : 'fusion-v2-head'
   if (name.startsWith('head_slot')) return name.endsWith('.json') ? 'fusion-head-meta' : 'fusion-head'
+  if (name.startsWith('head_immature')) return 'immature-head'
+  if (name === 'w2_hierarchy_meta.json') return 'immature-hierarchy'
+  if (name === 'w2_calibrator_frozen.json') return 'immature-calibrator'
+  if (name === 'immature_taxonomy_names.json') return 'immature-taxonomy'
   return name.endsWith('.json') ? 'head-meta' : 'head'
 }
 
@@ -1602,4 +1623,289 @@ export function speciesSides(head: Head): Map<string, { East: boolean; West: boo
     out.set(name, e)
   }
   return out
+}
+
+// ---------------------------------------------------------------- 5. ImmLep-v1 immature-stage (caterpillar & pupa)
+
+export const IMMATURE_MODEL_VERSION = 'immlep_v1_c1_s101_int8'
+export const IMMATURE_TAU_ROUTE = 0.85
+export const LIFESTAGE_CLASSES = ['adult', 'larva', 'pupa', 'egg', 'label', 'prep'] as const
+export type LifeStageClass = (typeof LIFESTAGE_CLASSES)[number]
+export type LifeStageProbs = readonly number[] | Record<LifeStageClass, number>
+
+export interface ImmatureHierarchyMeta {
+  schema: string
+  n_leaves: number
+  n_sp: number
+  n_gen: number
+  n_fam: number
+  leaf_to_fam: number[]
+  leaf_to_gen: number[]
+  fam_to_gen_idx: Record<string, number[]>
+  gen_to_sp_idx: Record<string, number[]>
+}
+
+export interface ImmatureCalibratorMeta {
+  schema: string
+  winning_method: string
+  calibrator_params: {
+    fam: BetaDisplayParams
+    gen: BetaDisplayParams
+    sp: BetaDisplayParams
+  }
+  cutoffs: {
+    tau_sp: number
+    tau_gen: number
+    tau_fam: number
+  }
+  tau_route_star?: number
+}
+
+export interface ImmatureTaxonomyMeta {
+  schema: string
+  source_hierarchy_sha256?: string
+  n_sp: number
+  n_gen: number
+  n_fam: number
+  sp_names: string[]
+  gen_names: string[]
+  fam_names: string[]
+  gen_to_fam_idx: number[]
+}
+
+export interface ImmatureBundle {
+  nLeaves: number
+  nSp: number
+  nGen: number
+  nFam: number
+  leafToFam: Int32Array
+  leafToGen: Int32Array
+  famToGen: Int32Array[]
+  genToSp: Int32Array[]
+  spNames: string[]
+  genNames: string[]
+  famNames: string[]
+  genToFamIdx: Int32Array
+  calFam: BetaDisplayParams
+  calGen: BetaDisplayParams
+  calSp: BetaDisplayParams
+  tauSp: number
+  tauGen: number
+  tauFam: number
+  tauRoute: number
+  modelVersion: string
+}
+
+/** Exact center-70% integer crop box `[x0, y0, x1, y1]` matching Python `max(1, round(w * 0.70))` (half-to-even). */
+export function center70CropBox(W: number, H: number): [number, number, number, number] {
+  const cw = Math.max(1, pyRound(W * 0.7))
+  const ch = Math.max(1, pyRound(H * 0.7))
+  const x0 = Math.floor((W - cw) / 2)
+  const y0 = Math.floor((H - ch) / 2)
+  return [x0, y0, x0 + cw, y0 + ch]
+}
+
+/** Center-70% crop -> grey-(128,128,128) square letterbox -> 224x224 Pillow-exact BICUBIC RGB bytes. */
+export function center70Crop(img: Rgba, size = 224): Uint8Array {
+  return letterboxCrop(img, center70CropBox(img.width, img.height), size)
+}
+
+/** Center-70% crop -> BioCLIP NCHW float32 tensor (exact parity with tools/identifier/immature_id.py). */
+export function center70EncoderInput(img: Rgba, size = 224): Float32Array {
+  return encoderInput(center70Crop(img, size), size)
+}
+
+/** L2-normalize a 1024-D BioCLIP feature (`feat / max(||feat||_2, 1e-12)`). */
+export function l2NormalizeBioFeature(feat: ArrayLike<number>): Float32Array {
+  let sumSq = 0
+  for (let i = 0; i < feat.length; i++) sumSq += feat[i] * feat[i]
+  const denom = Math.max(Math.sqrt(sumSq), 1e-12)
+  const out = new Float32Array(feat.length)
+  for (let i = 0; i < feat.length; i++) out[i] = feat[i] / denom
+  return out
+}
+
+export type ImmatureRouteDecision =
+  | { action: 'run'; stage: ImmatureStage; routeScore: number }
+  | { action: 'unsupported_egg'; result: ImmatureUnsupportedStageResult }
+  | { action: 'skip'; result: null }
+
+/**
+ * Exact ImmLep-v1 life-stage routing over unrounded 6-class probabilities `("adult", "larva", "pupa", "egg", "label", "prep")`.
+ * Deterministic tie-break in class order. Zero extra passes unless `top_class in {larva, pupa}` and `P(larva)+P(pupa) >= tauRoute`.
+ */
+export function routeImmatureLifeStage(
+  probs: LifeStageProbs,
+  notAdultThreshold = 0.510004,
+  tauRoute = IMMATURE_TAU_ROUTE,
+): ImmatureRouteDecision {
+  const vals: number[] = Array.isArray(probs)
+    ? probs.map(Number)
+    : LIFESTAGE_CLASSES.map(c => Number((probs as Record<LifeStageClass, number>)[c]))
+  if (vals.length !== LIFESTAGE_CLASSES.length || vals.some(v => !Number.isFinite(v))) {
+    throw new Error('immature route: invalid 6-class life-stage probabilities')
+  }
+  let topIdx = 0
+  for (let i = 1; i < vals.length; i++) if (vals[i] > vals[topIdx]) topIdx = i
+  const topClass = LIFESTAGE_CLASSES[topIdx]
+  const routeScore = vals[1] + vals[2]
+  const notAdult = 1 - vals[0]
+  if ((topClass === 'larva' || topClass === 'pupa') && routeScore >= tauRoute) {
+    return { action: 'run', stage: topClass, routeScore }
+  }
+  if (topClass === 'egg' && notAdult >= notAdultThreshold) {
+    return {
+      action: 'unsupported_egg',
+      result: {
+        triggered: false,
+        stage: 'egg',
+        decision_rank: 'unsupported_stage',
+        model_version: IMMATURE_MODEL_VERSION,
+        abstain_reason: 'unsupported_stage',
+      },
+    }
+  }
+  return { action: 'skip', result: null }
+}
+
+/** Smooth Beta 3-DoF calibration matching ImmLep-v1 frozen calibrator (`clip(p, 1e-6, 1-1e-6)`, `z in [-40, 40]`). */
+export function evalImmatureBeta(p: number, params: BetaDisplayParams): number {
+  const pc = Math.min(Math.max(p, 1e-6), 1 - 1e-6)
+  const z = Math.min(Math.max(params.a * Math.log(pc) - params.b * Math.log(1 - pc) + params.c, -40), 40)
+  return 1 / (1 + Math.exp(-z))
+}
+
+/** Validate and index the 3 ImmLep-v1 JSON metadata files into an immutable decoding bundle. */
+export function parseImmatureBundle(
+  hier: ImmatureHierarchyMeta,
+  cal: ImmatureCalibratorMeta,
+  tax: ImmatureTaxonomyMeta,
+): ImmatureBundle {
+  if (hier.schema !== 'immlep_hierarchy_meta/1') throw new Error(`immature hierarchy: unexpected schema ${String(hier.schema)}`)
+  if (cal.schema !== 'immlep_w2_calibrator_frozen/1' || cal.winning_method !== 'smooth_beta_3dof') {
+    throw new Error(`immature calibrator: unsupported schema/method`)
+  }
+  if (tax.schema !== 'immlep_taxonomy_names/1') throw new Error(`immature taxonomy: unexpected schema ${String(tax.schema)}`)
+  const nLeaves = hier.n_leaves, nSp = hier.n_sp, nGen = hier.n_gen, nFam = hier.n_fam
+  if (tax.fam_names.length !== nFam || tax.gen_names.length !== nGen || tax.sp_names.length !== nSp || tax.gen_to_fam_idx.length !== nGen) {
+    throw new Error('immature taxonomy: name counts mismatch')
+  }
+  const famToGen: Int32Array[] = Array.from({ length: nFam }, (_, f) => Int32Array.from(hier.fam_to_gen_idx[String(f)] ?? []))
+  const genToSp: Int32Array[] = Array.from({ length: nGen }, (_, g) => Int32Array.from(hier.gen_to_sp_idx[String(g)] ?? []))
+  const parseBeta = (p: BetaDisplayParams, label: string): BetaDisplayParams => {
+    const a = Number(p.a), b = Number(p.b), c = Number(p.c)
+    if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isFinite(c) || a <= 0 || b <= 0) {
+      throw new Error(`immature calibrator: invalid ${label}`)
+    }
+    return { a, b, c }
+  }
+  return {
+    nLeaves,
+    nSp,
+    nGen,
+    nFam,
+    leafToFam: Int32Array.from(hier.leaf_to_fam),
+    leafToGen: Int32Array.from(hier.leaf_to_gen),
+    famToGen,
+    genToSp,
+    spNames: [...tax.sp_names],
+    genNames: [...tax.gen_names],
+    famNames: [...tax.fam_names],
+    genToFamIdx: Int32Array.from(tax.gen_to_fam_idx),
+    calFam: parseBeta(cal.calibrator_params.fam, 'fam'),
+    calGen: parseBeta(cal.calibrator_params.gen, 'gen'),
+    calSp: parseBeta(cal.calibrator_params.sp, 'sp'),
+    tauSp: Number(cal.cutoffs.tau_sp),
+    tauGen: Number(cal.cutoffs.tau_gen),
+    tauFam: Number(cal.cutoffs.tau_fam),
+    tauRoute: Number(cal.tau_route_star ?? IMMATURE_TAU_ROUTE),
+    modelVersion: IMMATURE_MODEL_VERSION,
+  }
+}
+
+const round4 = (x: number) => Math.round(x * 1e4) / 1e4
+
+/**
+ * Exact ImmLep-v1 float64 softmax -> family/genus sums -> coherent top-down decode -> Smooth Beta + top-down clamp -> cascade.
+ * Matches tools/identifier/immature_id.py decode_logits within <= 1e-4 across all 20 golden vectors.
+ */
+export function decodeImmatureLogits(
+  logits: ArrayLike<number>,
+  bundle: ImmatureBundle,
+  stage: ImmatureStage,
+  routeScore: number,
+): ImmatureTriggeredResult {
+  if (logits.length !== bundle.nLeaves) throw new Error(`immature head: expected ${bundle.nLeaves} logits, got ${logits.length}`)
+  const probs = new Float64Array(bundle.nLeaves)
+  for (let i = 0; i < bundle.nLeaves; i++) probs[i] = logits[i]
+  softmaxInPlace(probs)
+
+  const famP = new Float64Array(bundle.nFam)
+  const genP = new Float64Array(bundle.nGen)
+  for (let i = 0; i < bundle.nLeaves; i++) {
+    famP[bundle.leafToFam[i]] += probs[i]
+    genP[bundle.leafToGen[i]] += probs[i]
+  }
+
+  let fStar = 0
+  for (let f = 1; f < bundle.nFam; f++) if (famP[f] > famP[fStar]) fStar = f
+  const gc = bundle.famToGen[fStar]
+  let gStar = gc[0]
+  for (let i = 1; i < gc.length; i++) if (genP[gc[i]] > genP[gStar]) gStar = gc[i]
+  const sc = bundle.genToSp[gStar]
+  let sStar = sc[0]
+  for (let i = 1; i < sc.length; i++) if (probs[sc[i]] > probs[sStar]) sStar = sc[i]
+
+  const rawFam = famP[fStar]
+  const rawGen = genP[gStar]
+  const rawSp = probs[sStar]
+
+  const pf = evalImmatureBeta(rawFam, bundle.calFam)
+  const pg = Math.min(evalImmatureBeta(rawGen, bundle.calGen), pf)
+  const ps = Math.min(evalImmatureBeta(rawSp, bundle.calSp), pg)
+
+  let decisionRank: ImmatureDecisionRank
+  let abstainReason: null | 'below_family_threshold' = null
+  if (ps >= bundle.tauSp) decisionRank = 'species'
+  else if (pg >= bundle.tauGen) decisionRank = 'genus'
+  else if (pf >= bundle.tauFam) decisionRank = 'family'
+  else {
+    decisionRank = 'abstain'
+    abstainReason = 'below_family_threshold'
+  }
+
+  // top3_genera: g_star first, then next 2 highest global gen_p indices (!= g_star)
+  const orderG = Array.from({ length: bundle.nGen }, (_, i) => i).sort((a, b) => genP[b] - genP[a] || a - b)
+  const top3: ImmatureGenusCandidate[] = [
+    {
+      name: bundle.genNames[gStar],
+      family: bundle.famNames[bundle.genToFamIdx[gStar]],
+      prob: round4(pg),
+      raw_prob: round4(rawGen),
+    },
+  ]
+  for (const g of orderG) {
+    if (g === gStar) continue
+    top3.push({
+      name: bundle.genNames[g],
+      family: bundle.famNames[bundle.genToFamIdx[g]],
+      prob: round4(evalImmatureBeta(genP[g], bundle.calGen)),
+      raw_prob: round4(genP[g]),
+    })
+    if (top3.length >= 3) break
+  }
+
+  return {
+    triggered: true,
+    stage,
+    route_score: round4(routeScore),
+    decision_rank: decisionRank,
+    family: { name: bundle.famNames[fStar], prob: round4(pf), raw_prob: round4(rawFam) },
+    genus: { name: bundle.genNames[gStar], prob: round4(pg), raw_prob: round4(rawGen) },
+    species: { name: bundle.spNames[sStar], prob: round4(ps), raw_prob: round4(rawSp) },
+    top3_genera: top3,
+    cutoffs: { species: bundle.tauSp, genus: bundle.tauGen, family: bundle.tauFam },
+    model_version: bundle.modelVersion,
+    abstain_reason: abstainReason,
+  }
 }

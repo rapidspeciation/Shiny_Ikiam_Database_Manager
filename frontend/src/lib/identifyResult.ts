@@ -51,6 +51,122 @@ export interface GenusGroup {
   species: Candidate[]
 }
 
+export type ImmatureStage = 'larva' | 'pupa'
+export type ImmatureDecisionRank = 'species' | 'genus' | 'family' | 'abstain'
+
+export interface ImmatureTaxonProb {
+  name: string
+  prob: number
+  raw_prob: number
+}
+
+export interface ImmatureGenusCandidate {
+  name: string
+  family: string
+  prob: number
+  raw_prob: number
+}
+
+export interface ImmatureTriggeredResult {
+  triggered: true
+  stage: ImmatureStage
+  route_score: number
+  decision_rank: ImmatureDecisionRank
+  family: ImmatureTaxonProb
+  genus: ImmatureTaxonProb
+  species: ImmatureTaxonProb
+  top3_genera: ImmatureGenusCandidate[]
+  cutoffs: { species: number; genus: number; family: number }
+  model_version: string
+  abstain_reason: null | 'below_family_threshold'
+}
+
+export interface ImmatureUnsupportedStageResult {
+  triggered: false
+  stage: 'egg'
+  decision_rank: 'unsupported_stage'
+  model_version: string
+  abstain_reason: 'unsupported_stage'
+}
+
+export type ImmatureIdResult = ImmatureTriggeredResult | ImmatureUnsupportedStageResult
+
+/** Unified ranked identification result across online and offline flows, including optional ImmLep-v1 immature ID. */
+export interface IdentifyResult {
+  species: Candidate[]
+  genus: Map<string, number>
+  ssp: Map<string, Candidate[]>
+  higher: Higher | null
+  immatureId?: ImmatureIdResult | null
+}
+
+/** Validate and normalize an immature_id payload from the server or offline engine; returns null if absent or malformed. */
+export function parseImmatureId(raw: unknown): ImmatureIdResult | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  const modelVersion = typeof r.model_version === 'string' && r.model_version ? r.model_version : null
+  if (!modelVersion) return null
+  if (r.triggered === false) {
+    if (r.stage !== 'egg' || r.decision_rank !== 'unsupported_stage') return null
+    return {
+      triggered: false,
+      stage: 'egg',
+      decision_rank: 'unsupported_stage',
+      model_version: modelVersion,
+      abstain_reason: 'unsupported_stage',
+    }
+  }
+  if (r.triggered !== true) return null
+  if (r.stage !== 'larva' && r.stage !== 'pupa') return null
+  if (r.decision_rank !== 'species' && r.decision_rank !== 'genus' && r.decision_rank !== 'family' && r.decision_rank !== 'abstain') return null
+  const prob = (v: unknown): number | null => {
+    const n = Number(v)
+    return Number.isFinite(n) && n >= 0 && n <= 1 ? Math.round(n * 1e4) / 1e4 : null
+  }
+  const routeScore = prob(r.route_score)
+  if (routeScore === null) return null
+  const taxon = (v: unknown): ImmatureTaxonProb | null => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+    const o = v as Record<string, unknown>
+    if (typeof o.name !== 'string' || !o.name) return null
+    const p = prob(o.prob)
+    const rp = prob(o.raw_prob)
+    return p !== null && rp !== null ? { name: o.name, prob: p, raw_prob: rp } : null
+  }
+  const family = taxon(r.family)
+  const genus = taxon(r.genus)
+  const species = taxon(r.species)
+  if (!family || !genus || !species) return null
+  if (!Array.isArray(r.top3_genera) || !r.top3_genera.length) return null
+  const top3: ImmatureGenusCandidate[] = []
+  for (const item of r.top3_genera.slice(0, 3)) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null
+    const o = item as Record<string, unknown>
+    if (typeof o.name !== 'string' || !o.name || typeof o.family !== 'string' || !o.family) return null
+    const p = prob(o.prob)
+    const rp = prob(o.raw_prob)
+    if (p === null || rp === null) return null
+    top3.push({ name: o.name, family: o.family, prob: p, raw_prob: rp })
+  }
+  const cut = r.cutoffs as Record<string, unknown> | undefined
+  if (!cut || typeof cut !== 'object') return null
+  const cSp = Number(cut.species), cGen = Number(cut.genus), cFam = Number(cut.family)
+  if (![cSp, cGen, cFam].every(v => Number.isFinite(v) && v >= 0 && v <= 1)) return null
+  return {
+    triggered: true,
+    stage: r.stage,
+    route_score: routeScore,
+    decision_rank: r.decision_rank,
+    family,
+    genus,
+    species,
+    top3_genera: top3,
+    cutoffs: { species: cSp, genus: cGen, family: cFam },
+    model_version: modelVersion,
+    abstain_reason: r.decision_rank === 'abstain' ? 'below_family_threshold' : null,
+  }
+}
+
 /**
  * The species in score order (the first `top`), every genus's total, and every genus's best species, from all species'
  * scores.

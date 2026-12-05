@@ -12,8 +12,10 @@ import type * as Ort from 'onnxruntime-web'
 import {
   ALL_FULL_ROLES,
   applyP1aNms,
+  center70EncoderInput,
   chooseModel,
   cropBox,
+  decodeImmatureLogits,
   detectorInput,
   dinoW1cInput,
   dinoW1dInput,
@@ -31,6 +33,10 @@ import {
   FUSION_V2_ROLES,
   hasFusionListing,
   hasFusionV2Listing,
+  hasImmatureListing,
+  IMMATURE_ROLES,
+  immatureStored,
+  l2NormalizeBioFeature,
   leafScoreStages,
   letterboxCrop,
   makeHead,
@@ -38,10 +44,12 @@ import {
   adoptVersions,
   isCurrent,
   offerFor,
+  parseImmatureBundle,
   partKey,
   rolesStored,
   readDetectorMasks,
   roleOf,
+  routeImmatureLifeStage,
   selectMasks,
   storedName,
   studentInput,
@@ -50,6 +58,13 @@ import {
   type FusionFeatures,
   type Head,
   type HeadMeta,
+  type ImmatureBundle,
+  type ImmatureCalibratorMeta,
+  type ImmatureHierarchyMeta,
+  type ImmatureIdResult,
+  type ImmatureStage,
+  type ImmatureTaxonomyMeta,
+  type LifeStageProbs,
   type ModelKind,
   type Rgba,
   type StoredFile,
@@ -107,11 +122,12 @@ export interface Stored { files: Record<string, StoredFile>; at: string }
 
 export const CACHE = 'ithomiini-prueba-offline'
 /**
- * The list this build asks for: the versioned one plus Slot 1 fusion support (server/offline-id.mjs LIST_CAPS,
- * LIST_CAPS_FUSION, LIST_CAPS_FUSION_V2). Servers and public HF with Option A serve `head_slot1_v3_26_mmi.onnx` +
- * `head_slot1_v3_26_int8.json`; servers with v1 only fall back cleanly to FP16 `.bin`; non-fusion listings run legacy head_6fa6ab78.
+ * The list this build asks for: the versioned one plus Slot 1 fusion and ImmLep-v1 immature support
+ * (server/offline-id.mjs LIST_CAPS, LIST_CAPS_FUSION, LIST_CAPS_FUSION_V2, LIST_CAPS_IMMATURE). Servers and public HF
+ * with Option A serve `head_slot1_v3_26_mmi.onnx` + `head_slot1_v3_26_int8.json` and optional `immature_v1/` files;
+ * servers with v1 only fall back cleanly to FP16 `.bin`; non-fusion listings run legacy head_6fa6ab78.
  */
-export const LIST_PATH = 'models/list.json?caps=versions,fusion,fusion2'
+export const LIST_PATH = 'models/list.json?caps=versions,fusion,fusion2,immature1'
 export const PART = 32 * 1024 * 1024
 /**
  * A part comes in pieces of this size, each kept on the phone as it arrives (pieceKey), so a download cut off by a
@@ -167,16 +183,28 @@ async function sha256Hex(data: BufferSource): Promise<string> {
   return [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map(b => b.toString(16).padStart(2, '0')).join('')
 }
 
-/** What a photo gave: the feature for the head (1024-D BioCLIP/student), optional Slot 1 fusion branch features and pre-prior display-merged leaf probabilities, the 224 px RGB square and how it was cut. */
+/** What a photo gave: the feature for the head (1024-D BioCLIP/student), optional Slot 1 fusion branch features and pre-prior display-merged leaf probabilities, optional ImmLep-v1 immature ID, the 224 px RGB square and how it was cut. */
 export interface RunResult {
   feature: Float32Array
   fusionFeatures?: FusionFeatures
   mergedLeafP?: Float64Array
   head?: Head
   headFile?: string
+  immatureId?: ImmatureIdResult | null
   square: Uint8Array
   status: 'success' | 'centre_crop_fallback' | string
   ms: number
+}
+
+export interface RunImmatureOptions {
+  /** Optional explicit stage ('larva' | 'pupa') when the caller already routed the photo. */
+  stage?: ImmatureStage
+  /** Optional route score P(larva) + P(pupa) when stage is passed directly (defaults to 1.0). */
+  routeScore?: number
+  /** Optional 6-class life-stage probabilities to apply exact ImmLep-v1 routing before running BioCLIP + immature head. */
+  lifeStageProbs?: LifeStageProbs
+  /** Life-stage not-adult threshold for unsupported egg detection (default 0.510004). */
+  lifeStageThreshold?: number
 }
 
 export interface Engine {
@@ -233,7 +261,13 @@ export interface Engine {
   /** Goes up by one each time something is read into memory (the runtime, the detector, an encoder, the head, the sex
    * model): a photo whose phase saw it move had to load (lib/identifyTiming.ts timed), whatever the durations. */
   loadGeneration(): number
-  run(photo: Photo, kind: ModelKind): Promise<RunResult>
+  run(photo: Photo, kind: ModelKind, opts?: RunImmatureOptions): Promise<RunResult>
+  /** Whether the full BioCLIP encoder and all 4 ImmLep-v1 immature files are stored on this phone (never true for student-only). */
+  immatureReady(): Promise<boolean>
+  /** Load the ImmLep-v1 head + metadata into memory (requires full BioCLIP encoder + 4 immature files); returns false when unavailable. */
+  loadImmature(): Promise<boolean>
+  /** Run ImmLep-v1 caterpillar & pupa identification on a photo using full BioCLIP encoder (never on student). */
+  runImmature(photo: Photo, opts?: RunImmatureOptions): Promise<ImmatureIdResult | null>
   /** Score Slot 1 fusion branch features into pre-prior display-merged leaf probabilities (works for both ONNX INT8 v2 and FP16 v1 heads). */
   scoreFusion(features: FusionFeatures, opts?: { exactHeadFile?: string | null }): Promise<Float64Array>
   head(kind?: ModelKind): Head | null
@@ -304,10 +338,16 @@ export function createEngine(
   /** Target roles for `kind` against `files` and `s` (preserves an already-installed Slot 1 fusion bundle on older/non-fusion listings). */
   function targetRoles(kind: ModelKind, files: ModelFile[] | null, s: Stored | null): FileRole[] {
     if (kind === 'small') return MODEL_ROLES.small
-    if (hasFusionV2Listing(files)) return FUSION_V2_FULL_ROLES
-    if (hasFusionListing(files)) return fullStoredFusionV2(s?.files) ? ['detector', 'encoder'] : FUSION_FULL_ROLES
-    if (fullStoredFusion(s?.files)) return ['detector', 'encoder']
-    return MODEL_ROLES.full
+    const base = hasFusionV2Listing(files)
+      ? FUSION_V2_FULL_ROLES
+      : hasFusionListing(files)
+        ? fullStoredFusionV2(s?.files)
+          ? (['detector', 'encoder'] as FileRole[])
+          : FUSION_FULL_ROLES
+        : fullStoredFusion(s?.files)
+          ? (['detector', 'encoder'] as FileRole[])
+          : MODEL_ROLES.full
+    return hasImmatureListing(files) ? [...base, ...IMMATURE_ROLES] : base
   }
 
   const storedBytesOf = (s: Stored | null, roles: FileRole[]) =>
@@ -318,8 +358,11 @@ export function createEngine(
 
   function toDownload(kind: ModelKind, files: ModelFile[], s: Stored | null) {
     if (kind === 'full' && fullStoredFusion(s?.files) && (!hasFusionListing(files) || (!hasFusionV2Listing(files) && fullStoredFusionV2(s?.files)))) {
-      const shared = roleSizes(['detector', 'encoder'], files, s)
-      return { plain: shared.plain, wire: shared.wire, total: storedBytesOf(s, fullStoredFusionV2(s?.files) ? FUSION_V2_FULL_ROLES : FUSION_FULL_ROLES) }
+      const sharedRoles: FileRole[] = hasImmatureListing(files) ? ['detector', 'encoder', ...IMMATURE_ROLES] : ['detector', 'encoder']
+      const shared = roleSizes(sharedRoles, files, s)
+      const baseStored = fullStoredFusionV2(s?.files) ? FUSION_V2_FULL_ROLES : FUSION_FULL_ROLES
+      const totalRoles = immatureStored(s?.files) ? [...baseStored, ...IMMATURE_ROLES] : baseStored
+      return { plain: shared.plain, wire: shared.wire, total: storedBytesOf(s, totalRoles) }
     }
     return roleSizes(kind === 'full' ? fullRolesFor(files) : MODEL_ROLES.small, files, s)
   }
@@ -336,19 +379,22 @@ export function createEngine(
 
   function offer(which: ModelKind | 'sex', files: ModelFile[], s: Stored | null): Offer {
     if (which === 'full') {
+      const hasImm = hasImmatureListing(files)
+      const immExtra = immatureStored(s?.files) ? IMMATURE_ROLES : []
       if (hasFusionV2Listing(files)) {
-        const res = offerFor(FUSION_V2_FULL_ROLES, s?.files ?? null, files)
-        // A phone with v1 fusion or legacy «Más preciso» gets a seamless delta update (~32 MB from v1, no BioCLIP/DINO re-download).
+        const target = hasImm ? [...FUSION_V2_FULL_ROLES, ...IMMATURE_ROLES] : FUSION_V2_FULL_ROLES
+        const res = offerFor(target, s?.files ?? null, files)
+        // A phone with v1 fusion, Option A without immature, or legacy «Más preciso» gets a seamless delta update (no BioCLIP/DINO re-download).
         const state = res.state === 'missing' && fullStoredAny(s?.files) ? 'update' : res.state
         const mainListed = files.find(f => f.role === 'fusion-v2-head-meta')
         const haveMeta = s && (storedName(s.files, 'fusion-v2-head-meta') ?? storedName(s.files, 'fusion-head-meta'))
-        const sizes = roleSizes(FUSION_V2_FULL_ROLES, files, s)
+        const sizes = roleSizes(target, files, s)
         const fromBytes = fullStoredFusionV2(s?.files)
-          ? storedBytesOf(s, FUSION_V2_FULL_ROLES)
+          ? storedBytesOf(s, [...FUSION_V2_FULL_ROLES, ...immExtra])
           : rolesStored(FUSION_FULL_ROLES, s?.files ?? null)
-            ? storedBytesOf(s, FUSION_FULL_ROLES)
+            ? storedBytesOf(s, [...FUSION_FULL_ROLES, ...immExtra])
             : rolesStored(MODEL_ROLES.full, s?.files ?? null)
-              ? storedBytesOf(s, MODEL_ROLES.full)
+              ? storedBytesOf(s, [...MODEL_ROLES.full, ...immExtra])
               : null
         return {
           state,
@@ -361,16 +407,17 @@ export function createEngine(
         }
       }
       if (hasFusionListing(files) && !fullStoredFusionV2(s?.files)) {
-        const res = offerFor(FUSION_FULL_ROLES, s?.files ?? null, files)
+        const target = hasImm ? [...FUSION_FULL_ROLES, ...IMMATURE_ROLES] : FUSION_FULL_ROLES
+        const res = offerFor(target, s?.files ?? null, files)
         // A phone that already has legacy «Más preciso» gets a seamless delta update (no re-download of BioCLIP 638 MB).
-        const state = res.state === 'missing' && rolesStored(MODEL_ROLES.full, s?.files ?? null) ? 'update' : res.state
+        const state = res.state === 'missing' && fullStoredAny(s?.files) ? 'update' : res.state
         const mainListed = files.find(f => f.role === 'fusion-head-meta')
         const haveMeta = s && storedName(s.files, 'fusion-head-meta')
-        const sizes = roleSizes(FUSION_FULL_ROLES, files, s)
+        const sizes = roleSizes(target, files, s)
         const fromBytes = fullStoredFusion(s?.files)
-          ? storedBytesOf(s, FUSION_FULL_ROLES)
+          ? storedBytesOf(s, [...FUSION_FULL_ROLES, ...immExtra])
           : rolesStored(MODEL_ROLES.full, s?.files ?? null)
-            ? storedBytesOf(s, MODEL_ROLES.full)
+            ? storedBytesOf(s, [...MODEL_ROLES.full, ...immExtra])
             : null
         return {
           state,
@@ -384,14 +431,16 @@ export function createEngine(
       }
       if (fullStoredFusion(s?.files)) {
         // Already running Slot 1 fusion while viewing an older or non-fusion listing: never nag to downgrade.
-        const shared: FileRole[] = ['detector', 'encoder']
+        const shared: FileRole[] = hasImm ? ['detector', 'encoder', ...IMMATURE_ROLES] : ['detector', 'encoder']
         const res = offerFor(shared, s?.files ?? null, files)
         const sizes = roleSizes(shared, files, s)
         const haveMeta = s && (storedName(s.files, 'fusion-v2-head-meta') ?? storedName(s.files, 'fusion-head-meta'))
         const ver = haveMeta ? (s.files[haveMeta].version ?? null) : null
-        const total = storedBytesOf(s, fullStoredFusionV2(s?.files) ? FUSION_V2_FULL_ROLES : FUSION_FULL_ROLES)
+        const baseStored = fullStoredFusionV2(s?.files) ? FUSION_V2_FULL_ROLES : FUSION_FULL_ROLES
+        const total = storedBytesOf(s, [...baseStored, ...immExtra])
+        const state = res.state === 'none' ? 'current' : res.state === 'missing' ? 'update' : res.state
         return {
-          state: res.state === 'none' ? 'current' : res.state,
+          state,
           plain: sizes.plain,
           wire: sizes.wire,
           total,
@@ -403,9 +452,10 @@ export function createEngine(
         }
       }
     }
-    const roles = which === 'sex' ? SEX_ROLES : MODEL_ROLES[which]
+    const roles = which === 'sex' ? SEX_ROLES : which === 'full' ? fullRolesFor(files) : MODEL_ROLES[which]
     const list = which === 'sex' ? sexFiles(files) : files
-    const { state } = offerFor(roles, s?.files ?? null, list)
+    const { state: rawState } = offerFor(roles, s?.files ?? null, list)
+    const state = which === 'full' && rawState === 'missing' && fullStoredAny(s?.files) ? 'update' : rawState
     const main: FileRole = which === 'sex' ? 'sex' : ENCODER_ROLE[which]
     const have = s && storedName(s.files, main)
     const listed = list.find(f => f.role === main)
@@ -593,6 +643,11 @@ export function createEngine(
       retire(sexSession)
       sexSession = null
       sexSessionInfo = null
+    }
+    if (roles.some(r => IMMATURE_ROLES.includes(r))) {
+      retire(immatureSession)
+      immatureSession = null
+      immatureBundle = null
     }
   }
 
@@ -945,6 +1000,9 @@ export function createEngine(
   let dinoW1c: Ort.InferenceSession | null = null
   let dinoW1d: Ort.InferenceSession | null = null
   let fusionHeadSession: Ort.InferenceSession | null = null
+  /** Optional ImmLep-v1 immature head session + metadata bundle (loaded ONLY when full BioCLIP encoder + 4 immature files are stored). */
+  let immatureSession: Ort.InferenceSession | null = null
+  let immatureBundle: ImmatureBundle | null = null
   let legacyHeadLoaded: Head | null = null
   let legacyHeadFile: string | null = null
   let fusionV1HeadLoaded: Head | null = null
@@ -1166,8 +1224,8 @@ export function createEngine(
     return [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map(b => b.toString(16).padStart(2, '0')).join('')
   }
 
-  /** The detector's box and the 224 px square (the head's reviewed full-photo list applies when the head is loaded). */
-  async function cut(photo: Photo): Promise<{ square: Uint8Array; status: string }> {
+  /** The detector's box, upright RGBA image, and the 224 px square (the head's reviewed full-photo list applies when the head is loaded). */
+  async function cutWithImage(photo: Photo): Promise<{ square: Uint8Array; status: string; img: Rgba }> {
     // Taken before the first await: an update landing meanwhile replaces these (forgetLoaded), not this photo's run.
     const session = detector!, ortD = detectorOnGpu && gpuOrt ? gpuOrt : ort!, head = lastHeadLoaded ?? activeFusionHead() ?? legacyHeadLoaded
     const raw = photo.bytes
@@ -1185,7 +1243,111 @@ export function createEngine(
       ;(proto as { dispose?: () => void } | undefined)?.dispose?.()
     }
     const { box, status } = cropBox(selectMasks(applyP1aNms(masks)), orientation, img.width, img.height, override)
-    return { square: letterboxCrop(img, box), status }
+    return { square: letterboxCrop(img, box), status, img }
+  }
+
+  async function cut(photo: Photo): Promise<{ square: Uint8Array; status: string }> {
+    const { square, status } = await cutWithImage(photo)
+    return { square, status }
+  }
+
+  async function immatureReady(): Promise<boolean> {
+    const s = await stored()
+    return immatureStored(s?.files)
+  }
+
+  /** Load full BioCLIP encoder (if not already loaded) + ImmLep-v1 ONNX head & metadata; never runs on student. */
+  async function loadImmature(): Promise<boolean> {
+    const s = await stored()
+    if (!s || !immatureStored(s.files)) return false
+    ort ??= await importOrt(ORT_FILES[0])
+    ort.env.wasm.numThreads = threads
+    if (!encoders.full) {
+      const t = performance.now()
+      const file = storedName(s.files, 'encoder')
+      if (!file) return false
+      let bytes: Uint8Array | null = await readModel(file)
+      encoders.full = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' })
+      encoderSize.full = 224
+      generation++
+      bytes = null
+      lastMs.full_load = Math.round(performance.now() - t)
+    }
+    if (!immatureBundle || !immatureSession) {
+      const t = performance.now()
+      const headFile = storedName(s.files, 'immature-head')
+      const hierFile = storedName(s.files, 'immature-hierarchy')
+      const calFile = storedName(s.files, 'immature-calibrator')
+      const taxFile = storedName(s.files, 'immature-taxonomy')
+      if (!headFile || !hierFile || !calFile || !taxFile) return false
+      const dec = new TextDecoder()
+      const hier = JSON.parse(dec.decode(await readModel(hierFile))) as ImmatureHierarchyMeta
+      const cal = JSON.parse(dec.decode(await readModel(calFile))) as ImmatureCalibratorMeta
+      const tax = JSON.parse(dec.decode(await readModel(taxFile))) as ImmatureTaxonomyMeta
+      const bundle = parseImmatureBundle(hier, cal, tax)
+      let bytes: Uint8Array | null = await readModel(headFile)
+      const sess = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' })
+      bytes = null
+      immatureBundle = bundle
+      immatureSession = sess
+      generation++
+      lastMs.immature_load = Math.round(performance.now() - t)
+    }
+    return true
+  }
+
+  async function runImmatureWithImage(img: Rgba, opts: RunImmatureOptions = {}): Promise<ImmatureIdResult | null> {
+    let stage: ImmatureStage
+    let routeScore: number
+    if (opts.lifeStageProbs !== undefined) {
+      const decision = routeImmatureLifeStage(opts.lifeStageProbs, opts.lifeStageThreshold, immatureBundle?.tauRoute)
+      if (decision.action === 'skip') return null
+      if (decision.action === 'unsupported_egg') return decision.result
+      stage = decision.stage
+      routeScore = decision.routeScore
+    } else if (opts.stage === 'larva' || opts.stage === 'pupa') {
+      stage = opts.stage
+      routeScore = opts.routeScore ?? 1.0
+    } else {
+      return null
+    }
+    if (!(await loadImmature())) return null
+    const encoder = encoders.full
+    const headSess = immatureSession
+    const bundle = immatureBundle
+    if (!encoder || !headSess || !bundle || !ort) return null
+    const t0 = performance.now()
+    const x = new ort.Tensor('float32', center70EncoderInput(img), [1, 3, 224, 224])
+    const enc = await encoder.run({ [encoder.inputNames[0]]: x })
+    const encOut = enc[encoder.outputNames[0]]
+    let bioFeat: Float32Array
+    try {
+      bioFeat = l2NormalizeBioFeature(encOut.data as Float32Array)
+    } finally {
+      ;(encOut as { dispose?: () => void } | undefined)?.dispose?.()
+    }
+    const hRes = await headSess.run({ [headSess.inputNames[0]]: new ort.Tensor('float32', bioFeat, [1, bioFeat.length]) })
+    const hOut = hRes[headSess.outputNames[0]]
+    try {
+      const out = decodeImmatureLogits(hOut.data as Float32Array, bundle, stage, routeScore)
+      lastMs.immature = Math.round(performance.now() - t0)
+      return out
+    } finally {
+      ;(hOut as { dispose?: () => void } | undefined)?.dispose?.()
+    }
+  }
+
+  async function runImmature(photo: Photo, opts: RunImmatureOptions = {}): Promise<ImmatureIdResult | null> {
+    if (opts.lifeStageProbs !== undefined) {
+      const decision = routeImmatureLifeStage(opts.lifeStageProbs, opts.lifeStageThreshold, immatureBundle?.tauRoute)
+      if (decision.action === 'skip') return null
+      if (decision.action === 'unsupported_egg') return decision.result
+    } else if (opts.stage !== 'larva' && opts.stage !== 'pupa') {
+      return null
+    }
+    if (!(await immatureReady())) return null
+    const img = await decode(photo.blob)
+    return runImmatureWithImage(img, opts)
   }
 
   async function scoreFusionWith(h: Head, session: Ort.InferenceSession | null, features: FusionFeatures): Promise<Float64Array> {
@@ -1222,7 +1384,7 @@ export function createEngine(
     return scoreFusionWith(h, h.fusion?.onnx ? fusionHeadSession : null, features)
   }
 
-  async function run(photo: Photo, kind: ModelKind): Promise<RunResult> {
+  async function run(photo: Photo, kind: ModelKind, opts?: RunImmatureOptions): Promise<RunResult> {
     await load(kind)
     const t0 = performance.now()
     // Taken before the first await (see cut): the encoder(s), scoring head, session, and release file of this photo's run.
@@ -1233,7 +1395,7 @@ export function createEngine(
     const runHead = useFusion ? activeFusionHead() : legacyHeadLoaded
     const runHeadFile = useFusion ? (fusionV2HeadLoaded ? fusionV2HeadFile : fusionV1HeadFile) : legacyHeadFile
     const runHeadSession = useFusion && runHead?.fusion?.onnx ? fusionHeadSession : null
-    const { square, status } = await cut(photo)
+    const { square, status, img } = await cutWithImage(photo)
     const x =
       kind === 'small'
         ? new ort!.Tensor('float32', studentInput(square, 224, size), [1, 3, size, size])
@@ -1256,6 +1418,11 @@ export function createEngine(
       fusionFeatures = { bio: feature, w1c: fW1c, w1d: fW1d }
       mergedLeafP = await scoreFusionWith(runHead, runHeadSession, fusionFeatures)
     }
+    // Conditional ImmLep-v1: runs ONLY when full BioCLIP encoder is active and immature files are present (never on student).
+    let immatureId: ImmatureIdResult | null | undefined
+    if (kind === 'full' && opts && (opts.lifeStageProbs !== undefined || opts.stage !== undefined)) {
+      immatureId = await runImmatureWithImage(img, opts)
+    }
     const ms = Math.round(performance.now() - t0)
     lastMs.photo = ms
     return {
@@ -1264,6 +1431,7 @@ export function createEngine(
       ...(mergedLeafP ? { mergedLeafP } : {}),
       ...(runHead ? { head: runHead } : {}),
       ...(runHeadFile ? { headFile: runHeadFile } : {}),
+      ...(immatureId !== undefined ? { immatureId } : {}),
       square,
       status,
       ms,
@@ -1345,7 +1513,7 @@ export function createEngine(
   }
 
   async function removeModel(kind: ModelKind) {
-    await cancel(kind === 'full' ? ['encoder', ...FUSION_ROLES, ...FUSION_V2_ROLES] : ['student'])
+    await cancel(kind === 'full' ? ['encoder', ...FUSION_ROLES, ...FUSION_V2_ROLES, ...IMMATURE_ROLES] : ['student'])
     await markBegun(kind, false)
     const s = await stored()
     if (!s) return
@@ -1408,9 +1576,12 @@ export function createEngine(
       dinoW1c?.release().catch(() => {})
       dinoW1d?.release().catch(() => {})
       fusionHeadSession?.release().catch(() => {})
+      immatureSession?.release().catch(() => {})
       dinoW1c = null
       dinoW1d = null
       fusionHeadSession = null
+      immatureSession = null
+      immatureBundle = null
       fusionV1HeadLoaded = null
       fusionV1HeadFile = null
       fusionV2HeadLoaded = null
@@ -1434,10 +1605,13 @@ export function createEngine(
     dinoW1c?.release().catch(() => {})
     dinoW1d?.release().catch(() => {})
     fusionHeadSession?.release().catch(() => {})
+    immatureSession?.release().catch(() => {})
     sexSession = null
     dinoW1c = null
     dinoW1d = null
     fusionHeadSession = null
+    immatureSession = null
+    immatureBundle = null
     for (const e of Object.values(encoders)) e?.release().catch(() => {})
     detector = null
     for (const k of KINDS) delete encoders[k]
@@ -1520,6 +1694,9 @@ export function createEngine(
           : fullLoadedFusion === false && !!legacyHeadLoaded),
     loadGeneration: () => generation,
     run,
+    immatureReady,
+    loadImmature,
+    runImmature,
     scoreFusion,
     head: kind =>
       kind === 'small'

@@ -13,7 +13,8 @@ import { gunzipSync } from 'node:zlib';
 import { configFromEnv, createApp } from '../server/index.mjs';
 import { createIdentifier } from '../server/identifier.mjs';
 import { setPasswordHashCost } from '../server/auth.mjs';
-import { acceptsGzip, DEFAULT_ALLOWED_ORIGINS, detectImageExt, normalizeAllowedOrigins, parsePredictRawMultipart } from '../server/public-ai-id.mjs';
+import { acceptsGzip, createMetadataReader, DEFAULT_ALLOWED_ORIGINS, detectImageExt, IMMATURE_MODEL_VERSION, normalizeAllowedOrigins, parsePredictRawMultipart } from '../server/public-ai-id.mjs';
+import { IMMATURE_MODELS } from '../server/offline-id.mjs';
 
 setPasswordHashCost(16);
 
@@ -587,4 +588,82 @@ test('configFromEnv parses PUBLIC_AIID* env vars safely and keeps default Wings 
   assert.equal(custom.publicAiIdOptions.perMinute, 40);
   assert.equal(custom.publicAiIdOptions.timeoutMs, 30_000);
   assert.equal(custom.publicAiIdOptions.maxFileBytes, 5242880);
+});
+
+test('public-ai-id: /metadata advertises immature_id fail-closed (SHA-256 + kill-switch) and /predict_raw propagates immature_id', async t => {
+  const { req, app } = await setup(t);
+  // 1. Without immature_v1 files: /metadata reports immature_id: false, immature_model_version: null.
+  const metaOff = JSON.parse((await req('GET', '/metadata', { headers: { origin: GALLERY_ORIGIN } })).raw.toString('utf8'));
+  assert.equal(metaOff.immature_id, false);
+  assert.equal(metaOff.immature_model_version, null);
+
+  // 2. /predict_raw returns immature_id: null for adult, triggered object for larva, unsupported_stage for egg.
+  const sendImg = async text => {
+    const mp = makeMultipart([{ name: 'images', filename: 'p.jpg', data: jpeg(text) }]);
+    const res = await req('POST', '/predict_raw', { headers: { origin: GALLERY_ORIGIN, 'content-type': mp.contentType }, body: mp.body });
+    assert.equal(res.status, 200);
+    return JSON.parse(res.raw.toString('utf8')).results[0];
+  };
+  assert.equal((await sendImg('Peridroma saucia 0.8')).immature_id, null);
+  const larva = await sendImg('Peridroma saucia 0.8 larva');
+  assert.equal(larva.immature_id.triggered, true);
+  assert.equal(larva.immature_id.stage, 'larva');
+  assert.equal(larva.immature_id.species.name, 'Syntomeida epilais');
+  const egg = await sendImg('Peridroma saucia 0.8 egg');
+  assert.deepEqual(egg.immature_id, {
+    triggered: false,
+    stage: 'egg',
+    decision_rank: 'unsupported_stage',
+    model_version: IMMATURE_MODEL_VERSION,
+    abstain_reason: 'unsupported_stage',
+  });
+
+  // 3. Kill-switch IMMATURE_ID=0 forces immature_id: null even on larva.
+  const prevEnv = process.env.IMMATURE_ID;
+  try {
+    process.env.IMMATURE_ID = '0';
+    assert.equal((await sendImg('Peridroma saucia 0.8 larva')).immature_id, null);
+  } finally {
+    if (prevEnv === undefined) delete process.env.IMMATURE_ID;
+    else process.env.IMMATURE_ID = prevEnv;
+  }
+
+  // 4. createMetadataReader verifies all 4 immature_v1 files by SHA-256 and respects IMMATURE_ID kill-switch.
+  const dir = mkdtempSync(join(tmpdir(), 'public-aiid-imm-meta-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  seedOptionAMetadata(dir, { withLifeStage: true });
+  mkdirSync(join(dir, 'immature_v1'), { recursive: true });
+  const origImm = IMMATURE_MODELS.map(m => ({ bytes: m.bytes, sha256: m.sha256 }));
+  const { createHash } = await import('node:crypto');
+  try {
+    for (let i = 0; i < IMMATURE_MODELS.length; i++) {
+      const m = IMMATURE_MODELS[i];
+      const buf = Buffer.from(`imm-test-file-${i}`);
+      writeFileSync(join(dir, m.path), buf);
+      m.bytes = buf.length;
+      m.sha256 = createHash('sha256').update(buf).digest('hex');
+    }
+    const readOn = createMetadataReader(dir, { env: {} });
+    const mOn = readOn();
+    assert.equal(mOn.immature_id, true);
+    assert.equal(mOn.immature_model_version, IMMATURE_MODEL_VERSION);
+
+    const readOff = createMetadataReader(dir, { env: { IMMATURE_ID: 'false' } });
+    const mOff = readOff();
+    assert.equal(mOff.immature_id, false);
+    assert.equal(mOff.immature_model_version, null);
+
+    // Tampered 1 byte -> fail-closed false
+    const badPath = join(dir, IMMATURE_MODELS[0].path);
+    writeFileSync(badPath, Buffer.from('Xmm-test-file-0'));
+    const readBad = createMetadataReader(dir, { env: {} });
+    assert.equal(readBad().immature_id, false);
+    assert.equal(readBad().immature_model_version, null);
+  } finally {
+    IMMATURE_MODELS.forEach((m, i) => {
+      m.bytes = origImm[i].bytes;
+      m.sha256 = origImm[i].sha256;
+    });
+  }
+  await app.publicAiId.idle();
 });

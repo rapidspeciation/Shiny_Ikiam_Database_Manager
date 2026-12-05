@@ -191,6 +191,23 @@ def load_life_stage(assets):
         return None
 
 
+def load_immature_id(root, ort, sess_options):
+    """Optional ImmLep-v1 immature head (<root>/immature_v1/).
+    Loads immature_id.py explicitly from this worker's folder (cannot be shadowed by <dir>/app).
+    Fail-closed on missing/corrupt files or IMMATURE_ID kill-switch; never fatal."""
+    try:
+        import importlib.util
+
+        im_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "immature_id.py")
+        im_spec = importlib.util.spec_from_file_location("_worker_immature_id", im_path)
+        im_mod = importlib.util.module_from_spec(im_spec)
+        im_spec.loader.exec_module(im_mod)
+        return im_mod, im_mod.load_immature_identifier(root, ort_module=ort, sess_options=sess_options)
+    except Exception as e:
+        print(f"Immature identifier not loaded: {type(e).__name__}: {e}"[:300], file=sys.stderr)
+        return None, None
+
+
 def _sha256_file(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -542,6 +559,7 @@ class Identifier:
         self.imn_std = np.array(IMN_STD, np.float32)[:, None, None]
         self.field_sex = load_field_sex(root)
         self.life_stage = load_life_stage(assets)
+        self._immature_mod, self.immature_id = load_immature_id(root, ort, _make_ort_options(ort, 1))
         gc.collect()
         self.load_ms = round((time.perf_counter() - t0) * 1000)
         missing_note = ""
@@ -550,8 +568,9 @@ class Identifier:
                 missing_note = f", fusion_missing={','.join(fusion_missing)}"
             elif onnx_present:
                 missing_note = f", onnx_missing={','.join(onnx_missing)}"
+        imm_state = "on" if self.immature_id is not None else "off"
         print(
-            f"Identifier loaded: {self.head_id} (mode={'fusion' if self.fusion else 'legacy'}, backend={self.fusion_backend}, allow_spinning=0{missing_note}, loadMs={self.load_ms}, rssMb={rss_mb()})",
+            f"Identifier loaded: {self.head_id} (mode={'fusion' if self.fusion else 'legacy'}, backend={self.fusion_backend}, immature={imm_state}, allow_spinning=0{missing_note}, loadMs={self.load_ms}, rssMb={rss_mb()})",
             file=sys.stderr,
         )
 
@@ -708,17 +727,65 @@ class Identifier:
         np.add.at(ge, self.leaf2ge, probs)
         return self._display_confidence(sp, ge)
 
-    def _life_stage_from(self, feat):
+    def _life_stage_detail(self, feat):
+        """Run the tiny life-stage MLP once -> (rounded display dict, (unrounded 6-class probs, threshold))."""
         predictor = getattr(self, "life_stage", None)
         if predictor is None:
-            return None
+            return None, None
         try:
             bio_feat = feat["bio"] if isinstance(feat, dict) else feat
             if not isinstance(bio_feat, self.torch.Tensor):
                 bio_feat = self.torch.from_numpy(self.np.asarray(bio_feat, dtype=self.np.float32))
-            return predictor.predict(bio_feat)
+            p_raw = [float(v) for v in predictor.probs(bio_feat)[0].tolist()]
+            classes = ("adult", "larva", "pupa", "egg", "label", "prep")
+            probs = {name: round(v, 4) for name, v in zip(classes, p_raw, strict=True)}
+            not_adult = 1.0 - p_raw[0]
+            flag = None
+            if not_adult >= predictor.threshold:
+                immature = p_raw[1] + p_raw[2] + p_raw[3]
+                non_habitus = p_raw[4] + p_raw[5]
+                flag = "label_or_preparation" if non_habitus > immature else "immature"
+            summary = {
+                "version": predictor.version,
+                "probs": probs,
+                "not_adult": round(not_adult, 4),
+                "threshold": round(predictor.threshold, 4),
+                "flag": flag,
+            }
+            return summary, (p_raw, float(predictor.threshold))
         except Exception as e:
             print(f"Life-stage prediction unavailable: {type(e).__name__}: {e}"[:300], file=sys.stderr)
+            return None, None
+
+    def _life_stage_from(self, feat):
+        summary, _ = self._life_stage_detail(feat)
+        return summary
+
+    def _immature_id_from(self, raw, feat, ls_raw=None):
+        """Conditional ImmLep-v1 immature ID: zero extra BioCLIP/head passes unless larva/pupa >= 0.85."""
+        imm = getattr(self, "immature_id", None)
+        imm_mod = getattr(self, "_immature_mod", None)
+        if imm is None or imm_mod is None or not imm_mod.is_immature_id_enabled():
+            return None
+        try:
+            if ls_raw is None:
+                _, ls_raw = self._life_stage_detail(feat)
+            if ls_raw is None:
+                return None
+            p_raw, threshold = ls_raw
+            route = imm_mod.route_life_stage(p_raw, threshold, tau_route=imm.tau_route_star)
+            if route["action"] == "skip":
+                return None
+            if route["action"] == "unsupported_egg":
+                return route["result"]
+            return imm.predict_image(
+                raw,
+                lambda x: self.encoder.run(None, {"pixel_values": x})[0],
+                stage=route["stage"],
+                route_score=route["route_score"],
+            )
+        except Exception as e:
+            print(f"Immature identification unavailable: {type(e).__name__}: {e}"[:300], file=sys.stderr)
             return None
 
     def tops(self, feat, side=None, ecuador=None, higher=False, merged_probs=None):
@@ -782,9 +849,11 @@ class Identifier:
             extra["fieldSex"] = self.field_sex_block(
                 feat, geometry.get("status"), (out["species"] or [[None]])[0][0], merged_probs=merged_probs
             )
+        immature_id = self._immature_id_from(raw, feat)
         return {
             **out,
             **extra,
+            "immature_id": immature_id,
             "head": getattr(self, "head_id", HEAD_FILE[:-3]),
             "crop": geometry.get("status"),
             "wingBox": prov.get("wing_box"),
@@ -804,6 +873,8 @@ class Identifier:
         probs = self._merged_probs(feat)
         order = np.argsort(-probs, kind="stable")[:top_n]
         geometry = prov.get("geometry") or {}
+        life_stage, ls_raw = self._life_stage_detail(feat)
+        immature_id = self._immature_id_from(raw, feat, ls_raw=ls_raw)
         return {
             "leaves": [[self.leaves[int(i)], round(float(probs[int(i)]), 5)] for i in order],
             "full_leaves": [[name, float(prob)] for name, prob in zip(self.leaves, probs)],
@@ -812,7 +883,8 @@ class Identifier:
             "display_confidence": self._display_confidence_from_probs(probs),
             "beta_calibration": self._beta_calibration_info(),
             "sex_prediction": None,
-            "life_stage": self._life_stage_from(feat),
+            "life_stage": life_stage,
+            "immature_id": immature_id,
             "crop_status": geometry.get("status"),
             "wing_box": prov.get("wing_box"),
             "boxes": prov.get("boxes") or [],

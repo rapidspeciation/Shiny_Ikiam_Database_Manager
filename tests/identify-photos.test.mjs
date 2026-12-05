@@ -274,3 +274,56 @@ test('/identificar/confirmar/: a guide card asked by its version in the list is 
     rmSync(web, { recursive: true, force: true });
   }
 });
+
+test('identifyUpload: propagates validated immature_id (larva, egg, adult null) and honors IMMATURE_ID kill-switch', async () => {
+  const { identifyUpload, immatureIdBlock, isImmatureIdEnabled } = await import('../server/identify-photos.mjs');
+  const scratch = mkdtempSync(join(tmpdir(), 'identify-upload-imm-'));
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]).toString('base64');
+  const larvaBlock = {
+    triggered: true,
+    stage: 'larva',
+    route_score: 0.9612,
+    decision_rank: 'species',
+    family: { name: 'Erebidae', prob: 0.9987, raw_prob: 0.9884 },
+    genus: { name: 'Syntomeida', prob: 0.9917, raw_prob: 0.9859 },
+    species: { name: 'Syntomeida epilais', prob: 0.9387, raw_prob: 0.9859 },
+    top3_genera: [{ name: 'Syntomeida', family: 'Erebidae', prob: 0.9917, raw_prob: 0.9859 }],
+    cutoffs: { species: 0.9, genus: 0.85, family: 0.85 },
+    model_version: 'immlep_v1_c1_s101_int8',
+    abstain_reason: null,
+  };
+  const eggBlock = {
+    triggered: false,
+    stage: 'egg',
+    decision_rank: 'unsupported_stage',
+    model_version: 'immlep_v1_c1_s101_int8',
+    abstain_reason: 'unsupported_stage',
+  };
+  try {
+    assert.equal(isImmatureIdEnabled({ IMMATURE_ID: '0' }), false);
+    assert.equal(isImmatureIdEnabled({ IMMATURE_ID: 'OFF' }), false);
+    assert.equal(isImmatureIdEnabled({ IMMATURE_ID: 'No' }), false);
+    assert.equal(isImmatureIdEnabled({ IMMATURE_ID: 'False' }), false);
+    assert.equal(isImmatureIdEnabled({}), true);
+    assert.equal(immatureIdBlock({ triggered: true, stage: 'adult' }), null);
+
+    const runWith = async imm => {
+      const identifier = { identify: async () => ({ species: [['Greta oto', 0.9]], subspecies: [], genus: [['Greta', 0.9]], crop: 'success', immature_id: imm }) };
+      return (await identifyUpload({ identifier, body: { photo: jpeg }, scratch })).body.immature_id;
+    };
+    assert.deepEqual(await runWith(larvaBlock), larvaBlock);
+    assert.deepEqual(await runWith(eggBlock), eggBlock);
+    assert.equal(await runWith(null), null);
+
+    const prev = process.env.IMMATURE_ID;
+    try {
+      process.env.IMMATURE_ID = 'off';
+      assert.equal(await runWith(larvaBlock), null);
+    } finally {
+      if (prev === undefined) delete process.env.IMMATURE_ID;
+      else process.env.IMMATURE_ID = prev;
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});

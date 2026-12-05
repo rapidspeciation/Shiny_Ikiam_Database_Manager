@@ -351,3 +351,23 @@ test('configFromEnv ignores non-numeric and fractional integer ANON_IDENTIFY_* /
   assert.equal(cfg.identifierOptions.nice, 10);
   assert.equal(cfg.identifierOptions.threads, undefined);
 });
+
+test('visitor identify propagates immature_id (larva triggered, egg unsupported, adult null)', async t => {
+  const { call, answer } = await setup(t);
+  const runCase = async text => {
+    const sent = await call('POST', '/visitor/identify', { body: { photo: b64(text) } });
+    assert.equal(sent.status, 202);
+    const done = await answer(sent.body.ticket);
+    assert.equal(done.body.state, 'done');
+    return done.body.answer.immature_id;
+  };
+  assert.equal(await runCase('Oleria onega 0.9'), null);
+  const larva = await runCase('Oleria onega 0.9 larva');
+  assert.equal(larva.triggered, true);
+  assert.equal(larva.stage, 'larva');
+  assert.equal(larva.species.name, 'Syntomeida epilais');
+  const egg = await runCase('Oleria onega 0.9 egg');
+  assert.equal(egg.triggered, false);
+  assert.equal(egg.stage, 'egg');
+  assert.equal(egg.decision_rank, 'unsupported_stage');
+});

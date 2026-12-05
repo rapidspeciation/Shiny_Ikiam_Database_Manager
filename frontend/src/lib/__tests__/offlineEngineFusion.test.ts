@@ -109,8 +109,8 @@ afterEach(() => {
 })
 
 describe('offlineEngine Slot 1 fusion lifecycle', () => {
-  it('requests caps=versions,fusion,fusion2, upgrades legacy More accurate by downloading ONLY the 4 delta files (not BioCLIP), retains legacy head for older tabs/saved results, and reuses the loaded BioCLIP session', async () => {
-    expect(LIST_PATH).toBe('models/list.json?caps=versions,fusion,fusion2')
+  it('requests caps=versions,fusion,fusion2,immature1, upgrades legacy More accurate by downloading ONLY the 4 delta files (not BioCLIP), retains legacy head for older tabs/saved results, and reuses the loaded BioCLIP session', async () => {
+    expect(LIST_PATH).toBe('models/list.json?caps=versions,fusion,fusion2,immature1')
     const store = memoryCaches()
     const legacyList = makeList(false)
     const fusionList = makeList(true)

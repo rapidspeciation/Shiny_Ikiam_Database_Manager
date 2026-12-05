@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { COMPAT_MODELS, contentVersion, FUSION_MODELS, FUSION_MODELS_V2, phoneModels, SEX_MANIFEST, STUDENT, STUDENT_MANIFEST } from '../../server/offline-id.mjs';
+import { COMPAT_MODELS, contentVersion, FUSION_MODELS, FUSION_MODELS_V2, IMMATURE_MODELS, phoneModels, SEX_MANIFEST, STUDENT, STUDENT_MANIFEST } from '../../server/offline-id.mjs';
 
 const dir = process.argv[2];
 if (!dir) {
@@ -90,6 +90,31 @@ async function checkFusionBundle(label, caps, list, seenNames) {
 const seenFusion = new Set();
 await checkFusionBundle('Slot 1 Option A (fusion2)', '?caps=versions,fusion,fusion2', FUSION_MODELS_V2, seenFusion);
 await checkFusionBundle('Slot 1 fusion v1 (compat)', '?caps=versions,fusion', FUSION_MODELS, seenFusion);
+{
+  let present = 0;
+  let valid = 0;
+  const issues = [];
+  for (const m of IMMATURE_MODELS) {
+    const { s, got, bad } = await checkFile(m);
+    if (!s) {
+      console.log(`${m.role.padEnd(20)} ${m.name}: MISSING (optional: not offered)`);
+      issues.push(`${m.path} is missing`);
+      continue;
+    }
+    present++;
+    console.log(`${m.role.padEnd(20)} ${m.name}: ${s.size} B, version "${m.version ?? contentVersion(got)}", sha256 ${got}${bad.length ? `: NOT OFFERED (${bad.join('; ')})` : ''}`);
+    if (bad.length) issues.push(`${m.name}: ${bad.join('; ')}`);
+    else valid++;
+  }
+  if (valid === IMMATURE_MODELS.length) {
+    console.log(`ImmLep-v1 (immature1): READY (${valid}/${IMMATURE_MODELS.length} verified, offered to ?caps=versions,...,immature1 clients)`);
+  } else if (present === 0) {
+    console.log(`ImmLep-v1 (immature1): not installed (0/${IMMATURE_MODELS.length})`);
+  } else {
+    console.log(`ImmLep-v1 (immature1): INCOMPLETE (${valid}/${IMMATURE_MODELS.length} valid; fail-closed: not offered)`);
+    for (const issue of issues) problems.push(`ImmLep-v1 (immature1): ${issue}`);
+  }
+}
 // Pages from before model versions get L1 and B (server/offline-id.mjs COMPAT_MODELS): keep their files. A warning only.
 for (const m of COMPAT_MODELS.filter(c => !models.some(x => x.name === c.name))) {
   const file = join(dir, m.path);

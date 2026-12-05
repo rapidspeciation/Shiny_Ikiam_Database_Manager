@@ -21,6 +21,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
+import { immatureIdBlock, isImmatureIdEnabled } from './identify-photos.mjs';
+import { IMMATURE_MODELS, IMMATURE_VERSION } from './offline-id.mjs';
 import { AddressLimiter } from './public-reads.mjs';
 
 const gzipAsync = promisify(gzip);
@@ -31,6 +33,7 @@ export const ATTRIBUTION = 'Built with DINOv3.';
 export const PIPELINE_REVISION = 'slot1-option-a-20261204';
 export const BETA_METHOD = 'v3_11_beta_slot1';
 export const LIFESTAGE_VERSION = 'lifestage-cs6t-20261014';
+export const IMMATURE_MODEL_VERSION = IMMATURE_VERSION;
 
 const DEFAULT_MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MULTIPART_OVERHEAD_BYTES = 64 * 1024;
@@ -286,7 +289,7 @@ export function parsePredictRawMultipart(body, boundary, { maxFileBytes = DEFAUL
  * Compute HF Space-compatible /metadata directly from disk (no Python worker spawn),
  * cached by head metadata + asset file stats. Returns null when Slot 1 Option A files are absent.
  */
-export function createMetadataReader(identifierDir, { leafMergesPath = LEAF_MERGES_PATH } = {}) {
+export function createMetadataReader(identifierDir, { leafMergesPath = LEAF_MERGES_PATH, env = null } = {}) {
   let memo = null;
   return function readMetadata() {
     if (!identifierDir) return null;
@@ -310,8 +313,29 @@ export function createMetadataReader(identifierDir, { leafMergesPath = LEAF_MERG
     }
     const hasWingSeg = existsSync(wingSegPath);
     const hasLifeStage = existsSync(lifeStagePath);
-    const key = `${metaStat.size}:${metaStat.mtimeMs}|${onnxStat.size}:${onnxStat.mtimeMs}|${w1cStat.size}:${w1dStat.size}|${hasWingSeg}|${hasLifeStage}`;
+    const immatureEnabled = isImmatureIdEnabled(env ?? process.env);
+    const immStats = IMMATURE_MODELS.map(m => {
+      try {
+        const s = statSync(join(identifierDir, m.path));
+        return s.isFile() ? `${s.size}:${s.mtimeMs}:${s.size === m.bytes ? 1 : 0}` : '0';
+      } catch {
+        return '0';
+      }
+    });
+    const immSizeOk = immatureEnabled && hasLifeStage && immStats.every(x => x.endsWith(':1'));
+    const key = `${metaStat.size}:${metaStat.mtimeMs}|${onnxStat.size}:${onnxStat.mtimeMs}|${w1cStat.size}:${w1dStat.size}|${hasWingSeg}|${hasLifeStage}|${immatureEnabled}|${immStats.join(',')}`;
     if (memo?.key === key) return memo.value;
+    let hasImmature = false;
+    if (immSizeOk) {
+      hasImmature = IMMATURE_MODELS.every(m => {
+        try {
+          const got = createHash('sha256').update(readFileSync(join(identifierDir, m.path))).digest('hex');
+          return got === m.sha256;
+        } catch {
+          return false;
+        }
+      });
+    }
 
     let rawMetaBuf;
     let meta;
@@ -374,6 +398,8 @@ export function createMetadataReader(identifierDir, { leafMergesPath = LEAF_MERG
       sex_head_version: null,
       life_stage: hasLifeStage,
       life_stage_version: hasLifeStage ? LIFESTAGE_VERSION : null,
+      immature_id: hasImmature,
+      immature_model_version: hasImmature ? IMMATURE_MODEL_VERSION : null,
       no_detection_crop: 'centre_90_percent',
       pipeline_revision: PIPELINE_REVISION,
       head_sha256: meta.onnx_head_mmi_sha256 ?? null,
@@ -759,6 +785,7 @@ export function createPublicAiId({
             beta_calibration: out.beta_calibration ?? null,
             sex_prediction: null,
             life_stage: out.life_stage ?? null,
+            immature_id: isImmatureIdEnabled() ? immatureIdBlock(out.immature_id) : null,
             crop_status: out.crop_status ?? null,
             wing_box: out.wing_box ?? null,
             boxes: Array.isArray(out.boxes) ? out.boxes : [],

@@ -153,6 +153,80 @@ export function displayConfidenceBlock(dc) {
   const method = typeof dc.method === 'string' && dc.method ? dc.method : 'v3_11_beta_slot1';
   return { species, genus, ...(Object.keys(genera).length ? { genera } : {}), method };
 }
+
+const IMMATURE_KILL_SWITCH = new Set(['0', 'false', 'off', 'no']);
+const IMMATURE_STAGES = new Set(['larva', 'pupa']);
+const IMMATURE_RANKS = new Set(['species', 'genus', 'family', 'abstain']);
+
+/** Server kill-switch env var: IMMATURE_ID in {"0", "false", "off", "no"} (case-insensitive) disables immature_id. */
+export function isImmatureIdEnabled(env = process.env) {
+  const raw = env?.IMMATURE_ID;
+  if (raw === undefined || raw === null) return true;
+  return !IMMATURE_KILL_SWITCH.has(String(raw).trim().toLowerCase());
+}
+
+/** Validate ImmLep-v1 immature_id block forwarded from worker.py (triggered larva/pupa or unsupported egg; else null). */
+export function immatureIdBlock(imm) {
+  if (!imm || typeof imm !== 'object' || Array.isArray(imm)) return null;
+  const modelVersion = typeof imm.model_version === 'string' && imm.model_version ? imm.model_version : null;
+  if (!modelVersion) return null;
+  if (imm.triggered === false) {
+    if (imm.stage !== 'egg' || imm.decision_rank !== 'unsupported_stage') return null;
+    return {
+      triggered: false,
+      stage: 'egg',
+      decision_rank: 'unsupported_stage',
+      model_version: modelVersion,
+      abstain_reason: 'unsupported_stage',
+    };
+  }
+  if (imm.triggered !== true || !IMMATURE_STAGES.has(imm.stage) || !IMMATURE_RANKS.has(imm.decision_rank)) return null;
+  const prob = v => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 && n <= 1 ? Math.round(n * 1e4) / 1e4 : null;
+  };
+  const routeScore = prob(imm.route_score);
+  if (routeScore === null) return null;
+  const taxon = obj => {
+    if (!obj || typeof obj !== 'object' || typeof obj.name !== 'string' || !obj.name) return null;
+    const p = prob(obj.prob);
+    const rp = prob(obj.raw_prob);
+    return p !== null && rp !== null ? { name: obj.name, prob: p, raw_prob: rp } : null;
+  };
+  const family = taxon(imm.family);
+  const genus = taxon(imm.genus);
+  const species = taxon(imm.species);
+  if (!family || !genus || !species) return null;
+  if (!Array.isArray(imm.top3_genera) || imm.top3_genera.length === 0) return null;
+  const top3_genera = [];
+  for (const g of imm.top3_genera.slice(0, 3)) {
+    if (!g || typeof g !== 'object' || typeof g.name !== 'string' || !g.name || typeof g.family !== 'string' || !g.family) return null;
+    const p = prob(g.prob);
+    const rp = prob(g.raw_prob);
+    if (p === null || rp === null) return null;
+    top3_genera.push({ name: g.name, family: g.family, prob: p, raw_prob: rp });
+  }
+  const cut = imm.cutoffs;
+  if (!cut || typeof cut !== 'object') return null;
+  const cSp = Number(cut.species);
+  const cGen = Number(cut.genus);
+  const cFam = Number(cut.family);
+  if (![cSp, cGen, cFam].every(v => Number.isFinite(v) && v >= 0 && v <= 1)) return null;
+  const abstainReason = imm.decision_rank === 'abstain' ? 'below_family_threshold' : null;
+  return {
+    triggered: true,
+    stage: imm.stage,
+    route_score: routeScore,
+    decision_rank: imm.decision_rank,
+    family,
+    genus,
+    species,
+    top3_genera,
+    cutoffs: { species: cSp, genus: cGen, family: cFam },
+    model_version: modelVersion,
+    abstain_reason: abstainReason,
+  };
+}
 const bad = (status, code, message) => ({ status, body: { error: { code, message } } });
 /**
  * The photo of a request checked: { photo (its base64), side } or { error: { status, body } }. The page sends any
@@ -188,6 +262,7 @@ export async function identifyUpload({ identifier, body, scratch, sides = async 
     const known = await sides().catch(() => null);
     const fieldSex = fieldSexBlock(out.fieldSex);
     const displayConfidence = displayConfidenceBlock(out.displayConfidence);
+    const immature_id = isImmatureIdEnabled() ? immatureIdBlock(out.immature_id) : null;
     return {
       status: 200,
       body: {
@@ -208,6 +283,7 @@ export async function identifyUpload({ identifier, body, scratch, sides = async 
         ...(displayConfidence ? { displayConfidence } : {}),
         // Only when there is one (one of the general sex line's species): other answers stay as they were.
         ...(fieldSex ? { fieldSex } : {}),
+        immature_id,
       },
     };
   } finally {

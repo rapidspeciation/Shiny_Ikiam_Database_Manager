@@ -7,7 +7,7 @@
 import { api, apiRoot, ApiError } from './api'
 import { t } from './i18n'
 import type { FieldSexAnswer } from './fieldSex'
-import type { Candidate, Higher } from './identifyResult'
+import { parseImmatureId, type Candidate, type Higher, type IdentifyResult, type ImmatureIdResult } from './identifyResult'
 import type { DisplayConfidence } from './offlineId'
 
 export type Mode = 'online' | 'phone'
@@ -32,6 +32,8 @@ export interface ServerAnswer {
   displayConfidence?: DisplayConfidence | null
   /** The general sex line (lib/fieldSex.ts): only for the six species it covers. */
   fieldSex?: FieldSexAnswer | null
+  /** Conditional ImmLep-v1 immature-stage (caterpillar & pupa) identification when triggered, egg note, or null. */
+  immature_id?: ImmatureIdResult | null
 }
 
 /**
@@ -53,12 +55,10 @@ export function choiceOrDefault(choice: Mode | null, signedIn: boolean, phoneRea
 }
 
 /** The answer as the tab's ranking: the species, every listed genus's total, and the subspecies per species. */
-export function serverRanking(a: ServerAnswer): {
-  species: Candidate[]
-  genus: Map<string, number>
-  ssp: Map<string, Candidate[]>
+export function serverRanking(a: ServerAnswer): IdentifyResult & {
   higher: Higher
   displayConfidence: DisplayConfidence | null
+  immatureId: ImmatureIdResult | null
 } {
   const species = a.species.map(([name, p]) => ({ name, p }))
   const genus = new Map<string, number>(a.genus)
@@ -84,7 +84,8 @@ export function serverRanking(a: ServerAnswer): {
     dc && typeof dc.species === 'number' && Number.isFinite(dc.species) && typeof dc.genus === 'number' && Number.isFinite(dc.genus)
       ? { species: dc.species, genus: dc.genus, ...(genera ? { genera } : {}), method: dc.method || 'v3_11_beta_slot1' }
       : null
-  return { species, genus, ssp, higher: { tribe: new Map(a.tribe ?? []), subfamily: new Map(a.subfamily ?? []) }, displayConfidence }
+  const immatureId = parseImmatureId(a.immature_id)
+  return { species, genus, ssp, higher: { tribe: new Map(a.tribe ?? []), subfamily: new Map(a.subfamily ?? []) }, displayConfidence, immatureId }
 }
 
 /** The photo at most `max` px on its longest side, upright (the browser applies the EXIF tag), as a canvas. */

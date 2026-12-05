@@ -52,6 +52,29 @@ function answer(job, text) {
   if (!m) return say({ id: job.id, error: 'UnidentifiedImageError: cannot identify image file', errorCode: 'invalid_image' });
   const p = Number(m[3]);
   const extra = m[4] || '';
+  const fakeImmature = extra.includes('larva')
+    ? {
+        triggered: true,
+        stage: 'larva',
+        route_score: 0.9612,
+        decision_rank: 'species',
+        family: { name: 'Erebidae', prob: 0.9987, raw_prob: 0.9884 },
+        genus: { name: 'Syntomeida', prob: 0.9917, raw_prob: 0.9859 },
+        species: { name: 'Syntomeida epilais', prob: 0.9387, raw_prob: 0.9859 },
+        top3_genera: [{ name: 'Syntomeida', family: 'Erebidae', prob: 0.9917, raw_prob: 0.9859 }],
+        cutoffs: { species: 0.9, genus: 0.85, family: 0.85 },
+        model_version: 'immlep_v1_c1_s101_int8',
+        abstain_reason: null,
+      }
+    : extra.includes('egg')
+      ? {
+          triggered: false,
+          stage: 'egg',
+          decision_rank: 'unsupported_stage',
+          model_version: 'immlep_v1_c1_s101_int8',
+          abstain_reason: 'unsupported_stage',
+        }
+      : null;
   if (job.op === 'predict_raw') {
     const nLeaves = extra.includes('full15300') ? 15300 : 12;
     const topName = `${m[1]} ${m[2]}`;
@@ -80,6 +103,7 @@ function answer(job, text) {
       },
       sex_prediction: null,
       life_stage: { version: 'lifestage-cs6t-20261014', probs: { adult: 0.99, larva: 0.002, pupa: 0, egg: 0.003, label: 0.002, prep: 0.003 }, not_adult: 0.01, threshold: 0.51, flag: null },
+      immature_id: fakeImmature,
       crop_status: cropStatus,
       wing_box: job.box ?? (job.yolo === false ? null : [0.05, 0.05, 0.95, 0.95]),
       boxes: job.box || job.yolo === false ? [] : [{ box: [0.05, 0.05, 0.95, 0.95], conf: 0.91 }],
@@ -100,6 +124,7 @@ function answer(job, text) {
     crop: job.box ? 'manual_bbox_square_letterbox' : text.includes('centre') ? 'centre_crop_fallback' : 'success',
     wingBox: null,
     prior: job.side ?? null,
+    immature_id: fakeImmature,
     ms: 5,
     pid: process.pid,
   };

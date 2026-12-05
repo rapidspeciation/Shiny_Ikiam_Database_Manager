@@ -63,6 +63,23 @@ export const PUBLIC_FUSION_FILES: PublicFile[] = [
     parts: ["9cd7a24b053a8a08555650d1d78def86d5685f5b586201c7928d9afe3aa3fecb", "7b47129aeb1ad6eaf429f85b31f6309883711c77a82b42e0cbbc529a2ebf2bba"] },
 ]
 
+// ImmLep-v1 immature-stage (caterpillar & pupa) head + hierarchy + Smooth Beta calibrator + taxonomy names.
+// Matches server/offline-id.mjs IMMATURE_MODELS, pinned to HF commit 181ee2114c26df003a18be073e65c8eaadf6b28c (< 1 MB total).
+export const PUBLIC_IMMATURE_FILES: PublicFile[] = [
+  { name: "head_immature_c1_s101_int8.onnx", role: "immature-head", bytes: 885688, sha256: "bb5dccb1ad7175aadb74f0f3204eb42ab0eddded94e665b23ce2c05fa4be4b22", version: "immlep_v1_c1_s101_int8",
+    url: "https://huggingface.co/fr4nzzch/butterfly-id-slot1-fusion-onnx/resolve/181ee2114c26df003a18be073e65c8eaadf6b28c/immature_v1/head_immature_c1_s101_int8.onnx",
+    parts: ["bb5dccb1ad7175aadb74f0f3204eb42ab0eddded94e665b23ce2c05fa4be4b22"] },
+  { name: "w2_hierarchy_meta.json", role: "immature-hierarchy", bytes: 29305, sha256: "43f3b20f87eb3d58094ed5eb132519eb1db86aa80c8c9ebae73abc2476029f36", version: "immlep_v1_c1_s101_int8",
+    url: "https://huggingface.co/fr4nzzch/butterfly-id-slot1-fusion-onnx/resolve/181ee2114c26df003a18be073e65c8eaadf6b28c/immature_v1/w2_hierarchy_meta.json",
+    parts: ["43f3b20f87eb3d58094ed5eb132519eb1db86aa80c8c9ebae73abc2476029f36"] },
+  { name: "w2_calibrator_frozen.json", role: "immature-calibrator", bytes: 914, sha256: "caef746355d62ea93133fdacb91c3424b09fa934a816d324c584e367f19e44c6", version: "immlep_v1_c1_s101_int8",
+    url: "https://huggingface.co/fr4nzzch/butterfly-id-slot1-fusion-onnx/resolve/181ee2114c26df003a18be073e65c8eaadf6b28c/immature_v1/w2_calibrator_frozen.json",
+    parts: ["caef746355d62ea93133fdacb91c3424b09fa934a816d324c584e367f19e44c6"] },
+  { name: "immature_taxonomy_names.json", role: "immature-taxonomy", bytes: 29697, sha256: "7eaec1b6922c9bf3e95e8991962e2353d3057b2d28262483f039528a1f7dcb32", version: "immlep_v1_c1_s101_int8",
+    url: "https://huggingface.co/fr4nzzch/butterfly-id-slot1-fusion-onnx/resolve/181ee2114c26df003a18be073e65c8eaadf6b28c/immature_v1/immature_taxonomy_names.json",
+    parts: ["7eaec1b6922c9bf3e95e8991962e2353d3057b2d28262483f039528a1f7dcb32"] },
+]
+
 export const PUBLIC_FILES: PublicFile[] = [
   { name: "wing_seg_s2.onnx", role: "detector", bytes: 11081888, sha256: "32763314aa910988a50c80569b5803075aeae5544a4cdc7e20a6524f5ea9e836",
     url: "https://huggingface.co/fr4nzzch/butterfly-wing-detector-onnx/resolve/793b7de4db0de23778cbd3cccc70fa3f3544497e/wing_seg_s2.onnx",
@@ -79,6 +96,7 @@ export const PUBLIC_FILES: PublicFile[] = [
     parts: ["d20188e14a19a11eb6f8b82543017ef78314dd89e3e57814d101fe6373112660"] },
   SMALL_W2,
   ...PUBLIC_FUSION_FILES,
+  ...PUBLIC_IMMATURE_FILES,
 ]
 
 /** The models' public pages (licence and model card), for «Acerca de y licencias». */
