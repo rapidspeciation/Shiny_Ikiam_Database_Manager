@@ -39,6 +39,7 @@ import CandidateStrip from '../components/identify/CandidateStrip.vue'
 import PhotoViewer, { type ViewerPhoto } from '../components/identify/PhotoViewer.vue'
 import MyIdentifications from '../components/identify/MyIdentifications.vue'
 import TaxonPick from '../components/identify/TaxonPick.vue'
+import ImmatureCard from '../components/identify/ImmatureCard.vue'
 import { bestPhotos, bestThumb, fieldAndMuseum, loadCurated, viewerPhoto } from '../lib/bestPhotos'
 import { curatedPhotos } from '../lib/curatedPhotos'
 import type { RefPhoto } from '../lib/identifyRefs'
@@ -55,7 +56,7 @@ import { locale, t, tn } from '../lib/i18n'
 import { CACHE as OFFLINE_CACHE, chooseModel, createEngine, KINDS, type Listing, type ModelFile, type Offer } from '../lib/offlineEngine'
 import { applyGeoPrior, displayConfidence, displayHeadMeta, leafScoreStages, speciesSides, subspeciesBySpecies, sumSpecies, type DisplayConfidence, type FusionFeatures, type Head, type ModelKind, type Side } from '../lib/offlineId'
 import { readPhoto, takePhoto, type Photo } from '../lib/offlinePhoto'
-import { engineOf, epithet, genusPair, groupByGenus, headline, higherRanks, isIthomiini, percent, rank, ranksAbove, rungs, shortName, taxonOf, SSP_MIN, SSP_SHARE, subspeciesHint, THRESHOLDS, type Candidate, type Higher, type StockDetail, type Taxonomy } from '../lib/identifyResult'
+import { engineOf, epithet, genusPair, groupByGenus, headline, higherRanks, isIthomiini, percent, rank, ranksAbove, rungs, shortName, taxonOf, SSP_MIN, SSP_SHARE, subspeciesHint, THRESHOLDS, type Candidate, type Higher, type ImmatureIdResult, type StockDetail, type Taxonomy } from '../lib/identifyResult'
 import { forHead, loadTaxonomy } from '../lib/taxonomy'
 import { referencePhotos, savedPhotos, subspeciesFirst, subspeciesRefPhotos, taxonRange, type Refs } from '../lib/identifyRefs'
 import { comparePlace, exifGps, photoCountry, warmShapes, type Place as PhotoPlace } from '../lib/photoCountry'
@@ -448,6 +449,8 @@ interface Result {
   idVersion?: string | null
   /** Read by the server for a visitor (signed out): it stays theirs to see after a reload, unlike the team's. */
   visitor?: boolean
+  /** The phone's caterpillar / pupa / egg answer (lib/offlineEngine.ts RunResult); the server's is in `server.immature_id`. */
+  immatureId?: ImmatureIdResult | null
 }
 const result = shallowRef<Result | null>(null)
 const head = shallowRef<Head | null>(null)
@@ -536,6 +539,7 @@ async function identify(photo: Photo, known?: Known) {
       country,
       timing,
       idVersion: activeHeadRelease(usedHead),
+      ...(out.immatureId ? { immatureId: out.immatureId } : {}),
     }
     compared.value = null
     pick.value = null
@@ -729,6 +733,11 @@ const onDragLeave = (e: DragEvent) => {
 // On the phone: every leaf's score (after the side's prior): the species sum them, the subspecies are the subspecies
 // leaves. From the server: its lists (it applied the side).
 const fromServer = computed(() => (result.value?.source === 'online' && result.value.server ? serverRanking(result.value.server) : null))
+/**
+ * The caterpillar / pupa / egg answer (ImmatureCard), null for an adult, a label or any photo the immature model did not
+ * read: then the result is exactly as before. With one, the adult wing match below is shown as a reference only.
+ */
+const immature = computed<ImmatureIdResult | null>(() => (fromServer.value ? fromServer.value.immatureId : (result.value?.immatureId ?? null)))
 // Pre-prior display-merged leaf probabilities cached per photo so toggling «Side of the Andes» re-scores instantly
 // without re-running ONNX or the 3-branch fusion matvec. Guard against intermediate head/result mismatches during tab/history swaps.
 const mergedLeafP = computed(() => {
@@ -2167,7 +2176,8 @@ onBeforeUnmount(() => {
 
         <!-- B. The result: the species, the person's photo beside its reference photo, the other candidates, then the sex -->
         <template v-else-if="result && ranked">
-          <p v-if="noWings" class="mb-3 flex gap-2 rounded-md border border-pending-edge bg-cell-pending p-3 text-sm text-pending-text" role="alert">
+          <ImmatureCard v-if="immature" class="mb-4" :result="immature" />
+          <p v-if="noWings && !immature" class="mb-3 flex gap-2 rounded-md border border-pending-edge bg-cell-pending p-3 text-sm text-pending-text" role="alert">
             <TriangleAlert :size="18" class="mt-0.5 shrink-0" />
             <span>{{ $t('No encontramos las alas con claridad: el resultado puede estar mal. Pruebe otra foto, más cerca y con las alas abiertas.') }}</span>
           </p>
@@ -2187,12 +2197,14 @@ onBeforeUnmount(() => {
                 >
                 <span v-else-if="ithomiiniBadge === true" class="mr-1 rounded bg-brand-soft px-1.5 py-0.5 text-xs font-medium text-brand-text" data-testid="ithomiini-badge">Ithomiini</span>
                 <span v-if="ithomiiniBadge === false" class="mr-1" data-testid="not-ithomiini">{{ $t('No parece una Ithomiini.') }}</span>
-                {{ $t('Posible identificación') }}
+                <span v-if="immature" data-testid="adult-reference">{{ $t('Referencia (alas de adulto)') }}</span>
+                <template v-else>{{ $t('Posible identificación') }}</template>
               </p>
               <!-- Always the top species, as the Wings Gallery (Franz, 15 Nov 2026); the genus not clear: the two genera, each
                    with its best species and its total (17 Nov 2026). data-top: the top species (browser checks: tools, lab notes). -->
               <h1
-                class="text-2xl leading-tight font-semibold"
+                class="leading-tight font-semibold"
+                :class="immature ? 'text-lg text-fg-muted' : 'text-2xl'"
                 data-testid="headline"
                 :data-top="top?.name"
                 :data-top-p="top ? headlineP : undefined"
@@ -2216,7 +2228,7 @@ onBeforeUnmount(() => {
               </p>
             </div>
             <div v-if="!pair" class="flex shrink-0 flex-col items-end pt-1 sm:pt-4">
-              <p class="text-2xl leading-tight font-semibold whitespace-nowrap tabular-nums" :class="speciesSure ? 'text-brand-text' : 'text-fg-muted'" data-testid="headline-p" :title="$t('Puntuación de la IA')">
+              <p class="leading-tight font-semibold whitespace-nowrap tabular-nums" :class="[immature ? 'text-lg' : 'text-2xl', speciesSure && !immature ? 'text-brand-text' : 'text-fg-muted']" data-testid="headline-p" :title="$t('Puntuación de la IA')">
                 {{ percent(headlineP) }}
               </p>
               <span v-if="dispConf" class="text-xs text-fg-subtle" data-testid="calibrated-label">{{ $t('confianza calibrada') }}</span>
