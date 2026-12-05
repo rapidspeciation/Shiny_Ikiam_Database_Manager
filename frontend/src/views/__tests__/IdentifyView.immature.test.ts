@@ -113,9 +113,10 @@ async function mountSignedOut(stored: Record<string, unknown> | null = null) {
   unmount = () => app.unmount()
   const settle = async () => {
     for (let i = 0; i < 40; i++) {
-      await new Promise(r => setTimeout(r, 0))
+      await new Promise(r => setTimeout(r, 10))
       await nextTick()
-      if (!host.querySelector('.animate-pulse')) break
+      const badge = host.querySelector('[data-testid=ithomiini-badge]')?.textContent ?? ''
+      if (!host.querySelector('.animate-pulse') && (!badge || badge.includes('Danainae'))) break
     }
     await nextTick()
   }
