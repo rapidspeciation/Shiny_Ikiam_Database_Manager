@@ -212,7 +212,12 @@ export function immatureIdBlock(imm) {
   const cGen = Number(cut.genus);
   const cFam = Number(cut.family);
   if (![cSp, cGen, cFam].every(v => Number.isFinite(v) && v >= 0 && v <= 1)) return null;
-  const abstainReason = imm.decision_rank === 'abstain' ? 'below_family_threshold' : null;
+  const abstainReason =
+    imm.decision_rank === 'abstain'
+      ? imm.abstain_reason === 'inconsistent_taxonomy'
+        ? 'inconsistent_taxonomy'
+        : 'below_family_threshold'
+      : null;
   return {
     triggered: true,
     stage: imm.stage,

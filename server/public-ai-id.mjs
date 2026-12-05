@@ -33,7 +33,9 @@ export const ATTRIBUTION = 'Built with DINOv3.';
 export const PIPELINE_REVISION = 'slot1-option-a-20261204';
 export const BETA_METHOD = 'v3_11_beta_slot1';
 export const LIFESTAGE_VERSION = 'lifestage-cs6t-20261014';
+export const LIFESTAGE_SHA256 = 'ec5b19fd8723d4cded4406f6a732c6e970ede618913c71fa876a2c23c50d07c8';
 export const IMMATURE_MODEL_VERSION = IMMATURE_VERSION;
+const IMMATURE_WORKER_MODELS = IMMATURE_MODELS.filter(m => m.role !== 'immature-lifestage');
 
 const DEFAULT_MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MULTIPART_OVERHEAD_BYTES = 64 * 1024;
@@ -289,8 +291,19 @@ export function parsePredictRawMultipart(body, boundary, { maxFileBytes = DEFAUL
  * Compute HF Space-compatible /metadata directly from disk (no Python worker spawn),
  * cached by head metadata + asset file stats. Returns null when Slot 1 Option A files are absent.
  */
-export function createMetadataReader(identifierDir, { leafMergesPath = LEAF_MERGES_PATH, env = null } = {}) {
+export function createMetadataReader(
+  identifierDir,
+  { leafMergesPath = LEAF_MERGES_PATH, env = null, lifeStageSha256 = LIFESTAGE_SHA256 } = {},
+) {
   let memo = null;
+  const fileStatId = p => {
+    try {
+      const s = statSync(p, { bigint: true });
+      return s.isFile() ? `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}` : '0';
+    } catch {
+      return '0';
+    }
+  };
   return function readMetadata() {
     if (!identifierDir) return null;
     const headMetaPath = join(identifierDir, 'offline', 'head_slot1_v3_26_int8.json');
@@ -304,30 +317,39 @@ export function createMetadataReader(identifierDir, { leafMergesPath = LEAF_MERG
     let w1cStat;
     let w1dStat;
     try {
-      metaStat = statSync(headMetaPath);
-      onnxStat = statSync(headOnnxPath);
-      w1cStat = statSync(w1cPath);
-      w1dStat = statSync(w1dPath);
+      metaStat = statSync(headMetaPath, { bigint: true });
+      onnxStat = statSync(headOnnxPath, { bigint: true });
+      w1cStat = statSync(w1cPath, { bigint: true });
+      w1dStat = statSync(w1dPath, { bigint: true });
     } catch {
       return null;
     }
     const hasWingSeg = existsSync(wingSegPath);
-    const hasLifeStage = existsSync(lifeStagePath);
+    const lifeStageStat = fileStatId(lifeStagePath);
     const immatureEnabled = isImmatureIdEnabled(env ?? process.env);
-    const immStats = IMMATURE_MODELS.map(m => {
+    const immStats = IMMATURE_WORKER_MODELS.map(m => {
       try {
-        const s = statSync(join(identifierDir, m.path));
-        return s.isFile() ? `${s.size}:${s.mtimeMs}:${s.size === m.bytes ? 1 : 0}` : '0';
+        const s = statSync(join(identifierDir, m.path), { bigint: true });
+        return s.isFile() ? `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}:${s.size === BigInt(m.bytes) ? 1 : 0}` : '0';
       } catch {
         return '0';
       }
     });
-    const immSizeOk = immatureEnabled && hasLifeStage && immStats.every(x => x.endsWith(':1'));
-    const key = `${metaStat.size}:${metaStat.mtimeMs}|${onnxStat.size}:${onnxStat.mtimeMs}|${w1cStat.size}:${w1dStat.size}|${hasWingSeg}|${hasLifeStage}|${immatureEnabled}|${immStats.join(',')}`;
+    const key = `${metaStat.dev}:${metaStat.ino}:${metaStat.size}:${metaStat.mtimeNs}:${metaStat.ctimeNs}|${onnxStat.dev}:${onnxStat.ino}:${onnxStat.size}:${onnxStat.mtimeNs}:${onnxStat.ctimeNs}|${w1cStat.size}:${w1dStat.size}|${hasWingSeg}|${lifeStageStat}|${lifeStageSha256}|${immatureEnabled}|${immStats.join(',')}`;
     if (memo?.key === key) return memo.value;
+    let hasLifeStage = false;
+    if (lifeStageStat !== '0') {
+      try {
+        const got = createHash('sha256').update(readFileSync(lifeStagePath)).digest('hex');
+        hasLifeStage = got === lifeStageSha256;
+      } catch {
+        hasLifeStage = false;
+      }
+    }
+    const immSizeOk = immatureEnabled && hasLifeStage && immStats.every(x => x.endsWith(':1'));
     let hasImmature = false;
     if (immSizeOk) {
-      hasImmature = IMMATURE_MODELS.every(m => {
+      hasImmature = IMMATURE_WORKER_MODELS.every(m => {
         try {
           const got = createHash('sha256').update(readFileSync(join(identifierDir, m.path))).digest('hex');
           return got === m.sha256;
@@ -429,12 +451,13 @@ export function createPublicAiId({
   timeoutMs = 45_000,
   uploadTimeoutMs = UPLOAD_TIMEOUT_MS,
   metadataOverride = null,
+  lifeStageSha256 = LIFESTAGE_SHA256,
   now = () => Date.now(),
 } = {}) {
   const origins = normalizeAllowedOrigins(allowedOrigins);
   const predictLimiter = new AddressLimiter({ limit: perMinute, windowMs: 60_000, now });
   const statusLimiter = new AddressLimiter({ limit: statusPerMinute, windowMs: 60_000, now });
-  const readMetadata = metadataOverride ? () => metadataOverride : createMetadataReader(identifierDir);
+  const readMetadata = metadataOverride ? () => metadataOverride : createMetadataReader(identifierDir, { lifeStageSha256 });
 
   let closed = false;
   let inFlight = 0;

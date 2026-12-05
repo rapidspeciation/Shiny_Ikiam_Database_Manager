@@ -64,7 +64,6 @@ import {
   type ImmatureCalibratorMeta,
   type ImmatureHierarchyMeta,
   type ImmatureIdResult,
-  type ImmatureStage,
   type ImmatureTaxonomyMeta,
   type LifeStageHead,
   type LifeStageProbs,
@@ -200,10 +199,6 @@ export interface RunResult {
 }
 
 export interface RunImmatureOptions {
-  /** Optional explicit stage ('larva' | 'pupa') when the caller already routed the photo. */
-  stage?: ImmatureStage
-  /** Optional route score P(larva) + P(pupa) when stage is passed directly (defaults to 1.0). */
-  routeScore?: number
   /** Optional 6-class life-stage probabilities to apply exact ImmLep-v1 routing before running BioCLIP + immature head. */
   lifeStageProbs?: LifeStageProbs
   /** Life-stage not-adult threshold for unsupported egg detection (default 0.510004). */
@@ -265,12 +260,8 @@ export interface Engine {
    * model): a photo whose phase saw it move had to load (lib/identifyTiming.ts timed), whatever the durations. */
   loadGeneration(): number
   run(photo: Photo, kind: ModelKind, opts?: RunImmatureOptions): Promise<RunResult>
-  /** Whether the full BioCLIP encoder and all 4 ImmLep-v1 immature files are stored on this phone (never true for student-only). */
+  /** Whether the full BioCLIP encoder and all 5 ImmLep-v1 immature files are stored on this phone (never true for student-only). */
   immatureReady(): Promise<boolean>
-  /** Load the ImmLep-v1 head + metadata into memory (requires full BioCLIP encoder + 4 immature files); returns false when unavailable. */
-  loadImmature(): Promise<boolean>
-  /** Run ImmLep-v1 caterpillar & pupa identification on a photo using full BioCLIP encoder (never on student). */
-  runImmature(photo: Photo, opts?: RunImmatureOptions): Promise<ImmatureIdResult | null>
   /** Score Slot 1 fusion branch features into pre-prior display-merged leaf probabilities (works for both ONNX INT8 v2 and FP16 v1 heads). */
   scoreFusion(features: FusionFeatures, opts?: { exactHeadFile?: string | null }): Promise<Float64Array>
   head(kind?: ModelKind): Head | null
@@ -1215,6 +1206,10 @@ export function createEngine(
       canvas.width = img.naturalWidth
       canvas.height = img.naturalHeight
       const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+      if (typeof ctx.fillRect === 'function') {
+        ctx.fillStyle = 'rgb(128, 128, 128)'
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+      }
       ctx.drawImage(img, 0, 0)
       const data = ctx.getImageData(0, 0, canvas.width, canvas.height)
       canvas.width = canvas.height = 0
@@ -1316,20 +1311,11 @@ export function createEngine(
   }
 
   async function runImmatureWithImage(img: Rgba, opts: RunImmatureOptions = {}): Promise<ImmatureIdResult | null> {
-    let stage: ImmatureStage
-    let routeScore: number
-    if (opts.lifeStageProbs !== undefined) {
-      const decision = routeImmatureLifeStage(opts.lifeStageProbs, opts.lifeStageThreshold, immatureBundle?.tauRoute)
-      if (decision.action === 'skip') return null
-      if (decision.action === 'unsupported_egg') return decision.result
-      stage = decision.stage
-      routeScore = decision.routeScore
-    } else if (opts.stage === 'larva' || opts.stage === 'pupa') {
-      stage = opts.stage
-      routeScore = opts.routeScore ?? 1.0
-    } else {
-      return null
-    }
+    if (opts.lifeStageProbs === undefined) return null
+    const decision = routeImmatureLifeStage(opts.lifeStageProbs, opts.lifeStageThreshold, immatureBundle?.tauRoute)
+    if (decision.action === 'skip') return null
+    if (decision.action === 'unsupported_egg') return decision.result
+    const { stage, routeScore } = decision
     if (!(await loadImmature())) return null
     const encoder = encoders.full
     const headSess = immatureSession
@@ -1354,19 +1340,6 @@ export function createEngine(
     } finally {
       ;(hOut as { dispose?: () => void } | undefined)?.dispose?.()
     }
-  }
-
-  async function runImmature(photo: Photo, opts: RunImmatureOptions = {}): Promise<ImmatureIdResult | null> {
-    if (opts.lifeStageProbs !== undefined) {
-      const decision = routeImmatureLifeStage(opts.lifeStageProbs, opts.lifeStageThreshold, immatureBundle?.tauRoute)
-      if (decision.action === 'skip') return null
-      if (decision.action === 'unsupported_egg') return decision.result
-    } else if (opts.stage !== 'larva' && opts.stage !== 'pupa') {
-      return null
-    }
-    if (!(await immatureReady())) return null
-    const img = await decode(photo.blob)
-    return runImmatureWithImage(img, opts)
   }
 
   async function scoreFusionWith(h: Head, session: Ort.InferenceSession | null, features: FusionFeatures): Promise<Float64Array> {
@@ -1438,17 +1411,21 @@ export function createEngine(
       mergedLeafP = await scoreFusionWith(runHead, runHeadSession, fusionFeatures)
     }
     // Conditional ImmLep-v1: runs ONLY when full BioCLIP encoder is active and all 5 immature files are installed (never on student).
-    // Automatic path: runs the tiny FP16 life-stage MLP (< 1.5 ms) on the already-computed BioCLIP feature with 0 extra encoder passes on adults/eggs.
+    // Fail-closed: any life-stage or immature head error degrades cleanly to immatureId = null without breaking adult ID.
     let immatureId: ImmatureIdResult | null | undefined
     if (kind === 'full') {
-      if (opts && (opts.lifeStageProbs !== undefined || opts.stage !== undefined)) {
-        immatureId = await runImmatureWithImage(img, opts)
-      } else {
-        const lsHead = await loadLifeStageHead().catch(() => null)
-        if (lsHead) {
-          const ls = runLifeStageHead(lsHead, feature)
-          immatureId = await runImmatureWithImage(img, { lifeStageProbs: ls.probs, lifeStageThreshold: ls.threshold })
+      try {
+        if (opts?.lifeStageProbs !== undefined) {
+          immatureId = await runImmatureWithImage(img, opts)
+        } else {
+          const lsHead = await loadLifeStageHead()
+          if (lsHead) {
+            const ls = runLifeStageHead(lsHead, feature)
+            immatureId = await runImmatureWithImage(img, { lifeStageProbs: ls.probs, lifeStageThreshold: ls.threshold })
+          }
         }
+      } catch {
+        immatureId = null
       }
     }
     const ms = Math.round(performance.now() - t0)
@@ -1725,8 +1702,6 @@ export function createEngine(
     loadGeneration: () => generation,
     run,
     immatureReady,
-    loadImmature,
-    runImmature,
     scoreFusion,
     head: kind =>
       kind === 'small'

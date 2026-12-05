@@ -78,7 +78,7 @@ export interface ImmatureTriggeredResult {
   top3_genera: ImmatureGenusCandidate[]
   cutoffs: { species: number; genus: number; family: number }
   model_version: string
-  abstain_reason: null | 'below_family_threshold'
+  abstain_reason: null | 'below_family_threshold' | 'inconsistent_taxonomy'
 }
 
 export interface ImmatureUnsupportedStageResult {
@@ -163,7 +163,12 @@ export function parseImmatureId(raw: unknown): ImmatureIdResult | null {
     top3_genera: top3,
     cutoffs: { species: cSp, genus: cGen, family: cFam },
     model_version: modelVersion,
-    abstain_reason: r.decision_rank === 'abstain' ? 'below_family_threshold' : null,
+    abstain_reason:
+      r.decision_rank === 'abstain'
+        ? r.abstain_reason === 'inconsistent_taxonomy'
+          ? 'inconsistent_taxonomy'
+          : 'below_family_threshold'
+        : null,
   }
 }
 

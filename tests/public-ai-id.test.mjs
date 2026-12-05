@@ -5,7 +5,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,8 +14,20 @@ import { gunzipSync } from 'node:zlib';
 import { configFromEnv, createApp } from '../server/index.mjs';
 import { createIdentifier } from '../server/identifier.mjs';
 import { setPasswordHashCost } from '../server/auth.mjs';
-import { acceptsGzip, createMetadataReader, DEFAULT_ALLOWED_ORIGINS, detectImageExt, IMMATURE_MODEL_VERSION, normalizeAllowedOrigins, parsePredictRawMultipart } from '../server/public-ai-id.mjs';
+import {
+  acceptsGzip,
+  createMetadataReader,
+  DEFAULT_ALLOWED_ORIGINS,
+  detectImageExt,
+  IMMATURE_MODEL_VERSION,
+  LIFESTAGE_SHA256,
+  normalizeAllowedOrigins,
+  parsePredictRawMultipart,
+} from '../server/public-ai-id.mjs';
+import { immatureIdBlock } from '../server/identify-photos.mjs';
 import { IMMATURE_MODELS } from '../server/offline-id.mjs';
+
+const FAKE_LIFESTAGE_SHA256 = createHash('sha256').update('fake-lifestage').digest('hex');
 
 setPasswordHashCost(16);
 
@@ -130,7 +143,10 @@ async function setup(t, { publicAiId = true, publicAiIdOptions = {}, installed =
     identifierDir: fake ? fake.dir : join(tmpdir(), 'missing-public-aiid-dir'),
     publicAiIdScratch: scratch,
     publicAiId,
-    publicAiIdOptions,
+    publicAiIdOptions:
+      withLifeStage && publicAiIdOptions.lifeStageSha256 === undefined
+        ? { lifeStageSha256: FAKE_LIFESTAGE_SHA256, ...publicAiIdOptions }
+        : publicAiIdOptions,
   });
   await app.ready;
   const address = await app.listen(0, '127.0.0.1');
@@ -628,42 +644,86 @@ test('public-ai-id: /metadata advertises immature_id fail-closed (SHA-256 + kill
     else process.env.IMMATURE_ID = prevEnv;
   }
 
-  // 4. createMetadataReader verifies all 4 immature_v1 files by SHA-256 and respects IMMATURE_ID kill-switch.
+  // 4. createMetadataReader checks ONLY the 4 worker immature files (NOT offline lifestage_head_cs6t_fp16.bin),
+  //    verifies lifestage_head.pt SHA-256 fail-closed (default LIFESTAGE_SHA256), and invalidates memo on overwrite.
   const dir = mkdtempSync(join(tmpdir(), 'public-aiid-imm-meta-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   seedOptionAMetadata(dir, { withLifeStage: true });
   mkdirSync(join(dir, 'immature_v1'), { recursive: true });
-  const origImm = IMMATURE_MODELS.map(m => ({ bytes: m.bytes, sha256: m.sha256 }));
-  const { createHash } = await import('node:crypto');
+  const workerModels = IMMATURE_MODELS.filter(m => m.role !== 'immature-lifestage');
+  assert.equal(workerModels.length, 4);
+  const origImm = workerModels.map(m => ({ bytes: m.bytes, sha256: m.sha256 }));
   try {
-    for (let i = 0; i < IMMATURE_MODELS.length; i++) {
-      const m = IMMATURE_MODELS[i];
+    for (let i = 0; i < workerModels.length; i++) {
+      const m = workerModels[i];
       const buf = Buffer.from(`imm-test-file-${i}`);
       writeFileSync(join(dir, m.path), buf);
       m.bytes = buf.length;
       m.sha256 = createHash('sha256').update(buf).digest('hex');
     }
-    const readOn = createMetadataReader(dir, { env: {} });
+    // Corrupt lifestage_head.pt ('fake-lifestage' != real LIFESTAGE_SHA256) + valid 4 worker files -> fail-closed false!
+    assert.equal(existsSync(join(dir, 'immature_v1', 'lifestage_head_cs6t_fp16.bin')), false);
+    const readCorruptLs = createMetadataReader(dir, { env: {} });
+    const mCorruptLs = readCorruptLs();
+    assert.equal(mCorruptLs.life_stage, false);
+    assert.equal(mCorruptLs.life_stage_version, null);
+    assert.equal(mCorruptLs.immature_id, false);
+    assert.equal(mCorruptLs.immature_model_version, null);
+
+    // Valid lifestage_head.pt + ONLY the 4 worker files (without offline lifestage_head_cs6t_fp16.bin) -> true!
+    const readOn = createMetadataReader(dir, { env: {}, lifeStageSha256: FAKE_LIFESTAGE_SHA256 });
     const mOn = readOn();
+    assert.equal(mOn.life_stage, true);
     assert.equal(mOn.immature_id, true);
     assert.equal(mOn.immature_model_version, IMMATURE_MODEL_VERSION);
 
-    const readOff = createMetadataReader(dir, { env: { IMMATURE_ID: 'false' } });
+    // Kill-switch disables immature_id while keeping life_stage true
+    const readOff = createMetadataReader(dir, { env: { IMMATURE_ID: 'false' }, lifeStageSha256: FAKE_LIFESTAGE_SHA256 });
     const mOff = readOff();
+    assert.equal(mOff.life_stage, true);
     assert.equal(mOff.immature_id, false);
     assert.equal(mOff.immature_model_version, null);
 
-    // Tampered 1 byte -> fail-closed false
-    const badPath = join(dir, IMMATURE_MODELS[0].path);
+    // Same-size corrupt replacement of lifestage_head.pt invalidates memo on the SAME reader (dev:ino:size:mtimeNs:ctimeNs)
+    const lsPath = join(dir, 'app', 'assets', 'lifestage_head.pt');
+    writeFileSync(`${lsPath}.tmp`, 'Xake-lifestage');
+    renameSync(`${lsPath}.tmp`, lsPath);
+    const mAfterLsTamper = readOn();
+    assert.equal(mAfterLsTamper.life_stage, false);
+    assert.equal(mAfterLsTamper.life_stage_version, null);
+    assert.equal(mAfterLsTamper.immature_id, false);
+    assert.equal(mAfterLsTamper.immature_model_version, null);
+
+    // Restore lifestage_head.pt, tamper 1 byte of worker immature file -> fail-closed false
+    writeFileSync(lsPath, 'fake-lifestage');
+    const badPath = join(dir, workerModels[0].path);
     writeFileSync(badPath, Buffer.from('Xmm-test-file-0'));
-    const readBad = createMetadataReader(dir, { env: {} });
+    const readBad = createMetadataReader(dir, { env: {}, lifeStageSha256: FAKE_LIFESTAGE_SHA256 });
     assert.equal(readBad().immature_id, false);
     assert.equal(readBad().immature_model_version, null);
+    assert.equal(LIFESTAGE_SHA256, 'ec5b19fd8723d4cded4406f6a732c6e970ede618913c71fa876a2c23c50d07c8');
   } finally {
-    IMMATURE_MODELS.forEach((m, i) => {
+    workerModels.forEach((m, i) => {
       m.bytes = origImm[i].bytes;
       m.sha256 = origImm[i].sha256;
     });
   }
+
+  // 5. immatureIdBlock preserves abstain_reason: 'inconsistent_taxonomy'
+  const incBlock = immatureIdBlock({
+    triggered: true,
+    stage: 'larva',
+    route_score: 0.96,
+    decision_rank: 'abstain',
+    family: { name: 'Sesiidae', prob: 0.99, raw_prob: 0.99 },
+    genus: { name: 'Sesia', prob: 0.99, raw_prob: 0.99 },
+    species: { name: 'Biblis hyperia', prob: 0.99, raw_prob: 0.99 },
+    top3_genera: [{ name: 'Syntomeida', family: 'Erebidae', prob: 0.01, raw_prob: 0.01 }],
+    cutoffs: { species: 0.9, genus: 0.85, family: 0.85 },
+    model_version: IMMATURE_MODEL_VERSION,
+    abstain_reason: 'inconsistent_taxonomy',
+  });
+  assert.equal(incBlock?.decision_rank, 'abstain');
+  assert.equal(incBlock?.abstain_reason, 'inconsistent_taxonomy');
   await app.publicAiId.idle();
 });

@@ -1,5 +1,7 @@
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
+import { deflateSync } from 'node:zlib'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseImmatureId, type ImmatureIdResult } from '../identifyResult'
 import { serverRanking, type ServerAnswer } from '../identifyOnline'
@@ -7,6 +9,7 @@ import {
   center70Crop,
   center70CropBox,
   center70EncoderInput,
+  compositeRgbaOnGrey,
   decodeImmatureLogits,
   evalImmatureBeta,
   IMMATURE_MODEL_VERSION,
@@ -128,6 +131,100 @@ describe('ImmLep-v1 center-70% crop, routing, Smooth Beta & parsing', () => {
     expect(x[112 * 224 + 112]).toBeCloseTo((1 - 0.48145466) / 0.26862954, 5)
   })
 
+  it('transparent PNG alpha-composites onto neutral grey (128,128,128) before center-70% crop with Python parity', () => {
+    // 60x40 RGBA test image with transparent red (255,0,0,0), semi-transparent red (255,0,0,128),
+    // semi-transparent green (20,200,80,64), and opaque blue (10,40,220,255).
+    const W = 60, H = 40
+    const rgba = new Uint8ClampedArray(W * H * 4)
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4
+        if (y < H / 2 && x < W / 2) {
+          rgba[i] = 255; rgba[i + 1] = 0; rgba[i + 2] = 0; rgba[i + 3] = 0
+        } else if (y < H / 2) {
+          rgba[i] = 255; rgba[i + 1] = 0; rgba[i + 2] = 0; rgba[i + 3] = 128
+        } else if (x < W / 2) {
+          rgba[i] = 20; rgba[i + 1] = 200; rgba[i + 2] = 80; rgba[i + 3] = 64
+        } else {
+          rgba[i] = 10; rgba[i + 1] = 40; rgba[i + 2] = 220; rgba[i + 3] = 255
+        }
+      }
+    }
+    const comp = compositeRgbaOnGrey({ width: W, height: H, data: rgba })
+    const px = (x: number, y: number) => {
+      const i = (y * W + x) * 4
+      return [comp.data[i], comp.data[i + 1], comp.data[i + 2], comp.data[i + 3]]
+    }
+    expect(px(15, 10)).toEqual([128, 128, 128, 255])
+    expect(px(45, 10)).toEqual([192, 64, 64, 255])
+    expect(px(15, 30)).toEqual([101, 146, 116, 255])
+    expect(px(45, 30)).toEqual([10, 40, 220, 255])
+
+    const tsTensor = center70EncoderInput({ width: W, height: H, data: rgba })
+    // Sample inside TL quadrant (row 70, col 56) -> neutral grey (never red 255 or black 0)
+    const greyR = (128 / 255 - 0.48145466) / 0.26862954
+    const greyG = (128 / 255 - 0.4578275) / 0.26130258
+    const greyB = (128 / 255 - 0.40821073) / 0.27577711
+    expect(tsTensor[70 * 224 + 56]).toBeCloseTo(greyR, 4)
+    expect(tsTensor[224 * 224 + 70 * 224 + 56]).toBeCloseTo(greyG, 4)
+    expect(tsTensor[2 * 224 * 224 + 70 * 224 + 56]).toBeCloseTo(greyB, 4)
+
+    // Same-file transparent PNG cross-language parity with Python tools/identifier/immature_id.py when venv is present
+    const pyBin = '/home/manuel/agent-work/offline_fusion_20261126/.venv/bin/python'
+    if (existsSync(pyBin)) {
+      const crc32 = (buf: Uint8Array) => {
+        let c = 0xffffffff
+        for (let i = 0; i < buf.length; i++) {
+          c ^= buf[i]
+          for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1))
+        }
+        return (c ^ 0xffffffff) >>> 0
+      }
+      const chunk = (type: string, data: Uint8Array) => {
+        const out = new Uint8Array(12 + data.length)
+        const dv = new DataView(out.buffer)
+        dv.setUint32(0, data.length, false)
+        for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i)
+        out.set(data, 8)
+        dv.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)), false)
+        return out
+      }
+      const ihdr = new Uint8Array(13)
+      const idv = new DataView(ihdr.buffer)
+      idv.setUint32(0, W, false)
+      idv.setUint32(4, H, false)
+      ihdr[8] = 8; ihdr[9] = 6 // 8-bit RGBA
+      const rawScan = new Uint8Array(H * (1 + W * 4))
+      for (let y = 0; y < H; y++) {
+        rawScan[y * (1 + W * 4)] = 0
+        rawScan.set(rgba.subarray(y * W * 4, (y + 1) * W * 4), y * (1 + W * 4) + 1)
+      }
+      const pngBytes = Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        chunk('IHDR', ihdr),
+        chunk('IDAT', deflateSync(rawScan)),
+        chunk('IEND', new Uint8Array(0)),
+      ])
+      const pyScript = [
+        'import sys, base64',
+        'sys.path.insert(0, "/home/manuel/agent-work/immature_deploy_20261205/ithomiini_database/tools/identifier")',
+        'import immature_id as m',
+        'raw = base64.b64decode(sys.stdin.read())',
+        'x = m.crop_center70_tensor(m.open_exif_rgb(raw))',
+        'sys.stdout.buffer.write(x.astype("<f4").tobytes())',
+      ].join('\n')
+      const pyBuf = execFileSync(pyBin, ['-c', pyScript], { input: pngBytes.toString('base64') })
+      const pyTensor = new Float32Array(pyBuf.buffer, pyBuf.byteOffset, pyBuf.byteLength / 4)
+      expect(pyTensor.length).toBe(tsTensor.length)
+      let maxDiff = 0
+      for (let i = 0; i < tsTensor.length; i++) {
+        const d = Math.abs(tsTensor[i] - pyTensor[i])
+        if (d > maxDiff) maxDiff = d
+      }
+      expect(maxDiff).toBeLessThanOrEqual(1e-4)
+    }
+  })
+
   it('routeImmatureLifeStage handles adult, larva, pupa, combined threshold, tie-break, egg, label, and prep', () => {
     expect(routeImmatureLifeStage([0.96, 0.01, 0.01, 0.01, 0.005, 0.005])).toEqual({ action: 'skip', result: null })
     const rLarva = routeImmatureLifeStage([0.02, 0.92, 0.03, 0.01, 0.01, 0.01])
@@ -193,6 +290,12 @@ describe('ImmLep-v1 center-70% crop, routing, Smooth Beta & parsing', () => {
     }
     expect(parseImmatureId(validTriggered)).toEqual(validTriggered)
     expect(parseImmatureId(validEgg)).toEqual(validEgg)
+    const inconsistentAbstain: ImmatureIdResult = {
+      ...validTriggered,
+      decision_rank: 'abstain',
+      abstain_reason: 'inconsistent_taxonomy',
+    }
+    expect(parseImmatureId(inconsistentAbstain)).toEqual(inconsistentAbstain)
     expect(parseImmatureId(null)).toBeNull()
     expect(parseImmatureId({ triggered: true, stage: 'adult' })).toBeNull()
     expect(parseImmatureId({ triggered: false, stage: 'larva', decision_rank: 'unsupported_stage', model_version: 'x' })).toBeNull()
@@ -296,6 +399,39 @@ describe.skipIf(!HAS_STAGE)('WASM onnxruntime-web 20/20 golden parity on head_im
     } finally {
       await sess.release()
     }
+  })
+
+  it('audits 847/852 taxonomy coherence and suppresses all 5 conflicting leaves [649,719,784,806,851] and incompatible genera', () => {
+    const hier = JSON.parse(readFileSync(`${STAGE_DIR}/w2_hierarchy_meta.json`, 'utf8')) as ImmatureHierarchyMeta
+    const cal = JSON.parse(readFileSync(`${STAGE_DIR}/w2_calibrator_frozen.json`, 'utf8')) as ImmatureCalibratorMeta
+    const tax = JSON.parse(readFileSync(`${STAGE_DIR}/immature_taxonomy_names.json`, 'utf8')) as ImmatureTaxonomyMeta
+    const bundle = parseImmatureBundle(hier, cal, tax)
+
+    expect(bundle.nLeaves).toBe(852)
+    expect([...bundle.incompatibleLeaves].sort((a, b) => a - b)).toEqual([649, 719, 784, 806, 851])
+    expect(bundle.nLeaves - bundle.incompatibleLeaves.size).toBe(847)
+    const incompatGenNames = new Set([...bundle.incompatibleGenera].map(g => bundle.genNames[g]))
+    expect(incompatGenNames).toEqual(new Set(['Sesia', 'Psara', 'Hygrochroa', 'Anastrus']))
+
+    for (const leaf of [649, 719, 784, 806, 851]) {
+      const logits = new Float64Array(bundle.nLeaves).fill(-20)
+      logits[leaf] = 20
+      const res = decodeImmatureLogits(logits, bundle, 'larva', 0.96)
+      expect(res.decision_rank).toBe('abstain')
+      expect(res.abstain_reason).toBe('inconsistent_taxonomy')
+      expect(res.top3_genera).toHaveLength(3)
+      for (const g of res.top3_genera) expect(incompatGenNames.has(g.name)).toBe(false)
+    }
+
+    // Even as runner-up behind a coherent species, Sesia (leaf 649) must never appear in top3_genera
+    const runnerLogits = new Float64Array(bundle.nLeaves).fill(-20)
+    runnerLogits[0] = 20
+    runnerLogits[649] = 15
+    const resRunner = decodeImmatureLogits(runnerLogits, bundle, 'pupa', 0.95)
+    expect(resRunner.decision_rank).toBe('species')
+    expect(resRunner.abstain_reason).toBeNull()
+    expect(resRunner.top3_genera).toHaveLength(3)
+    expect(resRunner.top3_genera.map(g => g.name)).not.toContain('Sesia')
   })
 })
 
@@ -526,14 +662,13 @@ describe('offlineEngine ImmLep-v1 lifecycle and full-BioCLIP-only guard', () => 
     const engine = createEngine(BASE, () => [], { signedIn: () => false, runtime })
     const photo = { blob: new Blob([]), bytes: new ArrayBuffer(4), name: 'p.jpg', type: 'image/jpeg', size: 4 }
 
-    // 1. Small (student) ONLY: immatureReady is false, NEVER runs lifestage or immature even on larva vector!
+    // 1. Small (student) ONLY: immatureReady is false, NEVER runs lifestage or immature even with larva lifeStageProbs!
     await engine.download('small', list, () => {})
     expect(await engine.immatureReady()).toBe(false)
     nextBioFeat = new Float32Array([0, 10])
-    const smallRes = await engine.run(photo, 'small')
+    const smallRes = await engine.run(photo, 'small', { lifeStageProbs: [0.01, 0.96, 0.01, 0.01, 0.005, 0.005] })
     expect(smallRes.immatureId).toBeUndefined()
     expect(runCounts[77] ?? 0).toBe(0)
-    expect(await engine.runImmature(photo, { stage: 'larva' })).toBeNull()
 
     // 2. Full (BioCLIP) download includes all 5 immature files (including lifestage_head_cs6t_fp16.bin)
     await engine.download('full', list, () => {})

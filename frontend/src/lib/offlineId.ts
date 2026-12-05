@@ -1696,6 +1696,8 @@ export interface ImmatureBundle {
   tauFam: number
   tauRoute: number
   modelVersion: string
+  incompatibleLeaves: ReadonlySet<number>
+  incompatibleGenera: ReadonlySet<number>
 }
 
 /** Exact center-70% integer crop box `[x0, y0, x1, y1]` matching Python `max(1, round(w * 0.70))` (half-to-even). */
@@ -1707,9 +1709,45 @@ export function center70CropBox(W: number, H: number): [number, number, number, 
   return [x0, y0, x0 + cw, y0 + ch]
 }
 
-/** Center-70% crop -> grey-(128,128,128) square letterbox -> 224x224 Pillow-exact BICUBIC RGB bytes. */
+/** Composite RGBA onto neutral grey (128, 128, 128) when any pixel has alpha < 255; bit-identical zero-copy NO-OP on opaque images. */
+export function compositeRgbaOnGrey(img: Rgba): Rgba {
+  const d = img.data
+  let hasAlpha = false
+  for (let i = 3; i < d.length; i += 4) {
+    if (d[i] !== 255) {
+      hasAlpha = true
+      break
+    }
+  }
+  if (!hasAlpha) return img
+  const out = new Uint8ClampedArray(d.length)
+  for (let i = 0; i < d.length; i += 4) {
+    const a = d[i + 3]
+    if (a === 255) {
+      out[i] = d[i]
+      out[i + 1] = d[i + 1]
+      out[i + 2] = d[i + 2]
+      out[i + 3] = 255
+    } else if (a === 0) {
+      out[i] = 128
+      out[i + 1] = 128
+      out[i + 2] = 128
+      out[i + 3] = 255
+    } else {
+      const inv = 255 - a
+      out[i] = Math.floor((d[i] * a + 128 * inv + 127) / 255)
+      out[i + 1] = Math.floor((d[i + 1] * a + 128 * inv + 127) / 255)
+      out[i + 2] = Math.floor((d[i + 2] * a + 128 * inv + 127) / 255)
+      out[i + 3] = 255
+    }
+  }
+  return { width: img.width, height: img.height, data: out }
+}
+
+/** Center-70% crop -> grey-(128,128,128) square letterbox -> 224x224 Pillow-exact BICUBIC RGB bytes (alpha composited on grey 128). */
 export function center70Crop(img: Rgba, size = 224): Uint8Array {
-  return letterboxCrop(img, center70CropBox(img.width, img.height), size)
+  const opaque = compositeRgbaOnGrey(img)
+  return letterboxCrop(opaque, center70CropBox(opaque.width, opaque.height), size)
 }
 
 /** Center-70% crop -> BioCLIP NCHW float32 tensor (exact parity with tools/identifier/immature_id.py). */
@@ -1801,13 +1839,24 @@ export function parseImmatureBundle(
     }
     return { a, b, c }
   }
+  const leafToFam = Int32Array.from(hier.leaf_to_fam)
+  const leafToGen = Int32Array.from(hier.leaf_to_gen)
+  const incompatibleLeaves = new Set<number>()
+  for (let i = 0; i < nLeaves; i++) {
+    if (tax.sp_names[i].split(' ')[0] !== tax.gen_names[leafToGen[i]]) incompatibleLeaves.add(i)
+  }
+  const incompatibleGenera = new Set<number>()
+  for (let g = 0; g < nGen; g++) {
+    const leaves = genToSp[g]
+    if (leaves.length > 0 && leaves.every(s => incompatibleLeaves.has(s))) incompatibleGenera.add(g)
+  }
   return {
     nLeaves,
     nSp,
     nGen,
     nFam,
-    leafToFam: Int32Array.from(hier.leaf_to_fam),
-    leafToGen: Int32Array.from(hier.leaf_to_gen),
+    leafToFam,
+    leafToGen,
     famToGen,
     genToSp,
     spNames: [...tax.sp_names],
@@ -1822,6 +1871,8 @@ export function parseImmatureBundle(
     tauFam: Number(cal.cutoffs.tau_fam),
     tauRoute: Number(cal.tau_route_star ?? IMMATURE_TAU_ROUTE),
     modelVersion: IMMATURE_MODEL_VERSION,
+    incompatibleLeaves,
+    incompatibleGenera,
   }
 }
 
@@ -1867,8 +1918,11 @@ export function decodeImmatureLogits(
   const ps = Math.min(evalImmatureBeta(rawSp, bundle.calSp), pg)
 
   let decisionRank: ImmatureDecisionRank
-  let abstainReason: null | 'below_family_threshold' = null
-  if (ps >= bundle.tauSp) decisionRank = 'species'
+  let abstainReason: null | 'below_family_threshold' | 'inconsistent_taxonomy' = null
+  if (bundle.incompatibleLeaves.has(sStar)) {
+    decisionRank = 'abstain'
+    abstainReason = 'inconsistent_taxonomy'
+  } else if (ps >= bundle.tauSp) decisionRank = 'species'
   else if (pg >= bundle.tauGen) decisionRank = 'genus'
   else if (pf >= bundle.tauFam) decisionRank = 'family'
   else {
@@ -1876,18 +1930,19 @@ export function decodeImmatureLogits(
     abstainReason = 'below_family_threshold'
   }
 
-  // top3_genera: g_star first, then next 2 highest global gen_p indices (!= g_star)
+  // top3_genera: g_star first (if coherent), then highest coherent global gen_p indices (!= g_star), up to 3
   const orderG = Array.from({ length: bundle.nGen }, (_, i) => i).sort((a, b) => genP[b] - genP[a] || a - b)
-  const top3: ImmatureGenusCandidate[] = [
-    {
+  const top3: ImmatureGenusCandidate[] = []
+  if (!bundle.incompatibleGenera.has(gStar)) {
+    top3.push({
       name: bundle.genNames[gStar],
       family: bundle.famNames[bundle.genToFamIdx[gStar]],
       prob: round4(pg),
       raw_prob: round4(rawGen),
-    },
-  ]
+    })
+  }
   for (const g of orderG) {
-    if (g === gStar) continue
+    if (g === gStar || bundle.incompatibleGenera.has(g)) continue
     top3.push({
       name: bundle.genNames[g],
       family: bundle.famNames[bundle.genToFamIdx[g]],

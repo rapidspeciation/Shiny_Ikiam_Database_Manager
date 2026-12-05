@@ -46,19 +46,26 @@ class LifeStagePredictor:
         h = F.gelu(F.linear(z, self.w0, self.b0))
         return (F.linear(h, self.w1, self.b1) / self.temperature).softmax(1)
 
-    def predict(self, feat: torch.Tensor) -> dict:
+    def predict_with_raw(self, feat: torch.Tensor) -> tuple[dict, tuple[list[float], float, float]]:
         p = self.probs(feat)[0]
-        probs = {name: round(float(v), 4) for name, v in zip(CLASSES, p.tolist(), strict=True)}
-        not_adult = float(1.0 - p[0])
+        probs_raw = [float(v) for v in p.tolist()]
+        probs = {name: round(v, 4) for name, v in zip(CLASSES, probs_raw, strict=True)}
+        not_adult_raw = float(1.0 - p[0])
+        threshold_raw = float(self.threshold)
         flag = None
-        if not_adult >= self.threshold:
+        if not_adult_raw >= threshold_raw:
             immature = sum(float(p[CLASSES.index(c)]) for c in IMMATURE)
             non_habitus = sum(float(p[CLASSES.index(c)]) for c in NON_HABITUS)
             flag = "label_or_preparation" if non_habitus > immature else "immature"
-        return {
+        summary = {
             "version": self.version,
             "probs": probs,
-            "not_adult": round(not_adult, 4),
-            "threshold": round(self.threshold, 4),
+            "not_adult": round(not_adult_raw, 4),
+            "threshold": round(threshold_raw, 4),
             "flag": flag,
         }
+        return summary, (probs_raw, not_adult_raw, threshold_raw)
+
+    def predict(self, feat: torch.Tensor) -> dict:
+        summary, _ = self.predict_with_raw(feat)
+        return summary

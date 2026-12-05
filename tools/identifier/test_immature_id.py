@@ -107,6 +107,40 @@ class TestImmatureRoutingAndKillSwitch(unittest.TestCase):
         upright = imm_mod.open_exif_rgb(buf.getvalue())
         self.assertEqual(upright.size, (200, 100))
 
+    def test_transparent_png_composited_on_neutral_grey_before_center70(self):
+        # 60x40 RGBA PNG with 4 quadrants inside the center-70% crop (42x28, x in [9,51), y in [6,34)):
+        #   TL: fully transparent red (255, 0, 0, 0) -> must become neutral grey (128, 128, 128)
+        #   TR: semi-transparent red (255, 0, 0, 128) -> (192, 64, 64)
+        #   BL: semi-transparent green (20, 200, 80, 64) -> (101, 146, 116)
+        #   BR: opaque blue (10, 40, 220, 255) -> (10, 40, 220)
+        W, H = 60, 40
+        arr = np.zeros((H, W, 4), dtype=np.uint8)
+        arr[: H // 2, : W // 2] = (255, 0, 0, 0)
+        arr[: H // 2, W // 2 :] = (255, 0, 0, 128)
+        arr[H // 2 :, : W // 2] = (20, 200, 80, 64)
+        arr[H // 2 :, W // 2 :] = (10, 40, 220, 255)
+        rgba_im = Image.fromarray(arr, mode="RGBA")
+        buf = io.BytesIO()
+        rgba_im.save(buf, format="PNG")
+
+        rgb_from_bytes = imm_mod.open_exif_rgb(buf.getvalue())
+        self.assertEqual(rgb_from_bytes.mode, "RGB")
+        self.assertEqual(rgb_from_bytes.getpixel((15, 10)), (128, 128, 128))
+        self.assertEqual(rgb_from_bytes.getpixel((45, 10)), (192, 64, 64))
+        self.assertEqual(rgb_from_bytes.getpixel((15, 30)), (101, 146, 116))
+        self.assertEqual(rgb_from_bytes.getpixel((45, 30)), (10, 40, 220))
+
+        x_bytes = imm_mod.crop_center70_tensor(rgb_from_bytes)
+        x_direct = imm_mod.crop_center70_tensor(rgba_im)
+        np.testing.assert_allclose(x_bytes, x_direct, atol=1e-6)
+        # Sample inside top-left quadrant of the 42x28 letterboxed image (row ~70, col ~56) -> neutral grey
+        grey_r = (128.0 / 255.0 - imm_mod.BIOCLIP_MEAN[0]) / imm_mod.BIOCLIP_STD[0]
+        grey_g = (128.0 / 255.0 - imm_mod.BIOCLIP_MEAN[1]) / imm_mod.BIOCLIP_STD[1]
+        grey_b = (128.0 / 255.0 - imm_mod.BIOCLIP_MEAN[2]) / imm_mod.BIOCLIP_STD[2]
+        self.assertAlmostEqual(float(x_bytes[0, 0, 70, 56]), grey_r, places=4)
+        self.assertAlmostEqual(float(x_bytes[0, 1, 70, 56]), grey_g, places=4)
+        self.assertAlmostEqual(float(x_bytes[0, 2, 70, 56]), grey_b, places=4)
+
 
 class TestImmatureGoldenParityAndFailClosed(unittest.TestCase):
     @classmethod
@@ -160,6 +194,35 @@ class TestImmatureGoldenParityAndFailClosed(unittest.TestCase):
 
         self.assertEqual(seen_ranks, {"species", "genus", "family", "abstain"})
         self.assertLessEqual(max_diff, 1e-4)
+
+    def test_taxonomy_coherence_audit_and_inconsistent_leaf_suppression(self):
+        # Release audit: 847/852 leaves coherent, exact 5 GBIF-conflicting leaves suppressed
+        self.assertEqual(self.ident.n_leaves, 852)
+        self.assertEqual(self.ident.incompatible_leaves, frozenset({649, 719, 784, 806, 851}))
+        self.assertEqual(self.ident.n_leaves - len(self.ident.incompatible_leaves), 847)
+        incompat_gen_names = {self.ident.gen_names[g] for g in self.ident.incompatible_genera}
+        self.assertEqual(incompat_gen_names, {"Sesia", "Psara", "Hygrochroa", "Anastrus"})
+
+        # Dominant logit at leaf 649 (Sesiidae > Sesia > Biblis hyperia) and all 5 conflicting leaves
+        for leaf in (649, 719, 784, 806, 851):
+            logits = np.full(self.ident.n_leaves, -20.0, dtype=np.float64)
+            logits[leaf] = 20.0
+            res = self.ident.decode_logits(logits, stage="larva", route_score=0.96)
+            self.assertEqual(res["decision_rank"], "abstain", f"leaf {leaf}")
+            self.assertEqual(res["abstain_reason"], "inconsistent_taxonomy", f"leaf {leaf}")
+            self.assertEqual(len(res["top3_genera"]), 3)
+            for cand in res["top3_genera"]:
+                self.assertNotIn(cand["name"], incompat_gen_names, f"leaf {leaf}: leaked {cand['name']}")
+
+        # Even as a strong runner-up behind a coherent species, Sesia (leaf 649) must never appear in top3_genera
+        logits = np.full(self.ident.n_leaves, -20.0, dtype=np.float64)
+        logits[0] = 20.0
+        logits[649] = 15.0
+        res_runner = self.ident.decode_logits(logits, stage="pupa", route_score=0.95)
+        self.assertEqual(res_runner["decision_rank"], "species")
+        self.assertIsNone(res_runner["abstain_reason"])
+        self.assertEqual(len(res_runner["top3_genera"]), 3)
+        self.assertNotIn("Sesia", [g["name"] for g in res_runner["top3_genera"]])
 
     def test_fail_closed_missing_corrupt_and_kill_switch(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -265,9 +328,12 @@ class TestWorkerIntegration(unittest.TestCase):
             def __call__(self, _x):
                 return torch.tensor([[3.0, 0.5]], dtype=torch.float32)
 
-        class StubLifeStage:
-            version = "lifestage-cs6t-20261014"
-            threshold = 0.51
+        import lifestage as ls_mod
+
+        class StubLifeStage(ls_mod.LifeStagePredictor):
+            def __init__(self):
+                self.version = "lifestage-cs6t-20261014"
+                self.threshold = 0.51
 
             def probs(self, _feat):
                 return torch.tensor([ls_probs], dtype=torch.float32)
@@ -367,6 +433,22 @@ class TestWorkerIntegration(unittest.TestCase):
                     os.environ.pop("IMMATURE_ID", None)
                 else:
                     os.environ["IMMATURE_ID"] = prev
+
+    def test_lifestage_predict_with_raw_single_implementation(self):
+        import torch
+
+        ident = self._make_stub_identifier([0.04, 0.89, 0.03, 0.01, 0.02, 0.01], self.golden["items"][0]["feat"])
+        feat_t = torch.zeros((1, 1024), dtype=torch.float32)
+        summary_a = ident.life_stage.predict(feat_t)
+        summary_b, (probs_raw, not_adult_raw, threshold_raw) = ident.life_stage.predict_with_raw(feat_t)
+        self.assertEqual(summary_a, summary_b)
+        self.assertEqual(len(probs_raw), 6)
+        self.assertAlmostEqual(not_adult_raw, 0.96, places=5)
+        self.assertAlmostEqual(threshold_raw, 0.51, places=5)
+        self.assertEqual(summary_b["flag"], "immature")
+        worker_summary, worker_raw = ident._life_stage_detail(feat_t)
+        self.assertEqual(worker_summary, summary_b)
+        self.assertEqual(worker_raw, (probs_raw, threshold_raw))
 
 
 if __name__ == "__main__":

@@ -436,4 +436,153 @@ describe('offlineEngine Slot 1 fusion lifecycle', () => {
     expect(afterRemove.files['head_slot1_v3_26_mmi.onnx']).toBeUndefined()
     expect(afterRemove.files['head_slot1_7d54b54f_fp16.bin']).toBeUndefined()
   })
+
+  it('degrades fail-closed to immatureId: null when runLifeStageHead or immatureSession.run throws, without breaking adult run()', async () => {
+    memoryCaches()
+    const immHier = new TextEncoder().encode(
+      JSON.stringify({
+        schema: 'immlep_hierarchy_meta/1',
+        n_leaves: 2,
+        n_sp: 2,
+        n_gen: 2,
+        n_fam: 1,
+        leaf_to_fam: [0, 0],
+        leaf_to_gen: [0, 1],
+        fam_to_gen_idx: { '0': [0, 1] },
+        gen_to_sp_idx: { '0': [0], '1': [1] },
+      }),
+    )
+    const immCal = new TextEncoder().encode(
+      JSON.stringify({
+        schema: 'immlep_w2_calibrator_frozen/1',
+        winning_method: 'smooth_beta_3dof',
+        calibrator_params: {
+          fam: { a: 1, b: 1, c: 0 },
+          gen: { a: 1, b: 1, c: 0 },
+          sp: { a: 1, b: 1, c: 0 },
+        },
+        cutoffs: { tau_sp: 0.9, tau_gen: 0.85, tau_fam: 0.85 },
+      }),
+    )
+    const immTax = new TextEncoder().encode(
+      JSON.stringify({
+        schema: 'immlep_taxonomy_names/1',
+        n_sp: 2,
+        n_gen: 2,
+        n_fam: 1,
+        sp_names: ['Syntomeida epilais', 'Heliconius erato'],
+        gen_names: ['Syntomeida', 'Heliconius'],
+        fam_names: ['Erebidae'],
+        gen_to_fam_idx: [0, 0],
+      }),
+    )
+    const immHeadOnnx = new Uint8Array([77, 78, 79, 80])
+    // Valid wings-lifestage-fp16-bin/1 header with dim=4 so runLifeStageHead throws on 2-D mock feature!
+    const badDimHdr = new TextEncoder().encode(
+      JSON.stringify({
+        schema: 'wings-lifestage-fp16-bin/1',
+        version: 'lifestage-cs6t-20261014',
+        source_sha256: '0'.repeat(64),
+        classes: ['adult', 'larva', 'pupa', 'egg', 'label', 'prep'],
+        dim: 4,
+        hidden: 1,
+        temperature: 1,
+        threshold_not_adult: 0.51,
+      }),
+    )
+    const pad = (4 - ((8 + badDimHdr.length) % 4)) % 4
+    const hdrLen = badDimHdr.length + pad
+    const lsBytes = new Uint8Array(8 + hdrLen + (4 + 4 + 1 + 6) * 4 + (4 + 6) * 2)
+    lsBytes.set([0x4c, 0x53, 0x31, 0x00], 0)
+    new DataView(lsBytes.buffer).setUint32(4, hdrLen, true)
+    lsBytes.set(badDimHdr, 8)
+    lsBytes.fill(0x20, 8 + badDimHdr.length, 8 + hdrLen)
+
+    const allBytes: Record<string, Uint8Array> = {
+      ...BYTES,
+      'head_immature_c1_s101_int8.onnx': immHeadOnnx,
+      'w2_hierarchy_meta.json': immHier,
+      'w2_calibrator_frozen.json': immCal,
+      'immature_taxonomy_names.json': immTax,
+      'lifestage_head_cs6t_fp16.bin': lsBytes,
+    }
+    const mkImm = (name: string, role: string) => ({
+      name,
+      role,
+      etag: `"${name}"`,
+      bytes: allBytes[name].length,
+      wire: allBytes[name].length,
+      sha256: sha(allBytes[name]),
+      parts: [sha(allBytes[name])],
+      version: 'immlep_v1_c1_s101_int8',
+    })
+    const list = [
+      ...makeList(true),
+      mkImm('head_immature_c1_s101_int8.onnx', 'immature-head'),
+      mkImm('w2_hierarchy_meta.json', 'immature-hierarchy'),
+      mkImm('w2_calibrator_frozen.json', 'immature-calibrator'),
+      mkImm('immature_taxonomy_names.json', 'immature-taxonomy'),
+      mkImm('lifestage_head_cs6t_fp16.bin', 'immature-lifestage'),
+    ] as never[]
+
+    vi.stubGlobal('fetch', async (url: string) => {
+      const u = String(url)
+      if (u.includes('/ort/')) return new Response('')
+      const f = (list as { name: string; etag: string }[]).find(x => u.includes(`/models/${x.name}?`))
+      if (!f) return new Response('', { status: 404 })
+      const b = allBytes[f.name]
+      return new Response(b.slice(), { status: 200, headers: { etag: `W/${f.etag.slice(0, -1)}-p0"`, 'x-part-bytes': String(b.length) } })
+    })
+
+    const W = 16, H = 16
+    const rgba = new Uint8ClampedArray(W * H * 4).fill(128)
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:mock', revokeObjectURL: () => {} }))
+    vi.stubGlobal('Image', class { naturalWidth = W; naturalHeight = H; decoding = 'async'; src = ''; async decode() {} })
+    vi.stubGlobal('document', {
+      createElement: () => ({ width: 0, height: 0, getContext: () => ({ drawImage: () => {}, getImageData: () => ({ width: W, height: H, data: rgba }) }) }),
+    })
+
+    let immRunCalls = 0
+    const runtime = async () => ({
+      env: { wasm: {}, logLevel: 'error' },
+      InferenceSession: {
+        create: async (b: Uint8Array) => ({
+          inputNames: [b[0] === 77 ? 'feat_bio' : 'pixel_values'],
+          outputNames: b[0] === 1 ? ['output0', 'output1'] : [b[0] === 77 ? 'logits' : 'out'],
+          release: async () => {},
+          run: async () => {
+            if (b[0] === 77) {
+              immRunCalls++
+              throw new Error('simulated immature ONNX failure')
+            }
+            if (b[0] === 1) {
+              return {
+                output0: { data: new Float32Array(38), dims: [1, 1, 38], dispose: () => {} },
+                output1: { data: new Float32Array(32 * 160 * 160), dims: [1, 32, 160, 160], dispose: () => {} },
+              }
+            }
+            return { out: { data: new Float32Array([b[0], b[0] + 1]), dims: [1, 2], dispose: () => {} } }
+          },
+        }),
+      },
+      Tensor: class { constructor(public type: string, public data: Float32Array, public dims: number[]) {} },
+    }) as never
+
+    const engine = createEngine(BASE, () => [], { signedIn: () => false, runtime })
+    await engine.download('full', list, () => {})
+    const photo = { blob: new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])]), bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer, name: 'x.png', type: 'image/png', size: 4 }
+
+    // 1. runLifeStageHead throws (dim=4 vs feature.length=2) -> degrades cleanly to immatureId: null, adult result intact
+    const out1 = await engine.run(photo, 'full')
+    expect(out1.immatureId).toBeNull()
+    expect(Array.from(out1.feature)).toEqual([10, 11])
+    expect(out1.mergedLeafP?.length).toBe(2)
+
+    // 2. immatureSession.run throws on triggered larva -> degrades cleanly to immatureId: null, adult result intact
+    const out2 = await engine.run(photo, 'full', { lifeStageProbs: [0.01, 0.96, 0.01, 0.01, 0.005, 0.005] })
+    expect(immRunCalls).toBe(1)
+    expect(out2.immatureId).toBeNull()
+    expect(Array.from(out2.feature)).toEqual([10, 11])
+    expect(out2.mergedLeafP?.length).toBe(2)
+  })
 })

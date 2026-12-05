@@ -69,20 +69,32 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def _to_rgb_grey_bg(im):
+    """Convert a PIL Image to RGB, compositing any alpha/transparency onto neutral grey (128, 128, 128)."""
+    from PIL import Image
+
+    if im.mode == "RGB" and "transparency" not in im.info:
+        return im
+    has_alpha = im.mode in ("RGBA", "LA", "PA", "RGBa", "La") or "transparency" in im.info
+    if has_alpha:
+        bg = Image.new("RGBA", im.size, (128, 128, 128, 255))
+        return Image.alpha_composite(bg, im.convert("RGBA")).convert("RGB")
+    return im.convert("RGB")
+
+
 def open_exif_rgb(raw_bytes: bytes):
-    """Decode raw image bytes into an EXIF-oriented RGB PIL Image."""
+    """Decode raw image bytes into an EXIF-oriented RGB PIL Image (alpha composited on neutral grey 128)."""
     from PIL import Image, ImageOps
 
     with Image.open(io.BytesIO(raw_bytes)) as im:
-        return ImageOps.exif_transpose(im).convert("RGB")
+        return _to_rgb_grey_bg(ImageOps.exif_transpose(im))
 
 
 def crop_center70_tensor(pil_rgb) -> np.ndarray:
     """Center-70% crop -> grey-(128,128,128) square letterbox -> 224x224 BICUBIC -> BioCLIP NCHW float32."""
     from PIL import Image
 
-    if pil_rgb.mode != "RGB":
-        pil_rgb = pil_rgb.convert("RGB")
+    pil_rgb = _to_rgb_grey_bg(pil_rgb)
     w, h = pil_rgb.size
     cw = max(1, round(w * 0.70))
     ch = max(1, round(h * 0.70))
@@ -203,6 +215,15 @@ class ImmatureIdentifier:
         if len(self.gen_to_fam_idx) != self.n_gen:
             raise ValueError("gen_to_fam_idx length mismatch")
 
+        self.incompatible_leaves = frozenset(
+            i for i in range(self.n_leaves) if self.sp_names[i].split(" ")[0] != self.gen_names[int(self.leaf_to_gen[i])]
+        )
+        self.incompatible_genera = frozenset(
+            g
+            for g in range(self.n_gen)
+            if len(self.gen_to_sp[g]) > 0 and all(int(s) in self.incompatible_leaves for s in self.gen_to_sp[g])
+        )
+
         cp = cal["calibrator_params"]
         self.cal_fam = {k: float(cp["fam"][k]) for k in ("a", "b", "c")}
         self.cal_gen = {k: float(cp["gen"][k]) for k in ("a", "b", "c")}
@@ -262,7 +283,10 @@ class ImmatureIdentifier:
         pg = min(eval_smooth_beta(raw_gen, self.cal_gen), pf)
         ps = min(eval_smooth_beta(raw_sp, self.cal_sp), pg)
 
-        if ps >= self.tau_sp:
+        if s_star in self.incompatible_leaves:
+            decision_rank = "abstain"
+            abstain_reason = "inconsistent_taxonomy"
+        elif ps >= self.tau_sp:
             decision_rank = "species"
             abstain_reason = None
         elif pg >= self.tau_gen:
@@ -276,25 +300,31 @@ class ImmatureIdentifier:
             abstain_reason = "below_family_threshold"
 
         order_g = np.argsort(-gen_p, kind="stable")
-        alt_g = [int(g) for g in order_g if int(g) != g_star][:2]
-        top3_genera = [
-            {
-                "name": self.gen_names[g_star],
-                "family": self.fam_names[self.gen_to_fam_idx[g_star]],
-                "prob": round(pg, 4),
-                "raw_prob": round(raw_gen, 4),
-            }
-        ]
-        for g in alt_g:
-            rg = float(gen_p[g])
+        top3_genera = []
+        if g_star not in self.incompatible_genera:
             top3_genera.append(
                 {
-                    "name": self.gen_names[g],
-                    "family": self.fam_names[self.gen_to_fam_idx[g]],
+                    "name": self.gen_names[g_star],
+                    "family": self.fam_names[self.gen_to_fam_idx[g_star]],
+                    "prob": round(pg, 4),
+                    "raw_prob": round(raw_gen, 4),
+                }
+            )
+        for g in order_g:
+            gi = int(g)
+            if gi == g_star or gi in self.incompatible_genera:
+                continue
+            rg = float(gen_p[gi])
+            top3_genera.append(
+                {
+                    "name": self.gen_names[gi],
+                    "family": self.fam_names[self.gen_to_fam_idx[gi]],
                     "prob": round(eval_smooth_beta(rg, self.cal_gen), 4),
                     "raw_prob": round(rg, 4),
                 }
             )
+            if len(top3_genera) >= 3:
+                break
 
         return {
             "triggered": True,

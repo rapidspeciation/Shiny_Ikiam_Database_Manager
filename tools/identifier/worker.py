@@ -736,23 +736,10 @@ class Identifier:
             bio_feat = feat["bio"] if isinstance(feat, dict) else feat
             if not isinstance(bio_feat, self.torch.Tensor):
                 bio_feat = self.torch.from_numpy(self.np.asarray(bio_feat, dtype=self.np.float32))
-            p_raw = [float(v) for v in predictor.probs(bio_feat)[0].tolist()]
-            classes = ("adult", "larva", "pupa", "egg", "label", "prep")
-            probs = {name: round(v, 4) for name, v in zip(classes, p_raw, strict=True)}
-            not_adult = 1.0 - p_raw[0]
-            flag = None
-            if not_adult >= predictor.threshold:
-                immature = p_raw[1] + p_raw[2] + p_raw[3]
-                non_habitus = p_raw[4] + p_raw[5]
-                flag = "label_or_preparation" if non_habitus > immature else "immature"
-            summary = {
-                "version": predictor.version,
-                "probs": probs,
-                "not_adult": round(not_adult, 4),
-                "threshold": round(predictor.threshold, 4),
-                "flag": flag,
-            }
-            return summary, (p_raw, float(predictor.threshold))
+            if hasattr(predictor, "predict_with_raw"):
+                summary, (p_raw, _not_adult_raw, threshold_raw) = predictor.predict_with_raw(bio_feat)
+                return summary, (p_raw, threshold_raw)
+            return predictor.predict(bio_feat), None
         except Exception as e:
             print(f"Life-stage prediction unavailable: {type(e).__name__}: {e}"[:300], file=sys.stderr)
             return None, None
