@@ -125,26 +125,59 @@ const restored = (server: Record<string, unknown>) => ({ at: '2026-12-05T06:00:0
 const html = (host: HTMLElement) => host.querySelector('[data-testid=headline]')!.closest('.min-w-0.flex-1, .min-w-0')!.parentElement!.parentElement!.innerHTML
 
 describe('IdentifyView with the immature answer', () => {
-  it('an adult (no immature_id, or null) is exactly as before', async () => {
+  it('an adult (no immature_id, or null) is exactly as before: no card, no toggle, the whole result', async () => {
     const a = await mountSignedOut(restored(adult))
     const before = html(a.host)
     expect(a.host.querySelector('[data-testid=immature-card]')).toBeNull()
+    expect(a.host.querySelector('[data-testid=adult-toggle]')).toBeNull()
+    expect(a.host.querySelector('[data-testid=own-photo]')).toBeNull()
     expect(a.host.textContent).toContain('Posible identificación')
-    expect(a.host.querySelector('[data-testid=adult-reference]')).toBeNull()
+    expect(a.host.querySelector('[data-testid=compare]')).not.toBeNull()
+    expect(a.host.querySelector('[data-testid=closest]')).not.toBeNull()
+    expect(a.host.querySelector('[data-testid=headline]')!.className).toContain('text-2xl')
     unmount()
     const b = await mountSignedOut(restored({ ...adult, immature_id: null }))
     expect(html(b.host)).toBe(before)
   })
 
-  it('a caterpillar: the card first, the adult match a demoted reference, no «wings not found» alert', async () => {
+  it('a caterpillar: the card, then one folded «adult wing reference» button and the person\'s photo alone', async () => {
     const { host } = await mountSignedOut(restored({ ...adult, crop: 'centre_crop_fallback', immature_id: LARVA_SPECIES }))
     const card = host.querySelector('[data-testid=immature-card]')!
-    expect(card).not.toBeNull()
-    expect(card.compareDocumentPosition(host.querySelector('[data-testid=headline]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(host.querySelector('[data-testid=adult-reference]')!.textContent).toBe('Referencia (alas de adulto)')
-    expect(host.textContent).not.toContain('Posible identificación')
+    const toggle = host.querySelector<HTMLButtonElement>('[data-testid=adult-toggle]')!
+    expect(card.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(toggle.textContent).toContain('Referencia (alas de adulto)')
+    expect(toggle.textContent).toContain('Entrenada con adultos; no aplica aquí')
+    // folded: the own photo (zoomable, captioned), none of the adult output
+    const own = host.querySelector('[data-testid=own-photo]')!
+    expect(own.querySelector('[data-testid=zoom-mine]')).not.toBeNull()
+    expect(own.textContent).toContain('Su foto')
+    for (const id of ['headline', 'compare', 'closest', 'pick-this', 'pick-other', 'ithomiini-badge', 'ranks-above', 'zoom-ref'])
+      expect(host.querySelector(`[data-testid=${id}]`)).toBeNull()
+    expect(host.textContent).not.toContain('Las más parecidas')
     expect(host.textContent).not.toContain('No encontramos las alas con claridad')
+    expect(host.textContent).not.toContain('Posible identificación')
+    // still there: where the photo is read, Descargas, Mis identificaciones
+    expect(host.querySelector('[data-testid=mode]')).not.toBeNull()
+  })
+
+  it('opened: the full adult comparison, demoted, the own photo once (inside the comparison); folds again', async () => {
+    const { host, settle } = await mountSignedOut(restored({ ...adult, immature_id: LARVA_SPECIES }))
+    const toggle = host.querySelector<HTMLButtonElement>('[data-testid=adult-toggle]')!
+    toggle.click()
+    await settle()
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(host.querySelector('[data-testid=own-photo]')).toBeNull()
+    expect(host.querySelectorAll('[data-testid=zoom-mine]')).toHaveLength(1)
+    expect(host.querySelector('[data-testid=compare] [data-testid=zoom-mine]')).not.toBeNull()
+    expect(host.querySelector('[data-testid=closest]')).not.toBeNull()
+    expect(host.querySelector('[data-testid=pick-this]')).not.toBeNull()
     expect(host.querySelector('[data-testid=headline]')!.className).toContain('text-lg')
+    expect(host.textContent).not.toContain('Posible identificación')
+    toggle.click()
+    await settle()
+    expect(host.querySelector('[data-testid=compare]')).toBeNull()
+    expect(host.querySelector('[data-testid=own-photo]')).not.toBeNull()
   })
 
   it('without the immature answer the same fallback crop still shows the alert', async () => {
@@ -152,12 +185,14 @@ describe('IdentifyView with the immature answer', () => {
     expect(host.textContent).toContain('No encontramos las alas con claridad')
   })
 
-  it('family only and egg reach the card through the server answer', async () => {
+  it('family only and egg reach the card through the server answer, both folded', async () => {
     let m = await mountSignedOut(restored({ ...adult, immature_id: LARVA_FAMILY }))
     expect(m.host.querySelector('[data-testid=immature-card]')!.getAttribute('data-rank')).toBe('family')
+    expect(m.host.querySelector('[data-testid=adult-toggle]')).not.toBeNull()
     unmount()
     m = await mountSignedOut(restored({ ...adult, immature_id: EGG }))
     expect(m.host.querySelector('[data-testid=immature-card]')!.getAttribute('data-kind')).toBe('egg')
-    expect(m.host.querySelector('[data-testid=adult-reference]')).not.toBeNull()
+    expect(m.host.querySelector('[data-testid=adult-toggle]')!.getAttribute('aria-expanded')).toBe('false')
+    expect(m.host.querySelector('[data-testid=compare]')).toBeNull()
   })
 })

@@ -113,7 +113,7 @@ export default {
     'Not confident enough to assign a Lepidoptera family. It may be an unfamiliar taxon or a larva of another insect.',
   'No hay confianza suficiente para asignar una familia de Lepidoptera. Puede ser un taxón poco conocido o una pupa de otro insecto.':
     'Not confident enough to assign a Lepidoptera family. It may be an unfamiliar taxon or a pupa of another insect.',
-  'La coincidencia de alas de abajo fue entrenada con adultos y no aplica aquí.': 'The wing match below is trained on adults and does not apply here.',
+  'Entrenada con adultos; no aplica aquí': 'Trained on adults; does not apply here',
   'La identificación taxonómica no está disponible para la etapa de huevo.': 'Taxonomic identification is not supported at the egg stage.',
   'Cada porcentaje es el de todo el género (la suma de sus especies).': 'Each percentage is for the whole genus (the sum of its species).',
   'Confianza calibrada por género (las proporciones relativas aparecen en «Las más parecidas»).':

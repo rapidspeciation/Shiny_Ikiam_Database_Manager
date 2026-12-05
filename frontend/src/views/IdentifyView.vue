@@ -22,7 +22,7 @@
  */
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Check, ChevronDown, Download, ScanSearch, Search, TriangleAlert, WifiOff } from 'lucide-vue-next'
+import { Check, ChevronDown, Download, ScanSearch, Search, TriangleAlert, WifiOff, ZoomIn } from 'lucide-vue-next'
 import { choiceOrDefault, effectiveMode, identifyAsVisitor, identifyOnServer, jpegBase64, onlineError, photoCanvas, serverRanking, squareCrop, visitorServer, type Mode, type ServerAnswer, type VisitorPlace } from '../lib/identifyOnline'
 import RefCompare from '../components/identify/RefCompare.vue'
 import StockPanel from '../components/identify/StockPanel.vue'
@@ -738,6 +738,14 @@ const fromServer = computed(() => (result.value?.source === 'online' && result.v
  * read: then the result is exactly as before. With one, the adult wing match below is shown as a reference only.
  */
 const immature = computed<ImmatureIdResult | null>(() => (fromServer.value ? fromServer.value.immatureId : (result.value?.immatureId ?? null)))
+/**
+ * With an immature answer the adult wing output (headline, comparison, guide, sex, closest list, stock) is folded behind
+ * one «Adult wing reference» button, the person's own photo shown alone; it opens on request and folds again for the
+ * next result. An adult result never has the button.
+ */
+const adultOpen = ref(false)
+const adultFolded = computed(() => !!immature.value && !adultOpen.value)
+watch(() => result.value?.at, () => (adultOpen.value = false))
 // Pre-prior display-merged leaf probabilities cached per photo so toggling «Side of the Andes» re-scores instantly
 // without re-running ONNX or the 3-branch fusion matvec. Guard against intermediate head/result mismatches during tab/history swaps.
 const mergedLeafP = computed(() => {
@@ -2002,7 +2010,8 @@ function openViewer(which: 'mine' | 'ref', src?: string) {
     preserved: p.kind === 'preserved' ? (p.specimen ?? '') : null,
   }))
   const at = which === 'ref' ? all.findIndex(p => p.src === src) : -1
-  viewer.value = { photos: [mine, ...refPhotos], start: which === 'mine' ? 0 : Math.max(0, at) + 1 }
+  // Folded behind an immature answer: the person's photo alone (no adult photo in the viewer either).
+  viewer.value = adultFolded.value ? { photos: [mine], start: 0 } : { photos: [mine, ...refPhotos], start: which === 'mine' ? 0 : Math.max(0, at) + 1 }
 }
 
 /** Whether the server takes this visitor's photos (asked again when the signal comes back). */
@@ -2176,11 +2185,36 @@ onBeforeUnmount(() => {
 
         <!-- B. The result: the species, the person's photo beside its reference photo, the other candidates, then the sex -->
         <template v-else-if="result && ranked">
-          <ImmatureCard v-if="immature" class="mb-4" :result="immature" />
+          <template v-if="immature">
+            <ImmatureCard class="mb-3" :result="immature" />
+            <button
+              type="button"
+              class="mb-3 flex min-h-12 w-full items-center justify-between gap-3 rounded-md border border-border-strong bg-surface px-3 py-2 text-left hover:bg-surface-sunken"
+              :aria-expanded="adultOpen"
+              data-testid="adult-toggle"
+              @click="adultOpen = !adultOpen"
+            >
+              <span class="min-w-0">
+                <span class="block font-medium">{{ $t('Referencia (alas de adulto)') }}</span>
+                <span class="block text-xs text-fg-muted">{{ $t('Entrenada con adultos; no aplica aquí') }}</span>
+              </span>
+              <ChevronDown :size="18" class="shrink-0 text-fg-muted transition-transform" :class="adultOpen ? 'rotate-180' : ''" aria-hidden="true" />
+            </button>
+            <div v-if="adultFolded" class="grid grid-cols-2 gap-2" data-testid="own-photo">
+              <figure class="min-w-0">
+                <button type="button" class="own-zoom relative block w-full overflow-hidden rounded-md" :aria-label="$t('Ver su foto en grande')" data-testid="zoom-mine" @click="openViewer('mine')">
+                  <img :src="result.crop" alt="" class="aspect-square w-full rounded-md bg-photo-mat object-cover" />
+                  <span class="own-zoom-badge" aria-hidden="true"><ZoomIn :size="16" /></span>
+                </button>
+                <figcaption class="mt-1 text-xs text-fg-muted">{{ $t('Su foto') }}</figcaption>
+              </figure>
+            </div>
+          </template>
           <p v-if="noWings && !immature" class="mb-3 flex gap-2 rounded-md border border-pending-edge bg-cell-pending p-3 text-sm text-pending-text" role="alert">
             <TriangleAlert :size="18" class="mt-0.5 shrink-0" />
             <span>{{ $t('No encontramos las alas con claridad: el resultado puede estar mal. Pruebe otra foto, más cerca y con las alas abiertas.') }}</span>
           </p>
+          <template v-if="!adultFolded">
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0" :class="{ 'flex-1': pair }">
               <!-- the label before the sentence: never after «Lo más parecido:» (round 2). The ranks above the answer
@@ -2197,8 +2231,7 @@ onBeforeUnmount(() => {
                 >
                 <span v-else-if="ithomiiniBadge === true" class="mr-1 rounded bg-brand-soft px-1.5 py-0.5 text-xs font-medium text-brand-text" data-testid="ithomiini-badge">Ithomiini</span>
                 <span v-if="ithomiiniBadge === false" class="mr-1" data-testid="not-ithomiini">{{ $t('No parece una Ithomiini.') }}</span>
-                <span v-if="immature" data-testid="adult-reference">{{ $t('Referencia (alas de adulto)') }}</span>
-                <template v-else>{{ $t('Posible identificación') }}</template>
+                <template v-if="!immature">{{ $t('Posible identificación') }}</template>
               </p>
               <!-- Always the top species, as the Wings Gallery (Franz, 15 Nov 2026); the genus not clear: the two genera, each
                    with its best species and its total (17 Nov 2026). data-top: the top species (browser checks: tools, lab notes). -->
@@ -2321,6 +2354,7 @@ onBeforeUnmount(() => {
             @download="downloadSexModel"
             @consented="reconsent"
           />
+          </template>
           <!-- on a laptop the third task sits under the sex, so the two columns balance -->
           <MyIdentifications
             v-if="entries.length && wide"
@@ -2339,7 +2373,7 @@ onBeforeUnmount(() => {
 
       <div class="min-w-0 space-y-4">
         <!-- The candidates, one list grouped by genus, with where the photo was taken -->
-        <section v-if="grouped" data-testid="closest">
+        <section v-if="grouped && !adultFolded" data-testid="closest">
           <h2 class="mb-2 font-semibold">{{ $t('Las más parecidas') }}</h2>
           <p v-if="headlineCalibrated" class="mb-2 -mt-1 text-xs text-fg-muted" data-testid="closest-raw-note">{{ $t('Proporciones relativas del modelo (suman 100 %); arriba se muestra la confianza calibrada.') }}</p>
           <ul class="divide-y divide-border rounded-lg border border-border bg-surface">
@@ -2476,7 +2510,7 @@ onBeforeUnmount(() => {
 
         <!-- The team: flash-frozen specimens of the species being compared -->
         <StockPanel
-          v-if="result && stock && session.user && showing"
+          v-if="result && stock && session.user && showing && !adultFolded"
           :name="showing"
           :detail="detailOf(showing)"
           :recorded="recordedSides.get(showing)"
@@ -2526,6 +2560,21 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.own-zoom {
+  cursor: zoom-in;
+}
+.own-zoom-badge {
+  position: absolute;
+  right: 0.375rem;
+  bottom: 0.375rem;
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 9999px;
+  background: rgb(0 0 0 / 0.55);
+  color: #fff;
+}
 .unsure-tag {
   border-radius: 0.25rem;
   border: 1px solid var(--color-pending-edge);

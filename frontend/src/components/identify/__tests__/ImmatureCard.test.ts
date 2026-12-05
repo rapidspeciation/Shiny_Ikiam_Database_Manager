@@ -37,18 +37,23 @@ describe('ImmatureCard', () => {
     expect(q(el, 'immature-card')).toBeNull()
   })
 
-  it('caterpillar species, Spanish: badge, rank, path to the genus, headline in italics with its %, other genera, footer', async () => {
+  it('caterpillar species, Spanish: badge, rank, path to the genus, headline in italics with its %, other genera, no footer', async () => {
     const el = await mount(LARVA_SPECIES)
     expect(text(el, 'immature-stage')).toBe('Oruga')
     expect(text(el, 'immature-rank')).toBe('Especie')
-    expect(text(el, 'immature-path')).toBe('NymphalidaeMechanitis')
+    expect(text(el, 'immature-path')).toBe('Nymphalidae›Mechanitis')
+    // the chevron travels with the genus it introduces (wraps with it on a narrow phone)
+    const genusStep = q(el, 'immature-path [data-rank=genus]')!
+    expect(genusStep.textContent).toBe('›Mechanitis')
+    expect(genusStep.className).toContain('whitespace-nowrap')
+    expect(q(el, 'immature-path [data-rank=family]')!.textContent).toBe('Nymphalidae')
     expect(q(el, 'immature-path [data-rank=genus] i')).not.toBeNull()
     expect(q(el, 'immature-path [data-rank=family] i')).toBeNull()
     expect(q(el, 'immature-name i')?.textContent).toBe('Mechanitis polymnia')
     expect(text(el, 'immature-p')).toBe('93 %')
     expect(el.textContent).toContain('Otros géneros')
     expect([...el.querySelectorAll('[data-testid=immature-alt]')].map(n => n.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['Melinaea 2 %', 'Hypothyris 1 %'])
-    expect(text(el, 'immature-footer')).toBe('La coincidencia de alas de abajo fue entrenada con adultos y no aplica aquí.')
+    expect(q(el, 'immature-footer')).toBeNull()
     expect(q(el, 'immature-header')!.className).toContain('flex-nowrap')
   })
 
@@ -57,7 +62,6 @@ describe('ImmatureCard', () => {
     expect(text(el, 'immature-stage')).toBe('Caterpillar ID')
     expect(text(el, 'immature-rank')).toBe('Species')
     expect(el.textContent).toContain('Other genera')
-    expect(text(el, 'immature-footer')).toBe('The wing match below is trained on adults and does not apply here.')
   })
 
   it('caterpillar genus: the genus, never the species', async () => {
@@ -103,7 +107,7 @@ describe('ImmatureCard', () => {
     expect(q(el, 'immature-name i')?.textContent).toBe('Methona')
   })
 
-  it('egg: stage only, one sentence, blue, no Lepidoptera claim, no footer', async () => {
+  it('egg: stage only, one sentence, blue, no Lepidoptera claim', async () => {
     for (const [lang, badge, sentence] of [
       ['es', 'Huevo', 'La identificación taxonómica no está disponible para la etapa de huevo.'],
       ['en', 'Egg', 'Taxonomic identification is not supported at the egg stage.'],
@@ -113,7 +117,6 @@ describe('ImmatureCard', () => {
       expect(text(el, 'immature-stage')).toBe(badge)
       expect(text(el, 'immature-egg')).toBe(sentence)
       expect(el.textContent).not.toMatch(/Lepidoptera/)
-      expect(q(el, 'immature-footer')).toBeNull()
       unmount()
     }
   })

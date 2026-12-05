@@ -2,10 +2,9 @@
 /**
  * The caterpillar / pupa / egg card at the top of an Identificar result (views/IdentifyView.vue), from the immature
  * model's answer (lib/immatureCard.ts). Static: nothing on it is clickable. Green outline: a confirmed taxon; amber:
- * the model names no family; blue: an egg (the stage only). The adult wing match below stays, demoted by the view.
+ * the model names no family; blue: an egg (the stage only). The view folds the adult wing match below it.
  */
 import { computed } from 'vue'
-import { Info } from 'lucide-vue-next'
 import type { ImmatureIdResult } from '../../lib/identifyResult'
 import { immatureCard } from '../../lib/immatureCard'
 import { percent } from '../../lib/identifyResult'
@@ -44,8 +43,8 @@ const stageWord = computed(() => (card.value ? STAGE[card.value.stage][locale.va
       <div class="flex items-start justify-between gap-3 px-3 pt-1.5 pb-2.5">
         <div class="min-w-0">
           <p v-if="card.path.length" class="imm-path text-sm text-fg-muted" data-testid="immature-path">
-            <span v-for="s in card.path" :key="s.rank" class="imm-step" :data-rank="s.rank"
-              ><i v-if="s.italic">{{ s.name }}</i
+            <span v-for="(s, i) in card.path" :key="s.rank" class="imm-step max-w-full whitespace-nowrap" :data-rank="s.rank"
+              ><span v-if="i" class="imm-sep" aria-hidden="true">›</span><i v-if="s.italic">{{ s.name }}</i
               ><template v-else>{{ s.name }}</template></span
             >
           </p>
@@ -81,11 +80,6 @@ const stageWord = computed(() => (card.value ? STAGE[card.value.stage][locale.va
 
     <p v-else class="px-3 pt-1.5 pb-2.5 text-[0.9375rem] leading-snug" data-testid="immature-egg">
       {{ $t('La identificación taxonómica no está disponible para la etapa de huevo.') }}
-    </p>
-
-    <p v-if="card.kind !== 'egg'" class="flex items-start gap-1.5 border-t border-border px-3 py-2 text-xs text-fg-muted" data-testid="immature-footer">
-      <Info :size="14" class="mt-px shrink-0" aria-hidden="true" />
-      <span>{{ $t('La coincidencia de alas de abajo fue entrenada con adultos y no aplica aquí.') }}</span>
     </p>
   </section>
 </template>
@@ -131,9 +125,17 @@ const stageWord = computed(() => (card.value ? STAGE[card.value.stage][locale.va
   color: var(--brand-text);
   font-weight: 500;
 }
-.imm-step + .imm-step::before {
-  content: '›';
-  margin: 0 0.375rem;
+.imm-step {
+  display: inline-block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+.imm-step + .imm-step {
+  margin-left: 0.375rem;
+}
+.imm-sep {
+  margin-right: 0.375rem;
   color: var(--fg-subtle);
 }
 .imm-chip {
