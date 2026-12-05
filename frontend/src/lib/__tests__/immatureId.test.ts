@@ -452,6 +452,17 @@ describe.skipIf(!HAS_STAGE)('WASM onnxruntime-web 20/20 golden parity on head_im
     expect(resMixed.family!.prob).toBeLessThan(0.85)
     expect(resMixed.top3_genera.map(g => g.name)).not.toContain('Sesia')
 
+    // Conflicting mass must NOT pick the winning family: 0.06 leaf 649 + 0.46 Sesiidae leaf 839 + 0.48 Cossidae leaf 0
+    const flipLogits = new Float64Array(bundle.nLeaves).fill(-100)
+    flipLogits[649] = Math.log(0.06)
+    flipLogits[839] = Math.log(0.46)
+    flipLogits[0] = Math.log(0.48)
+    const resFlip = decodeImmatureLogits(flipLogits, bundle, 'larva', 0.95)
+    expect(resFlip.decision_rank).toBe('family')
+    expect(resFlip.family?.name).toBe('Cossidae')
+    expect(resFlip.family?.raw_prob).toBeCloseTo(0.48, 4)
+    expect(resFlip.family?.prob).toBeCloseTo(0.8716, 4)
+
     // Even as runner-up behind a coherent species, Sesia (leaf 649) must never appear in top3_genera
     const runnerLogits = new Float64Array(bundle.nLeaves).fill(-20)
     runnerLogits[0] = 20

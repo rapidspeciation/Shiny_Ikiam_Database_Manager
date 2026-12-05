@@ -235,6 +235,18 @@ class TestImmatureGoldenParityAndFailClosed(unittest.TestCase):
         self.assertLess(res_mixed["family"]["prob"], 0.85)
         self.assertNotIn("Sesia", [g["name"] for g in res_mixed["top3_genera"]])
 
+        # Conflicting mass must NOT even pick the winning family: 0.06 on conflicting leaf 649 (Sesiidae) +
+        # 0.46 on coherent Sesiidae leaf 839 + 0.48 on coherent Cossidae leaf 0 -> must select Cossidae (0.48 -> 0.8716)
+        flip = np.full(self.ident.n_leaves, -100.0, dtype=np.float64)
+        flip[649] = np.log(0.06)
+        flip[839] = np.log(0.46)
+        flip[0] = np.log(0.48)
+        res_flip = self.ident.decode_logits(flip, stage="larva", route_score=0.95)
+        self.assertEqual(res_flip["decision_rank"], "family")
+        self.assertEqual(res_flip["family"]["name"], "Cossidae")
+        self.assertAlmostEqual(res_flip["family"]["raw_prob"], 0.48, places=4)
+        self.assertAlmostEqual(res_flip["family"]["prob"], 0.8716, places=4)
+
         # Even as a strong runner-up behind a coherent species, Sesia (leaf 649) must never appear in top3_genera
         logits = np.full(self.ident.n_leaves, -20.0, dtype=np.float64)
         logits[0] = 20.0

@@ -1709,7 +1709,7 @@ export function center70CropBox(W: number, H: number): [number, number, number, 
   return [x0, y0, x0 + cw, y0 + ch]
 }
 
-/** Composite RGBA onto black (0, 0, 0) when any pixel has alpha < 255 (exact 3-way parity with Pillow & browser JPEG); zero-copy NO-OP on opaque images. */
+/** Composite RGBA onto black (0, 0, 0) when any pixel has alpha < 255 (exact Chromium offline vs Pillow parity on the same PNG); zero-copy NO-OP on opaque images. */
 export function compositeRgbaOnBlack(img: Rgba): Rgba {
   const d = img.data
   let hasAlpha = false
@@ -1899,14 +1899,14 @@ export function decodeImmatureLogits(
     genPAll[bundle.leafToGen[i]] += probs[i]
   }
 
-  let fStar = 0
-  for (let f = 1; f < bundle.nFam; f++) if (famPAll[f] > famPAll[fStar]) fStar = f
-  const gc = bundle.famToGen[fStar]
-  let gStar = gc[0]
-  for (let i = 1; i < gc.length; i++) if (genPAll[gc[i]] > genPAll[gStar]) gStar = gc[i]
-  const sc = bundle.genToSp[gStar]
-  let sStar = sc[0]
-  for (let i = 1; i < sc.length; i++) if (probs[sc[i]] > probs[sStar]) sStar = sc[i]
+  let fRaw = 0
+  for (let f = 1; f < bundle.nFam; f++) if (famPAll[f] > famPAll[fRaw]) fRaw = f
+  const gcRaw = bundle.famToGen[fRaw]
+  let gRaw = gcRaw[0]
+  for (let i = 1; i < gcRaw.length; i++) if (genPAll[gcRaw[i]] > genPAll[gRaw]) gRaw = gcRaw[i]
+  const scRaw = bundle.genToSp[gRaw]
+  let sRaw = scRaw[0]
+  for (let i = 1; i < scRaw.length; i++) if (probs[scRaw[i]] > probs[sRaw]) sRaw = scRaw[i]
 
   // Coherent-only probability mass (zeroing out incompatible leaves without renormalizing)
   const probsCoh = new Float64Array(probs)
@@ -1920,7 +1920,7 @@ export function decodeImmatureLogits(
 
   const orderG = Array.from({ length: bundle.nGen }, (_, i) => i).sort((a, b) => genPCoh[b] - genPCoh[a] || a - b)
 
-  if (bundle.incompatibleLeaves.has(sStar)) {
+  if (bundle.incompatibleLeaves.has(sRaw)) {
     const top3: ImmatureGenusCandidate[] = []
     for (const g of orderG) {
       if (bundle.incompatibleGenera.has(g)) continue
@@ -1946,6 +1946,16 @@ export function decodeImmatureLogits(
       abstain_reason: 'inconsistent_taxonomy',
     }
   }
+
+  // Select and score confirmed path strictly on coherent masked probabilities (no renormalization)
+  let fStar = 0
+  for (let f = 1; f < bundle.nFam; f++) if (famPCoh[f] > famPCoh[fStar]) fStar = f
+  const gc = bundle.famToGen[fStar]
+  let gStar = gc[0]
+  for (let i = 1; i < gc.length; i++) if (genPCoh[gc[i]] > genPCoh[gStar]) gStar = gc[i]
+  const sc = bundle.genToSp[gStar]
+  let sStar = sc[0]
+  for (let i = 1; i < sc.length; i++) if (probsCoh[sc[i]] > probsCoh[sStar]) sStar = sc[i]
 
   const rawFam = famPCoh[fStar]
   const rawGen = genPCoh[gStar]

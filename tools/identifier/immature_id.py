@@ -269,11 +269,11 @@ class ImmatureIdentifier:
         fam_p_all = np.bincount(self.leaf_to_fam, weights=probs, minlength=self.n_fam)
         gen_p_all = np.bincount(self.leaf_to_gen, weights=probs, minlength=self.n_gen)
 
-        f_star = int(np.argmax(fam_p_all))
-        gc = self.fam_to_gen[f_star]
-        g_star = int(gc[int(np.argmax(gen_p_all[gc]))])
-        sc = self.gen_to_sp[g_star]
-        s_star = int(sc[int(np.argmax(probs[sc]))])
+        f_raw = int(np.argmax(fam_p_all))
+        gc_raw = self.fam_to_gen[f_raw]
+        g_raw = int(gc_raw[int(np.argmax(gen_p_all[gc_raw]))])
+        sc_raw = self.gen_to_sp[g_raw]
+        s_raw = int(sc_raw[int(np.argmax(probs[sc_raw]))])
 
         # Coherent-only probability mass (zeroing out incompatible leaves without renormalizing)
         probs_coh = probs.copy()
@@ -284,7 +284,7 @@ class ImmatureIdentifier:
 
         order_g = np.argsort(-gen_p_coh, kind="stable")
 
-        if s_star in self.incompatible_leaves:
+        if s_raw in self.incompatible_leaves:
             decision_rank = "abstain"
             abstain_reason = "inconsistent_taxonomy"
             family_obj = None
@@ -307,6 +307,13 @@ class ImmatureIdentifier:
                 if len(top3_genera) >= 3:
                     break
         else:
+            # Select and score confirmed path strictly on coherent masked probabilities (no renormalization)
+            f_star = int(np.argmax(fam_p_coh))
+            gc = self.fam_to_gen[f_star]
+            g_star = int(gc[int(np.argmax(gen_p_coh[gc]))])
+            sc = self.gen_to_sp[g_star]
+            s_star = int(sc[int(np.argmax(probs_coh[sc]))])
+
             raw_fam = float(fam_p_coh[f_star])
             raw_gen = float(gen_p_coh[g_star])
             raw_sp = float(probs_coh[s_star])
