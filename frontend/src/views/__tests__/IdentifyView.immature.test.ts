@@ -112,7 +112,11 @@ async function mountSignedOut(stored: Record<string, unknown> | null = null) {
   app.mount(host)
   unmount = () => app.unmount()
   const settle = async () => {
-    for (let i = 0; i < 20; i++) await new Promise(r => setTimeout(r, 0))
+    for (let i = 0; i < 40; i++) {
+      await new Promise(r => setTimeout(r, 0))
+      await nextTick()
+      if (!host.querySelector('.animate-pulse')) break
+    }
     await nextTick()
   }
   await settle()
