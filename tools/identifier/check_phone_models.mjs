@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { COMPAT_MODELS, contentVersion, FUSION_MODELS, FUSION_MODELS_V2, IMMATURE_MODELS, phoneModels, SEX_MANIFEST, STUDENT, STUDENT_MANIFEST } from '../../server/offline-id.mjs';
+import { COMPAT_MODELS, contentVersion, FUSION_MODELS, FUSION_MODELS_V2, FUSION_MODELS_V3, IMMATURE_MODELS, phoneModels, SEX_MANIFEST, STUDENT, STUDENT_MANIFEST } from '../../server/offline-id.mjs';
 
 const dir = process.argv[2];
 if (!dir) {
@@ -57,30 +57,30 @@ for (const m of models) {
   if (m.role === 'student' && bad.length) problems.push(`${m.name}: ${bad.join('; ')}`);
   if (m.input) console.log(`                 input ${m.input.size} x ${m.input.size} (${m.input.values})`);
 }
-async function checkFusionBundle(label, caps, list, seenNames) {
+async function checkFusionBundle(label, caps, list, seenNames, anchorRoles) {
   let present = 0;
-  let headPresent = 0;
+  let anchorPresent = 0;
   let valid = 0;
   const issues = [];
   for (const m of list) {
     const { s, got, bad } = await checkFile(m);
     const alreadyPrinted = seenNames.has(m.name);
     seenNames.add(m.name);
-    const isHead = m.role === 'fusion-head' || m.role === 'fusion-head-meta' || m.role === 'fusion-v2-head' || m.role === 'fusion-v2-head-meta';
+    const isAnchor = anchorRoles.includes(m.role);
     if (!s) {
       if (!alreadyPrinted) console.log(`${m.role.padEnd(16)} ${m.name}: MISSING (optional: not offered)`);
       issues.push(`${m.path} is missing`);
       continue;
     }
     present++;
-    if (isHead) headPresent++;
+    if (isAnchor) anchorPresent++;
     if (!alreadyPrinted) console.log(`${m.role.padEnd(16)} ${m.name}: ${s.size} B, version "${m.version ?? contentVersion(got)}", sha256 ${got}${bad.length ? `: NOT OFFERED (${bad.join('; ')})` : ''}`);
     if (bad.length) issues.push(`${m.name}: ${bad.join('; ')}`);
     else valid++;
   }
   if (valid === list.length) {
     console.log(`${label}: READY (${valid}/${list.length} verified, offered to ${caps} clients)`);
-  } else if (present === 0 || headPresent === 0) {
+  } else if (present === 0 || anchorPresent === 0) {
     console.log(`${label}: not installed (${valid}/${list.length})`);
   } else {
     console.log(`${label}: INCOMPLETE (${valid}/${list.length} valid; fail-closed: not offered)`);
@@ -88,8 +88,9 @@ async function checkFusionBundle(label, caps, list, seenNames) {
   }
 }
 const seenFusion = new Set();
-await checkFusionBundle('Slot 1 Option A (fusion2)', '?caps=versions,fusion,fusion2', FUSION_MODELS_V2, seenFusion);
-await checkFusionBundle('Slot 1 fusion v1 (compat)', '?caps=versions,fusion', FUSION_MODELS, seenFusion);
+await checkFusionBundle('Slot 1 M3 (fusion2+attn1)', '?caps=versions,fusion,fusion2,attn1', FUSION_MODELS_V3, seenFusion, ['dino-w1c-attn']);
+await checkFusionBundle('Slot 1 Option A (fusion2)', '?caps=versions,fusion,fusion2', FUSION_MODELS_V2, seenFusion, ['fusion-v2-head', 'fusion-v2-head-meta']);
+await checkFusionBundle('Slot 1 fusion v1 (compat)', '?caps=versions,fusion', FUSION_MODELS, seenFusion, ['fusion-head', 'fusion-head-meta']);
 {
   let present = 0;
   let valid = 0;

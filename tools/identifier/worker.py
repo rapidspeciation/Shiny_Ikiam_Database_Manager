@@ -53,8 +53,10 @@ It reads the feature the photo already has. Without the folder, answers carry no
 """
 
 import argparse
+import collections
 import gc
 import hashlib
+import io
 import json
 import math
 import os
@@ -89,10 +91,13 @@ RAW_TOP_N = 64
 FUSION_HEAD_FILE = "head_slot1_3bb_dist_rel_7d54b54f.pt"
 FUSION_HEAD_SHA256 = "7d54b54f9853c9b6bd41df66138f3695190c3f47fe52880c03a031801712b6d1"
 FUSION_SCHEMA = "slot1_3bb_decoupled_release_bundle/1"
+W1C_ATTN_ONNX = os.path.join("onnx", "w1c_pre384_attn_fp32.onnx")
+W1C_ATTN_SHA256 = "d6ede58be6f823cc617fddf6bea1a2b3351296fe2959f11f67438675241c7c45"
 W1C_ONNX = os.path.join("onnx", "w1c_pre384_fp32.onnx")
 W1C_SHA256 = "baddedde2f528b39f6f2a643c2630cb7f325101e9e12b4b2df66104cb1ce1366"
 W1D_ONNX = os.path.join("onnx", "w1d_pre384_fp32.onnx")
 W1D_SHA256 = "6e5174daddfca36843fcbf9db52ce593469454ffc24ae946c38c12d41358aa27"
+ATTN_RECROP_KILL_SWITCH = frozenset({"0", "false", "off", "no"})
 DETECTOR = "wing_seg_s2"  # 5 Nov 2026: V5N retrained on mined photos (WingsClassificator wingseg_next_20261103 step 2/2c); v6_feature.py knows its SHA
 MEAN = (0.48145466, 0.4578275, 0.40821073)
 STD = (0.26862954, 0.26130258, 0.27577711)
@@ -216,12 +221,173 @@ def _sha256_file(path):
     return h.hexdigest()
 
 
+def is_attn_recrop_enabled(env=None):
+    """Return False when ATTN_RECROP kill-switch env var is '0', 'false', 'off', or 'no' (case-insensitive)."""
+    src = os.environ if env is None else env
+    raw = src.get("ATTN_RECROP")
+    if raw is None:
+        return True
+    return str(raw).strip().lower() not in ATTN_RECROP_KILL_SWITCH
+
+
+def _select_w1c_asset(root):
+    """Prefer verified w1c_pre384_attn_fp32.onnx when ATTN_RECROP is enabled and present;
+    fall back cleanly to legacy w1c_pre384_fp32.onnx when ATTN_RECROP is off, when the
+    attention file is absent, or when its SHA-256 differs/cannot be read and valid legacy weights exist."""
+    attn_path = os.path.join(root, W1C_ATTN_ONNX)
+    legacy_path = os.path.join(root, W1C_ONNX)
+    if not is_attn_recrop_enabled() and os.path.exists(legacy_path):
+        return legacy_path, W1C_SHA256
+    if os.path.exists(attn_path):
+        try:
+            attn_sha = _sha256_file(attn_path)
+        except OSError as e:
+            if os.path.exists(legacy_path):
+                print(
+                    f"Slot 1 fusion: {os.path.basename(attn_path)} unreadable ({type(e).__name__}: {e}); falling back to {os.path.basename(legacy_path)}",
+                    file=sys.stderr,
+                )
+                return legacy_path, W1C_SHA256
+            raise
+        if attn_sha == W1C_ATTN_SHA256:
+            return attn_path, W1C_ATTN_SHA256
+        if os.path.exists(legacy_path):
+            print(
+                f"Slot 1 fusion: {os.path.basename(attn_path)} SHA-256 differs; falling back to {os.path.basename(legacy_path)}",
+                file=sys.stderr,
+            )
+            return legacy_path, W1C_SHA256
+        return attn_path, W1C_ATTN_SHA256
+    return legacy_path, W1C_SHA256
+
+
+def _session_output_names(sess):
+    if sess is None or not hasattr(sess, "get_outputs"):
+        return ()
+    try:
+        return tuple(o.name for o in sess.get_outputs())
+    except Exception:
+        return ()
+
+
+def _largest_component_containing_peak(mask, sal, np):
+    h, w = mask.shape
+    masked_sal = np.where(mask, sal, -1.0)
+    flat_peak = int(np.argmax(masked_sal))
+    pr, pc = divmod(flat_peak, w)
+    if not mask[pr, pc]:
+        return mask
+    comp = np.zeros_like(mask, dtype=bool)
+    q = collections.deque([(pr, pc)])
+    comp[pr, pc] = True
+    while q:
+        r, c = q.popleft()
+        for dr in (-1, 0, 1):
+            for dc in (-1, 0, 1):
+                if dr == 0 and dc == 0:
+                    continue
+                nr, nc = r + dr, c + dc
+                if 0 <= nr < h and 0 <= nc < w and mask[nr, nc] and not comp[nr, nc]:
+                    comp[nr, nc] = True
+                    q.append((nr, nc))
+    return comp
+
+
+def attn_map_to_recrop_bbox(
+    sal_map,
+    w,
+    h,
+    mass_frac=0.55,
+    margin_frac=0.15,
+    min_box_frac=0.35,
+    np_mod=None,
+):
+    """Slot 1 M3 (F3a replace) saliency map -> pixel crop box (ix0, iy0, ix1, iy1) in EXIF-oriented image."""
+    if np_mod is None:
+        import numpy as np_mod
+    np = np_mod
+    if w <= 0 or h <= 0:
+        return (0, 0, max(0, w), max(0, h))
+    sal_arr = np.asarray(sal_map, dtype=np.float64)
+    grid_n = int(sal_arr.shape[0])
+    if grid_n <= 0:
+        return (0, 0, w, h)
+    edge = max(w, h)
+    ox = (edge - w) / 2.0
+    oy = (edge - h) / 2.0
+    u0, u1 = ox / edge, (ox + w) / edge
+    v0, v1 = oy / edge, (oy + h) / edge
+    gx = (np.arange(grid_n, dtype=np.float64) + 0.5) / grid_n
+    gy = (np.arange(grid_n, dtype=np.float64) + 0.5) / grid_n
+    valid_x = (gx >= u0) & (gx <= u1)
+    valid_y = (gy >= v0) & (gy <= v1)
+    if not valid_x.any():
+        valid_x[:] = True
+    if not valid_y.any():
+        valid_y[:] = True
+    valid_mask = np.outer(valid_y, valid_x)
+    sal = np.where(valid_mask, sal_arr, 0.0)
+    tot = float(sal.sum())
+    if not math.isfinite(tot) or tot <= 1e-12:
+        return (0, 0, w, h)
+    sal_norm = sal / tot
+    flat_vals = sal_norm[valid_mask]
+    order = np.argsort(-flat_vals)
+    csum = np.cumsum(flat_vals[order])
+    k_keep = max(1, min(int(np.searchsorted(csum, mass_frac)) + 1, len(flat_vals)))
+    thr = float(flat_vals[order[k_keep - 1]])
+    active = valid_mask & (sal_norm >= thr)
+    comp = _largest_component_containing_peak(active, sal_norm, np)
+    ys_i, xs_i = np.nonzero(comp)
+    if len(ys_i) == 0:
+        return (0, 0, w, h)
+    sq_x0, sq_x1 = float(xs_i.min()) / grid_n, float(xs_i.max() + 1) / grid_n
+    sq_y0, sq_y1 = float(ys_i.min()) / grid_n, float(ys_i.max() + 1) / grid_n
+    px0, px1 = max(0.0, sq_x0 * edge - ox), min(float(w), sq_x1 * edge - ox)
+    py0, py1 = max(0.0, sq_y0 * edge - oy), min(float(h), sq_y1 * edge - oy)
+    bw, bh = max(1.0, px1 - px0), max(1.0, py1 - py0)
+    cx, cy = 0.5 * (px0 + px1), 0.5 * (py0 + py1)
+    bw_f = min(float(w), max(bw * (1.0 + 2.0 * margin_frac), min_box_frac * float(w)))
+    bh_f = min(float(h), max(bh * (1.0 + 2.0 * margin_frac), min_box_frac * float(h)))
+    fx0 = max(0.0, min(float(w) - bw_f, cx - 0.5 * bw_f))
+    fy0 = max(0.0, min(float(h) - bh_f, cy - 0.5 * bh_f))
+    fx1, fy1 = min(float(w), fx0 + bw_f), min(float(h), fy0 + bh_f)
+    ix0, iy0 = int(math.floor(fx0)), int(math.floor(fy0))
+    ix1 = min(w, max(ix0 + 1, int(math.ceil(fx1))))
+    iy1 = min(h, max(iy0 + 1, int(math.ceil(fy1))))
+    return (ix0, iy0, ix1, iy1)
+
+
+def _to_rgb_black_bg(im):
+    from PIL import Image
+
+    if im.mode == "RGB" and "transparency" not in im.info:
+        return im
+    has_alpha = im.mode in ("RGBA", "LA", "PA", "RGBa", "La") or "transparency" in im.info
+    if has_alpha:
+        bg = Image.new("RGBA", im.size, (0, 0, 0, 255))
+        return Image.alpha_composite(bg, im.convert("RGBA")).convert("RGB")
+    return im.convert("RGB")
+
+
+def letterbox_square_resize(img, size=224):
+    """Black-padded square letterbox + Pillow BICUBIC resize (matches arm_bench_v4.py & offlineId.ts pad=0)."""
+    from PIL import Image
+
+    w, h = img.size
+    edge = max(w, h)
+    canvas = Image.new("RGB", (edge, edge), (0, 0, 0))
+    canvas.paste(img, ((edge - w) // 2, (edge - h) // 2))
+    return canvas.resize((size, size), Image.BICUBIC)
+
+
 def _fusion_assets(root):
     """Paths to the three Slot 1 FP32 (.pt) fusion artifacts and which ones are present/missing."""
     assets = os.path.join(root, "app", "assets")
+    w1c_path, w1c_sha = _select_w1c_asset(root)
     items = (
         ("head", os.path.join(assets, FUSION_HEAD_FILE), FUSION_HEAD_SHA256),
-        ("w1c", os.path.join(root, W1C_ONNX), W1C_SHA256),
+        ("w1c", w1c_path, w1c_sha),
         ("w1d", os.path.join(root, W1D_ONNX), W1D_SHA256),
     )
     present = [name for name, path, _ in items if os.path.exists(path)]
@@ -231,10 +397,11 @@ def _fusion_assets(root):
 
 def _fusion_onnx_assets(root):
     """Paths to the four Slot 1 Option A ONNX INT8 fusion artifacts and which ones are present/missing."""
+    w1c_path, w1c_sha = _select_w1c_asset(root)
     items = (
         ("head_onnx", os.path.join(root, FUSION_ONNX_HEAD_FILE), FUSION_ONNX_HEAD_SHA256),
         ("head_meta", os.path.join(root, FUSION_ONNX_META_FILE), FUSION_ONNX_META_SHA256),
-        ("w1c", os.path.join(root, W1C_ONNX), W1C_SHA256),
+        ("w1c", w1c_path, w1c_sha),
         ("w1d", os.path.join(root, W1D_ONNX), W1D_SHA256),
     )
     present = [name for name, path, _ in items if os.path.exists(path)]
@@ -379,6 +546,8 @@ class Identifier:
         self.hp_w1d = None
         self.w1c_sess = None
         self.w1d_sess = None
+        self.w1c_has_attn = False
+        self.w1c_pre384_output = None
         self.blend_weights = (0.50, 0.25, 0.25)
         self.t_disp = 0.97
         self.beta_display_cal = None
@@ -557,6 +726,10 @@ class Identifier:
         self.std = np.array(STD, np.float32)[:, None, None]
         self.imn_mean = np.array(IMN_MEAN, np.float32)[:, None, None]
         self.imn_std = np.array(IMN_STD, np.float32)[:, None, None]
+        if self.w1c_sess is not None:
+            w1c_outs = _session_output_names(self.w1c_sess)
+            self.w1c_has_attn = "cls_attn_map" in w1c_outs
+            self.w1c_pre384_output = ["pre384"] if "pre384" in w1c_outs else None
         self.field_sex = load_field_sex(root)
         self.life_stage = load_life_stage(assets)
         self._immature_mod, self.immature_id = load_immature_id(root, ort, _make_ort_options(ort, 1))
@@ -569,8 +742,9 @@ class Identifier:
             elif onnx_present:
                 missing_note = f", onnx_missing={','.join(onnx_missing)}"
         imm_state = "on" if self.immature_id is not None else "off"
+        attn_state = "on" if (self.w1c_has_attn and is_attn_recrop_enabled()) else "off"
         print(
-            f"Identifier loaded: {self.head_id} (mode={'fusion' if self.fusion else 'legacy'}, backend={self.fusion_backend}, immature={imm_state}, allow_spinning=0{missing_note}, loadMs={self.load_ms}, rssMb={rss_mb()})",
+            f"Identifier loaded: {self.head_id} (mode={'fusion' if self.fusion else 'legacy'}, backend={self.fusion_backend}, immature={imm_state}, attn_recrop={attn_state}, allow_spinning=0{missing_note}, loadMs={self.load_ms}, rssMb={rss_mb()})",
             file=sys.stderr,
         )
 
@@ -593,12 +767,34 @@ class Identifier:
         np = self.np
         x01 = rgb_u8.astype(np.float32).transpose(2, 0, 1) / 255.0
         x224 = ((x01 - self.imn_mean) / self.imn_std)[None]
-        f_w1c = self.w1c_sess.run(None, {"pixel_values": x224})[0]
+        f_w1c = self.w1c_sess.run(getattr(self, "w1c_pre384_output", None), {"pixel_values": x224})[0]
         xt = self.torch.from_numpy(x01)[None]
         x208_01 = self.F.interpolate(xt, size=(208, 208), mode="bilinear", align_corners=False, antialias=False).numpy()[0]
         x208 = ((x208_01 - self.imn_mean) / self.imn_std)[None]
         f_w1d = self.w1d_sess.run(None, {"pixel_values": x208})[0]
         return f_w1c, f_w1d
+
+    def _run_f3a_recrop(self, raw):
+        """Slot 1 M3 (F3a replace, gamma=1.0): 336px w1c cls_attn_map -> saliency recrop -> 224px black letterbox + normalized EXIF wing_box."""
+        from PIL import Image, ImageOps
+
+        np = self.np
+        with Image.open(io.BytesIO(raw)) as im:
+            oriented = _to_rgb_black_bg(ImageOps.exif_transpose(im))
+        im336 = letterbox_square_resize(oriented, size=336)
+        x336 = ((np.asarray(im336, dtype=np.float32).transpose(2, 0, 1) / 255.0 - self.imn_mean) / self.imn_std)[None]
+        sal_map = self.w1c_sess.run(["cls_attn_map"], {"pixel_values": x336})[0][0]
+        w, h = oriented.size
+        recrop_box = attn_map_to_recrop_bbox(sal_map, w, h, np_mod=np)
+        ix0, iy0, ix1, iy1 = recrop_box
+        norm_box = [
+            round(ix0 / w, 4),
+            round(iy0 / h, 4),
+            round(ix1 / w, 4),
+            round(iy1 / h, 4),
+        ]
+        recrop_sq = letterbox_square_resize(oriented.crop(recrop_box), size=224)
+        return np.asarray(recrop_sq, dtype=np.uint8), norm_box
 
     def feature(self, raw, box=None, yolo=True):
         """The photo's normalised BioCLIP feature (or Slot 1 {bio, w1c, w1d} dict) and its crop's provenance."""
@@ -610,6 +806,20 @@ class Identifier:
         else:
             square, prov = self.v6.crop(raw)
         rgb_u8 = np.asarray(square.convert("RGB"), dtype=np.uint8)
+        geometry = prov.get("geometry") or {}
+        if (
+            box is None
+            and yolo
+            and geometry.get("status") == "centre_crop_fallback"
+            and getattr(self, "fusion", False)
+            and getattr(self, "w1c_has_attn", False)
+            and is_attn_recrop_enabled()
+        ):
+            try:
+                rgb_u8, recrop_box = self._run_f3a_recrop(raw)
+                prov = {**prov, "attn_recrop": True, "wing_box": recrop_box}
+            except Exception as e:
+                print(f"Slot 1 fusion: attn recrop failed ({type(e).__name__}: {e}); keeping centre crop", file=sys.stderr)
         x = ((rgb_u8.astype(np.float32).transpose(2, 0, 1) / 255.0 - self.mean) / self.std)[None]
         feat = self.encoder.run(None, {"pixel_values": x})[0]
         feat_bio = feat / np.linalg.norm(feat, axis=1, keepdims=True)
@@ -843,6 +1053,7 @@ class Identifier:
             "immature_id": immature_id,
             "head": getattr(self, "head_id", HEAD_FILE[:-3]),
             "crop": geometry.get("status"),
+            "attnRecrop": bool(prov.get("attn_recrop")),
             "wingBox": prov.get("wing_box"),
             "ms": round((time.perf_counter() - t0) * 1000),
             "rssMb": rss_mb(),
@@ -873,6 +1084,7 @@ class Identifier:
             "life_stage": life_stage,
             "immature_id": immature_id,
             "crop_status": geometry.get("status"),
+            "attn_recrop": bool(prov.get("attn_recrop")),
             "wing_box": prov.get("wing_box"),
             "boxes": prov.get("boxes") or [],
             "head": getattr(self, "head_id", HEAD_FILE[:-3]),
@@ -896,7 +1108,7 @@ class Identifier:
                 geometry = prov.get("geometry") or {}
                 out = self.tops(feat, side, ecuador)
                 out.pop("prior", None)
-                photos[key] = {**out, "crop": geometry.get("status"), "wingBox": prov.get("wing_box"), "ms": round((time.perf_counter() - t1) * 1000)}
+                photos[key] = {**out, "crop": geometry.get("status"), "attnRecrop": bool(prov.get("attn_recrop")), "wingBox": prov.get("wing_box"), "ms": round((time.perf_counter() - t1) * 1000)}
                 feats[key] = feat
                 # identical copies (same view and size, or the same bytes) count once in the mean
                 k1, k2 = p.get("dup") or key, hashlib.sha1(raw).hexdigest()

@@ -23,6 +23,7 @@ export interface ServerAnswer {
   /** Where the head records each listed species in Ecuador (null: not known on this server). */
   recorded?: Record<string, { East: boolean; West: boolean }> | null
   crop: string | null
+  attnRecrop?: boolean
   wingBox: [number, number, number, number] | null
   prior: string | null
   ms: number | null
@@ -109,18 +110,25 @@ export function jpegBase64(c: HTMLCanvasElement, quality = 0.9) {
  * The square shown as «your photo» beside the reference photos: the wings' box the server found (fractions of the
  * upright photo), padded to a square on the page's mat; the photo's centre when none was found.
  */
-export function squareCrop(c: HTMLCanvasElement, box: ServerAnswer['wingBox'], size = 224) {
+export function squareCrop(c: HTMLCanvasElement, box: ServerAnswer['wingBox'], size = 224, letterbox = false) {
   const [x0, y0, x1, y1] = box ?? [0, 0, 1, 1]
-  const w = (x1 - x0) * c.width
-  const h = (y1 - y0) * c.height
-  const side = box ? Math.max(w, h) : Math.min(c.width, c.height)
-  const cx = box ? (x0 * c.width + w / 2) : c.width / 2
-  const cy = box ? (y0 * c.height + h / 2) : c.height / 2
+  const w = Math.max(1, (x1 - x0) * c.width)
+  const h = Math.max(1, (y1 - y0) * c.height)
   const out = document.createElement('canvas')
   out.width = out.height = size
   const ctx = out.getContext('2d')!
   ctx.fillStyle = '#000'
   ctx.fillRect(0, 0, size, size)
+  if (letterbox) {
+    const scale = size / Math.max(w, h)
+    const dw = w * scale
+    const dh = h * scale
+    ctx.drawImage(c, x0 * c.width, y0 * c.height, w, h, (size - dw) / 2, (size - dh) / 2, dw, dh)
+    return out.toDataURL('image/jpeg', 0.85)
+  }
+  const side = box ? Math.max(w, h) : Math.min(c.width, c.height)
+  const cx = box ? (x0 * c.width + w / 2) : c.width / 2
+  const cy = box ? (y0 * c.height + h / 2) : c.height / 2
   ctx.drawImage(c, cx - side / 2, cy - side / 2, side, side, 0, 0, size, size)
   return out.toDataURL('image/jpeg', 0.85)
 }

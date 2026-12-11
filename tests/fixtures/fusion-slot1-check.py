@@ -515,7 +515,7 @@ if HAS_TORCH:
             assert m_partial.head_id == worker.HEAD_FILE[:-3]
             err_partial = buf_err.getvalue()
             assert "incomplete" in err_partial
-            assert "Identifier loaded: head_hier_6fa6ab78 (mode=legacy, backend=legacy, allow_spinning=0, fusion_missing=w1c,w1d," in err_partial, err_partial
+            assert "Identifier loaded: head_hier_6fa6ab78 (mode=legacy, backend=legacy, immature=off, attn_recrop=off, allow_spinning=0, fusion_missing=w1c,w1d," in err_partial, err_partial
 
             # (b2) All 3 fusion files absent -> clean silent fallback to legacy
             os.unlink(fus_path)

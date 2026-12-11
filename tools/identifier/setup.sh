@@ -33,12 +33,13 @@ check "$src/app/assets/wing_seg_s2.pt" 65704837040293197371b4e45c7504e9e014407c3
 check "$src/app/assets/wing_seg_s2.onnx" 32763314aa910988a50c80569b5803075aeae5544a4cdc7e20a6524f5ea9e836
 check "$src/$encoder" bf27f8e52aa74c295fb725b98fb6bd2fd467f7d4a9e1e2e7f04c610f1245cca1
 # Optional Slot 1 3-backbone fusion assets (FP32 .pt fallback + Option A ONNX INT8 head +
-# Apache-2.0 DINOv2-S w1c_pre384_fp32.onnx + Meta DINOv3-S w1d_pre384_fp32.onnx). Verify any present in $src
-# before linking/copying app/assets so bad source copies never reach $dest.
+# Apache-2.0 DINOv2-S w1c_pre384_attn_fp32.onnx / legacy w1c_pre384_fp32.onnx + Meta DINOv3-S w1d_pre384_fp32.onnx).
+# Verify any present in $src before linking/copying app/assets so bad source copies never reach $dest.
 fusion_pairs=(
   "app/assets/head_slot1_3bb_dist_rel_7d54b54f.pt:7d54b54f9853c9b6bd41df66138f3695190c3f47fe52880c03a031801712b6d1"
   "offline/head_slot1_v3_26_mmi.onnx:4c460b0ae0128763fe9841c331cc1185fee3047e302a2efb302fb6f5dfcb5a17"
   "offline/head_slot1_v3_26_int8.json:29da9c797eab7fe52a1c8a11140db876f42252f7e761bd7efb64e371e5b269b4"
+  "onnx/w1c_pre384_attn_fp32.onnx:d6ede58be6f823cc617fddf6bea1a2b3351296fe2959f11f67438675241c7c45"
   "onnx/w1c_pre384_fp32.onnx:baddedde2f528b39f6f2a643c2630cb7f325101e9e12b4b2df66104cb1ce1366"
   "onnx/w1d_pre384_fp32.onnx:6e5174daddfca36843fcbf9db52ce593469454ffc24ae946c38c12d41358aa27"
   "app/assets/lifestage_head.pt:ec5b19fd8723d4cded4406f6a732c6e970ede618913c71fa876a2c23c50d07c8"

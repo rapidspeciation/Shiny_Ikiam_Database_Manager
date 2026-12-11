@@ -50,6 +50,7 @@ test('tools/identifier/setup.sh passes bash -n, creates $dest/offline, and pins 
   assert.match(text, /head_slot1_3bb_dist_rel_7d54b54f\.pt:7d54b54f9853c9b6bd41df66138f3695190c3f47fe52880c03a031801712b6d1/);
   assert.match(text, /head_slot1_v3_26_mmi\.onnx:4c460b0ae0128763fe9841c331cc1185fee3047e302a2efb302fb6f5dfcb5a17/);
   assert.match(text, /head_slot1_v3_26_int8\.json:29da9c797eab7fe52a1c8a11140db876f42252f7e761bd7efb64e371e5b269b4/);
+  assert.match(text, /w1c_pre384_attn_fp32\.onnx:d6ede58be6f823cc617fddf6bea1a2b3351296fe2959f11f67438675241c7c45/);
   assert.match(text, /w1c_pre384_fp32\.onnx:baddedde2f528b39f6f2a643c2630cb7f325101e9e12b4b2df66104cb1ce1366/);
   assert.match(text, /w1d_pre384_fp32\.onnx:6e5174daddfca36843fcbf9db52ce593469454ffc24ae946c38c12d41358aa27/);
 });

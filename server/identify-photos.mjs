@@ -295,6 +295,7 @@ export async function identifyUpload({ identifier, body, scratch, sides = async 
         tribe: pairs(out.tribe),
         subfamily: pairs(out.subfamily),
         crop: typeof out.crop === 'string' ? out.crop : null,
+        ...(out.attnRecrop === true ? { attnRecrop: true } : {}),
         wingBox: Array.isArray(out.wingBox) && out.wingBox.length === 4 ? out.wingBox.map(Number) : null,
         prior: out.prior ?? null,
         ms: Number(out.ms) || null,

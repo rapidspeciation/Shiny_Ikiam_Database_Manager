@@ -34,8 +34,18 @@ export const PIPELINE_REVISION = 'slot1-option-a-20261204';
 export const BETA_METHOD = 'v3_11_beta_slot1';
 export const LIFESTAGE_VERSION = 'lifestage-cs6t-20261014';
 export const LIFESTAGE_SHA256 = 'ec5b19fd8723d4cded4406f6a732c6e970ede618913c71fa876a2c23c50d07c8';
+export const W1C_ATTN_FP32_BYTES = 87508340;
+export const W1C_ATTN_FP32_SHA256 = 'd6ede58be6f823cc617fddf6bea1a2b3351296fe2959f11f67438675241c7c45';
 export const IMMATURE_MODEL_VERSION = IMMATURE_VERSION;
 const IMMATURE_WORKER_MODELS = IMMATURE_MODELS.filter(m => m.role !== 'immature-lifestage');
+const ATTN_RECROP_KILL_SWITCH = new Set(['0', 'false', 'off', 'no']);
+
+/** Server kill-switch env var: ATTN_RECROP in {"0", "false", "off", "no"} (case-insensitive) disables fallback attention recrop. */
+export function isAttnRecropEnabled(env = process.env) {
+  const raw = env?.ATTN_RECROP;
+  if (raw === undefined || raw === null) return true;
+  return !ATTN_RECROP_KILL_SWITCH.has(String(raw).trim().toLowerCase());
+}
 
 const DEFAULT_MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MULTIPART_OVERHEAD_BYTES = 64 * 1024;
@@ -293,7 +303,13 @@ export function parsePredictRawMultipart(body, boundary, { maxFileBytes = DEFAUL
  */
 export function createMetadataReader(
   identifierDir,
-  { leafMergesPath = LEAF_MERGES_PATH, env = null, lifeStageSha256 = LIFESTAGE_SHA256 } = {},
+  {
+    leafMergesPath = LEAF_MERGES_PATH,
+    env = null,
+    lifeStageSha256 = LIFESTAGE_SHA256,
+    w1cAttnSha256 = W1C_ATTN_FP32_SHA256,
+    w1cAttnBytes = W1C_ATTN_FP32_BYTES,
+  } = {},
 ) {
   let memo = null;
   const fileStatId = p => {
@@ -308,25 +324,29 @@ export function createMetadataReader(
     if (!identifierDir) return null;
     const headMetaPath = join(identifierDir, 'offline', 'head_slot1_v3_26_int8.json');
     const headOnnxPath = join(identifierDir, 'offline', 'head_slot1_v3_26_mmi.onnx');
-    const w1cPath = join(identifierDir, 'onnx', 'w1c_pre384_fp32.onnx');
+    const w1cAttnPath = join(identifierDir, 'onnx', 'w1c_pre384_attn_fp32.onnx');
+    const w1cLegacyPath = join(identifierDir, 'onnx', 'w1c_pre384_fp32.onnx');
     const w1dPath = join(identifierDir, 'onnx', 'w1d_pre384_fp32.onnx');
     const wingSegPath = join(identifierDir, 'app', 'assets', 'wing_seg_s2.onnx');
     const lifeStagePath = join(identifierDir, 'app', 'assets', 'lifestage_head.pt');
     let metaStat;
     let onnxStat;
-    let w1cStat;
     let w1dStat;
     try {
       metaStat = statSync(headMetaPath, { bigint: true });
       onnxStat = statSync(headOnnxPath, { bigint: true });
-      w1cStat = statSync(w1cPath, { bigint: true });
       w1dStat = statSync(w1dPath, { bigint: true });
     } catch {
       return null;
     }
+    const w1cAttnStat = fileStatId(w1cAttnPath);
+    const w1cLegacyStat = fileStatId(w1cLegacyPath);
+    if (w1cAttnStat === '0' && w1cLegacyStat === '0') return null;
     const hasWingSeg = existsSync(wingSegPath);
     const lifeStageStat = fileStatId(lifeStagePath);
-    const immatureEnabled = isImmatureIdEnabled(env ?? process.env);
+    const curEnv = env ?? process.env;
+    const immatureEnabled = isImmatureIdEnabled(curEnv);
+    const attnRecropEnabled = isAttnRecropEnabled(curEnv);
     const immStats = IMMATURE_WORKER_MODELS.map(m => {
       try {
         const s = statSync(join(identifierDir, m.path), { bigint: true });
@@ -335,8 +355,20 @@ export function createMetadataReader(
         return '0';
       }
     });
-    const key = `${metaStat.dev}:${metaStat.ino}:${metaStat.size}:${metaStat.mtimeNs}:${metaStat.ctimeNs}|${onnxStat.dev}:${onnxStat.ino}:${onnxStat.size}:${onnxStat.mtimeNs}:${onnxStat.ctimeNs}|${w1cStat.size}:${w1dStat.size}|${hasWingSeg}|${lifeStageStat}|${lifeStageSha256}|${immatureEnabled}|${immStats.join(',')}`;
+    const key = `${metaStat.dev}:${metaStat.ino}:${metaStat.size}:${metaStat.mtimeNs}:${metaStat.ctimeNs}|${onnxStat.dev}:${onnxStat.ino}:${onnxStat.size}:${onnxStat.mtimeNs}:${onnxStat.ctimeNs}|${w1cAttnStat}|${w1cLegacyStat}|${w1dStat.size}|${hasWingSeg}|${lifeStageStat}|${lifeStageSha256}|${immatureEnabled}|${attnRecropEnabled}|${w1cAttnBytes}|${w1cAttnSha256}|${immStats.join(',')}`;
     if (memo?.key === key) return memo.value;
+    let hasAttnRecrop = false;
+    if (attnRecropEnabled && w1cAttnStat !== '0') {
+      try {
+        const s = statSync(w1cAttnPath);
+        if (s.isFile() && s.size === w1cAttnBytes) {
+          const got = createHash('sha256').update(readFileSync(w1cAttnPath)).digest('hex');
+          hasAttnRecrop = got === w1cAttnSha256;
+        }
+      } catch {
+        hasAttnRecrop = false;
+      }
+    }
     let hasLifeStage = false;
     if (lifeStageStat !== '0') {
       try {
@@ -422,6 +454,7 @@ export function createMetadataReader(
       life_stage_version: hasLifeStage ? LIFESTAGE_VERSION : null,
       immature_id: hasImmature,
       immature_model_version: hasImmature ? IMMATURE_MODEL_VERSION : null,
+      attn_recrop: hasAttnRecrop,
       no_detection_crop: 'centre_90_percent',
       pipeline_revision: PIPELINE_REVISION,
       head_sha256: meta.onnx_head_mmi_sha256 ?? null,
@@ -452,12 +485,14 @@ export function createPublicAiId({
   uploadTimeoutMs = UPLOAD_TIMEOUT_MS,
   metadataOverride = null,
   lifeStageSha256 = LIFESTAGE_SHA256,
+  w1cAttnSha256 = W1C_ATTN_FP32_SHA256,
+  w1cAttnBytes = W1C_ATTN_FP32_BYTES,
   now = () => Date.now(),
 } = {}) {
   const origins = normalizeAllowedOrigins(allowedOrigins);
   const predictLimiter = new AddressLimiter({ limit: perMinute, windowMs: 60_000, now });
   const statusLimiter = new AddressLimiter({ limit: statusPerMinute, windowMs: 60_000, now });
-  const readMetadata = metadataOverride ? () => metadataOverride : createMetadataReader(identifierDir, { lifeStageSha256 });
+  const readMetadata = metadataOverride ? () => metadataOverride : createMetadataReader(identifierDir, { lifeStageSha256, w1cAttnSha256, w1cAttnBytes });
 
   let closed = false;
   let inFlight = 0;
@@ -810,6 +845,7 @@ export function createPublicAiId({
             life_stage: out.life_stage ?? null,
             immature_id: isImmatureIdEnabled() ? immatureIdBlock(out.immature_id) : null,
             crop_status: out.crop_status ?? null,
+            ...(typeof out.attn_recrop === 'boolean' ? { attn_recrop: out.attn_recrop } : {}),
             wing_box: out.wing_box ?? null,
             boxes: Array.isArray(out.boxes) ? out.boxes : [],
             elapsed_seconds: Math.round((inferMs / 1000) * 100) / 100,

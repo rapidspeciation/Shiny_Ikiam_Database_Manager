@@ -596,16 +596,17 @@ function coeffs(inSize: number, outSize: number): { bounds: Int32Array; k: Int32
 const clip8 = (ss: number) => { const v = Math.floor(ss / (1 << PRECISION)); return v < 0 ? 0 : v > 255 ? 255 : v }
 
 /**
- * oriented_tight_crop.crop_and_letterbox: the box cut from the upright photo, centred on a grey (128) square,
- * resized to `size` with Pillow's BICUBIC (horizontal pass, then vertical, 8-bit between them). RGB bytes.
+ * oriented_tight_crop.crop_and_letterbox: the box cut from the upright photo, centred on a `pad` square
+ * (default grey 128; 0 for black attention recrop), resized to `size` with Pillow's BICUBIC (horizontal pass,
+ * then vertical, 8-bit between them). RGB bytes.
  */
-export function letterboxCrop(img: Rgba, box: [number, number, number, number], size = 224): Uint8Array {
+export function letterboxCrop(img: Rgba, box: [number, number, number, number], size = 224, pad = 128): Uint8Array {
   const cw = box[2] - box[0], ch = box[3] - box[1], edge = Math.max(cw, ch)
   const ox = Math.floor((edge - cw) / 2), oy = Math.floor((edge - ch) / 2)
-  // pixel of the square: grey outside the crop
+  // pixel of the square: `pad` outside the crop
   const px = (x: number, y: number, c: number) => {
     const sx = x - ox, sy = y - oy
-    if (sx < 0 || sy < 0 || sx >= cw || sy >= ch) return 128
+    if (sx < 0 || sy < 0 || sx >= cw || sy >= ch) return pad
     return img.data[((sy + box[1]) * img.width + sx + box[0]) * 4 + c]
   }
   if (edge === size) {
@@ -691,6 +692,156 @@ export const dinoW1cInput = (rgb: Uint8Array, size = 224): Float32Array => dinoI
 export const dinoW1dInput = (rgb: Uint8Array, size = 224, out = 208): Float32Array => dinoInput(rgb, out, size)
 
 /**
+ * Slot 1 M3 (F3a replace, gamma = 1.0): 336x336 black-padded square letterbox (Pillow BICUBIC) -> ImageNet CHW float32.
+ * Matches tools/identifier/worker.py _run_f3a_recrop bit-for-bit.
+ */
+export function attnRecropInput(img: Rgba, size = 336): Float32Array {
+  const opaque = compositeRgbaOnBlack(img)
+  const rgb = letterboxCrop(opaque, [0, 0, opaque.width, opaque.height], size, 0)
+  return dinoInput(rgb, size, size)
+}
+
+/**
+ * Slot 1 M3 (F3a replace, gamma = 1.0): crop `[ix0, iy0, ix1, iy1]` from EXIF-oriented image -> 224x224 black-padded
+ * square letterbox (Pillow BICUBIC) RGB bytes. Matches tools/identifier/worker.py letterbox_square_resize(crop, 224).
+ */
+export function attnRecropSquare(img: Rgba, box: [number, number, number, number], size = 224): Uint8Array {
+  const opaque = compositeRgbaOnBlack(img)
+  return letterboxCrop(opaque, box, size, 0)
+}
+
+/**
+ * Slot 1 M3 (F3a replace) saliency map -> pixel crop box `[ix0, iy0, ix1, iy1]` in EXIF-oriented image.
+ * Bit-for-bit parity with tools/identifier/worker.py attn_map_to_recrop_bbox & arm_bench_v4.py.
+ */
+export function attnMapToRecropBbox(
+  salMap: ArrayLike<number>,
+  gridN: number,
+  w: number,
+  h: number,
+  massFrac = 0.55,
+  marginFrac = 0.15,
+  minBoxFrac = 0.35,
+): [number, number, number, number] {
+  if (w <= 0 || h <= 0) return [0, 0, Math.max(0, w), Math.max(0, h)]
+  if (gridN <= 0 || salMap.length < gridN * gridN) return [0, 0, w, h]
+  const edge = Math.max(w, h)
+  const ox = (edge - w) / 2
+  const oy = (edge - h) / 2
+  const u0 = ox / edge, u1 = (ox + w) / edge
+  const v0 = oy / edge, v1 = (oy + h) / edge
+  const validX = new Uint8Array(gridN)
+  const validY = new Uint8Array(gridN)
+  let anyX = false, anyY = false
+  for (let i = 0; i < gridN; i++) {
+    const g = (i + 0.5) / gridN
+    if (g >= u0 && g <= u1) { validX[i] = 1; anyX = true }
+    if (g >= v0 && g <= v1) { validY[i] = 1; anyY = true }
+  }
+  if (!anyX) validX.fill(1)
+  if (!anyY) validY.fill(1)
+
+  const N = gridN * gridN
+  const validMask = new Uint8Array(N)
+  const sal = new Float64Array(N)
+  let tot = 0
+  let validCount = 0
+  for (let r = 0; r < gridN; r++) {
+    const vy = validY[r]
+    const off = r * gridN
+    for (let c = 0; c < gridN; c++) {
+      if (vy && validX[c]) {
+        validMask[off + c] = 1
+        const v = Number(salMap[off + c])
+        sal[off + c] = v
+        tot += v
+        validCount++
+      }
+    }
+  }
+  if (!Number.isFinite(tot) || tot <= 1e-12 || validCount === 0) return [0, 0, w, h]
+
+  const salNorm = new Float64Array(N)
+  const flatVals = new Float64Array(validCount)
+  let fi = 0
+  for (let i = 0; i < N; i++) {
+    if (validMask[i]) {
+      const sn = sal[i] / tot
+      salNorm[i] = sn
+      flatVals[fi++] = sn
+    }
+  }
+  flatVals.sort((a, b) => b - a)
+  let csum = 0
+  let idx = validCount
+  for (let i = 0; i < validCount; i++) {
+    csum += flatVals[i]
+    if (csum >= massFrac) { idx = i; break }
+  }
+  const kKeep = Math.max(1, Math.min(idx + 1, validCount))
+  const thr = flatVals[kKeep - 1]
+
+  const active = new Uint8Array(N)
+  let bestVal = -1
+  let peakIdx = 0
+  for (let i = 0; i < N; i++) {
+    if (validMask[i] && salNorm[i] >= thr) {
+      active[i] = 1
+      if (salNorm[i] > bestVal) {
+        bestVal = salNorm[i]
+        peakIdx = i
+      }
+    }
+  }
+  if (!active[peakIdx]) return [0, 0, w, h]
+
+  const comp = new Uint8Array(N)
+  const queue = new Int32Array(N)
+  let head = 0, tail = 0
+  comp[peakIdx] = 1
+  queue[tail++] = peakIdx
+  let minR = gridN, maxR = -1, minC = gridN, maxC = -1
+  while (head < tail) {
+    const cur = queue[head++]
+    const r = (cur / gridN) | 0
+    const c = cur - r * gridN
+    if (r < minR) minR = r
+    if (r > maxR) maxR = r
+    if (c < minC) minC = c
+    if (c > maxC) maxC = c
+    const r0 = r > 0 ? r - 1 : 0, r1 = r + 1 < gridN ? r + 1 : gridN - 1
+    const c0 = c > 0 ? c - 1 : 0, c1 = c + 1 < gridN ? c + 1 : gridN - 1
+    for (let nr = r0; nr <= r1; nr++) {
+      const rowOff = nr * gridN
+      for (let nc = c0; nc <= c1; nc++) {
+        const ni = rowOff + nc
+        if (active[ni] && !comp[ni]) {
+          comp[ni] = 1
+          queue[tail++] = ni
+        }
+      }
+    }
+  }
+  if (maxR < 0) return [0, 0, w, h]
+
+  const sqX0 = minC / gridN, sqX1 = (maxC + 1) / gridN
+  const sqY0 = minR / gridN, sqY1 = (maxR + 1) / gridN
+  const px0 = Math.max(0, sqX0 * edge - ox), px1 = Math.min(w, sqX1 * edge - ox)
+  const py0 = Math.max(0, sqY0 * edge - oy), py1 = Math.min(h, sqY1 * edge - oy)
+  const bw = Math.max(1, px1 - px0), bh = Math.max(1, py1 - py0)
+  const cx = 0.5 * (px0 + px1), cy = 0.5 * (py0 + py1)
+  const bwF = Math.min(w, Math.max(bw * (1 + 2 * marginFrac), minBoxFrac * w))
+  const bhF = Math.min(h, Math.max(bh * (1 + 2 * marginFrac), minBoxFrac * h))
+  const fx0 = Math.max(0, Math.min(w - bwF, cx - 0.5 * bwF))
+  const fy0 = Math.max(0, Math.min(h - bhF, cy - 0.5 * bhF))
+  const fx1 = Math.min(w, fx0 + bwF), fy1 = Math.min(h, fy0 + bhF)
+  const ix0 = Math.floor(fx0), iy0 = Math.floor(fy0)
+  const ix1 = Math.min(w, Math.max(ix0 + 1, Math.ceil(fx1)))
+  const iy1 = Math.min(h, Math.max(iy0 + 1, Math.ceil(fy1)))
+  return [ix0, iy0, ix1, iy1]
+}
+
+/**
  * torch F.interpolate(mode='bilinear', align_corners=False, antialias=False) of a CHW image: half-pixel centres,
  * the source position clamped at 0, the next pixel clamped at the edge, no filtering when shrinking.
  */
@@ -757,6 +908,7 @@ export type FileRole =
   | 'head-meta'
   | 'sex'
   | 'dino-w1c'
+  | 'dino-w1c-attn'
   | 'dino-w1d'
   | 'fusion-head'
   | 'fusion-head-meta'
@@ -781,43 +933,61 @@ export const FUSION_FULL_ROLES: FileRole[] = ['detector', 'encoder', ...FUSION_R
 export const FUSION_V2_ROLES: FileRole[] = ['dino-w1c', 'dino-w1d', 'fusion-v2-head-meta', 'fusion-v2-head']
 /** All 6 roles needed to run `full` with Slot 1 Option A (v2 INT8 ONNX head). */
 export const FUSION_V2_FULL_ROLES: FileRole[] = ['detector', 'encoder', ...FUSION_V2_ROLES]
+/** The 4 files for Slot 1 M3 (F3a replace fallback attention recrop; distinct `dino-w1c-attn` preserves legacy `dino-w1c` for rollback). */
+export const FUSION_V3_ROLES: FileRole[] = ['dino-w1c-attn', 'dino-w1d', 'fusion-v2-head-meta', 'fusion-v2-head']
+/** All 6 roles needed to run `full` with Slot 1 M3 (attention-capable w1c + Option A INT8 ONNX head). */
+export const FUSION_V3_FULL_ROLES: FileRole[] = ['detector', 'encoder', ...FUSION_V3_ROLES]
 /** The 5 optional ImmLep-v1 immature-stage (caterpillar & pupa) + life-stage router files (~2.0 MB total; runs ONLY with full BioCLIP encoder). */
 export const IMMATURE_ROLES: FileRole[] = ['immature-head', 'immature-hierarchy', 'immature-calibrator', 'immature-taxonomy', 'immature-lifestage']
-/** Union of legacy, fusion v1, fusion v2, and immature roles for `full` (used when removing `full`). */
-export const ALL_FULL_ROLES: FileRole[] = [...MODEL_ROLES.full, ...FUSION_ROLES, 'fusion-v2-head-meta', 'fusion-v2-head', ...IMMATURE_ROLES]
+/** Union of legacy, fusion v1, fusion v2, fusion v3 (M3), and immature roles for `full` (used when removing `full`). */
+export const ALL_FULL_ROLES: FileRole[] = [...MODEL_ROLES.full, ...FUSION_ROLES, 'dino-w1c-attn', 'fusion-v2-head-meta', 'fusion-v2-head', ...IMMATURE_ROLES]
 export const ENCODER_ROLE: Record<ModelKind, FileRole> = { full: 'encoder', small: 'student' }
 export const MODEL_LABEL: Record<ModelKind, string> = { full: 'modelo completo', small: 'modelo pequeño' }
 
+/** Whether a server/public listing offers all 4 Slot 1 M3 (v3 attention w1c + Option A ONNX head) fusion files. */
+export function hasFusionV3Listing(listed: readonly { role: string }[] | null | undefined): boolean {
+  return !!listed && FUSION_V3_ROLES.every(r => listed.some(f => f.role === r))
+}
 /** Whether a server/public listing offers all 4 Slot 1 Option A (v2 ONNX) fusion files. */
 export function hasFusionV2Listing(listed: readonly { role: string }[] | null | undefined): boolean {
   return !!listed && FUSION_V2_ROLES.every(r => listed.some(f => f.role === r))
 }
-/** Whether a server/public listing offers all 4 Slot 1 fusion files (Option A v2 or v1). */
+/** Whether a server/public listing offers all 4 Slot 1 fusion files (M3 v3, Option A v2, or v1). */
 export function hasFusionListing(listed: readonly { role: string }[] | null | undefined): boolean {
-  return hasFusionV2Listing(listed) || (!!listed && FUSION_ROLES.every(r => listed.some(f => f.role === r)))
+  return hasFusionV3Listing(listed) || hasFusionV2Listing(listed) || (!!listed && FUSION_ROLES.every(r => listed.some(f => f.role === r)))
 }
 /** Whether a server/public listing offers all 5 ImmLep-v1 immature files (head + metadata + life-stage router). */
 export function hasImmatureListing(listed: readonly { role: string }[] | null | undefined): boolean {
   return !!listed && IMMATURE_ROLES.every(r => listed.some(f => f.role === r))
 }
-/** The roles `full` targets against a given listing: Slot 1 Option A when offered, else Slot 1 v1, else legacy head_6fa6ab78, plus ImmLep-v1 when offered. */
+/** The roles `full` targets against a given listing: Slot 1 M3 when offered, else Option A, else Slot 1 v1, else legacy head_6fa6ab78, plus ImmLep-v1 when offered. */
 export function fullRolesFor(listed: readonly { role: string }[] | null | undefined): FileRole[] {
-  const base = hasFusionV2Listing(listed) ? FUSION_V2_FULL_ROLES : hasFusionListing(listed) ? FUSION_FULL_ROLES : MODEL_ROLES.full
+  const base = hasFusionV3Listing(listed)
+    ? FUSION_V3_FULL_ROLES
+    : hasFusionV2Listing(listed)
+      ? FUSION_V2_FULL_ROLES
+      : hasFusionListing(listed)
+        ? FUSION_FULL_ROLES
+        : MODEL_ROLES.full
   return hasImmatureListing(listed) ? [...base, ...IMMATURE_ROLES] : base
 }
 /** Whether the phone has the complete 5-file ImmLep-v1 immature bundle stored alongside the full BioCLIP encoder. */
 export function immatureStored(stored: Record<string, StoredFile> | null | undefined): boolean {
   return rolesStored(['encoder', ...IMMATURE_ROLES], stored ?? null)
 }
-/** Whether the phone has the complete 6-file Slot 1 Option A (v2 ONNX) bundle stored for `full`. */
-export function fullStoredFusionV2(stored: Record<string, StoredFile> | null | undefined): boolean {
-  return rolesStored(FUSION_V2_FULL_ROLES, stored ?? null)
+/** Whether the phone has the complete 6-file Slot 1 M3 (v3 attention w1c + Option A ONNX) bundle stored for `full`. */
+export function fullStoredFusionV3(stored: Record<string, StoredFile> | null | undefined): boolean {
+  return rolesStored(FUSION_V3_FULL_ROLES, stored ?? null)
 }
-/** Whether the phone has a complete 6-file Slot 1 fusion bundle (Option A v2 or v1) stored for `full`. */
+/** Whether the phone has the complete 6-file Slot 1 Option A (v2 ONNX, with legacy or attention w1c) bundle stored for `full`. */
+export function fullStoredFusionV2(stored: Record<string, StoredFile> | null | undefined): boolean {
+  return fullStoredFusionV3(stored) || rolesStored(FUSION_V2_FULL_ROLES, stored ?? null)
+}
+/** Whether the phone has a complete 6-file Slot 1 fusion bundle (M3 v3, Option A v2, or v1) stored for `full`. */
 export function fullStoredFusion(stored: Record<string, StoredFile> | null | undefined): boolean {
   return fullStoredFusionV2(stored) || rolesStored(FUSION_FULL_ROLES, stored ?? null)
 }
-/** Whether the phone can run `full` from stored files (Slot 1 Option A v2, Slot 1 v1, or legacy head_6fa6ab78). */
+/** Whether the phone can run `full` from stored files (Slot 1 M3 v3, Option A v2, Slot 1 v1, or legacy head_6fa6ab78). */
 export function fullStoredAny(stored: Record<string, StoredFile> | null | undefined): boolean {
   return fullStoredFusion(stored) || rolesStored(MODEL_ROLES.full, stored ?? null)
 }
@@ -829,6 +999,7 @@ export function roleOf(name: string, role?: string | null): FileRole {
   if (name.startsWith('student')) return 'student'
   if (name.startsWith('sex_')) return 'sex'
   if (name.startsWith('bioclip')) return 'encoder'
+  if (name.startsWith('w1c_pre384_attn')) return 'dino-w1c-attn'
   if (name.startsWith('w1c_')) return 'dino-w1c'
   if (name.startsWith('w1d_')) return 'dino-w1d'
   if (name.startsWith('head_slot1_v3_26')) return name.endsWith('.json') ? 'fusion-v2-head-meta' : 'fusion-v2-head'

@@ -41,24 +41,24 @@ export const SMALL_L1: PublicFile = { name: "student_L1_int8.onnx", role: "stude
   url: "https://huggingface.co/fr4nzzch/butterfly-id-small-onnx/resolve/748ceb56dfe2d7caf84f75bbb4b17ae0a986dbed/student_L1_int8.onnx",
   parts: ["d6bdc3e5f8721b6ff707b4f46625cc8d8c9af86c0df757f9b2619aed1cc2f5fb"] }
 
-// Slot 1 Option A 3-backbone offline fusion for «Más preciso» (Built with DINOv3; Meta DINOv3 License).
-// Matches server/offline-id.mjs FUSION_MODELS_V2 (version follows FUSION_V2_VERSION, not the publish receipt).
+// Slot 1 M3 3-backbone offline fusion for «Más preciso» (Built with DINOv3; Meta DINOv3 License).
+// Matches server/offline-id.mjs FUSION_MODELS_V3 (version follows FUSION_V3_VERSION, not the publish receipt).
 // Rollback: drop `...PUBLIC_FUSION_FILES` below to revert the public download offer (installed fusion stays active).
 export const PUBLIC_FUSION_FILES: PublicFile[] = [
-  { name: "w1c_pre384_fp16.onnx", role: "dino-w1c", bytes: 43438418, sha256: "7d0a9607a87a83806ef7b43b7e91869e59ce05be5937518c633801c94788beb8", version: "slot1-3bb-20261204",
-    url: "https://huggingface.co/fr4nzzch/butterfly-id-slot1-fusion-onnx/resolve/a33b02d114ddfd76969ba24a0b4bad91370f888f/w1c_pre384_fp16.onnx",
-    parts: ["340bda450efae2d57a59d7e36e2211703568db2e0d32aa2f08381159b39d8e46", "ae38dab85d9a944567e34c6b42d8680f71ce75299f14b33847574b12256c6a0c"] },
-  { name: "w1d_pre384_fp16.onnx", role: "dino-w1d", bytes: 45535968, sha256: "e556ca8cedda24c26696b02ec2e80024e9b13f743f151f682ed4e910dd3463b4", version: "slot1-3bb-20261204",
+  { name: "w1c_pre384_attn_fp16.onnx", role: "dino-w1c-attn", bytes: 43821633, sha256: "916216d7e1053dfb77f523a9b7bb587b9216dee3a8dac880d3e1d0904c4e77d1", version: "slot1-3bb-20261211",
+    url: "https://huggingface.co/fr4nzzch/butterfly-id-slot1-fusion-onnx/resolve/807f00aa25b06ce4e068b0aba5a45e5c53363d72/w1c_pre384_attn_fp16.onnx",
+    parts: ["f1ef04881de4fab3ced81fcde532b5e8e267b77f333e9ba8e602df322bb39176", "29d581dc57c138d85f8b716b2dd896b2814feb87f5503ed8548beac598c42983"] },
+  { name: "w1d_pre384_fp16.onnx", role: "dino-w1d", bytes: 45535968, sha256: "e556ca8cedda24c26696b02ec2e80024e9b13f743f151f682ed4e910dd3463b4", version: "slot1-3bb-20261211",
     url: "https://huggingface.co/fr4nzzch/butterfly-id-slot1-fusion-onnx/resolve/a33b02d114ddfd76969ba24a0b4bad91370f888f/w1d_pre384_fp16.onnx",
     parts: ["a7a2808a3025c7c432a68349c6b869306b1920f21b25413c55eafa01cd6359f8", "7bbb06a982284e03089787f9aa1eedf3b69ab8cec6133d1440c2b08d02bcac95"] },
-  { name: "head_slot1_v3_26_int8.json", role: "fusion-v2-head-meta", bytes: 851730, sha256: "29da9c797eab7fe52a1c8a11140db876f42252f7e761bd7efb64e371e5b269b4", version: "slot1-3bb-20261204",
+  { name: "head_slot1_v3_26_int8.json", role: "fusion-v2-head-meta", bytes: 851730, sha256: "29da9c797eab7fe52a1c8a11140db876f42252f7e761bd7efb64e371e5b269b4", version: "slot1-3bb-20261211",
     url: "https://huggingface.co/fr4nzzch/butterfly-id-slot1-fusion-onnx/resolve/a33b02d114ddfd76969ba24a0b4bad91370f888f/head_slot1_v3_26_int8.json",
     parts: ["29da9c797eab7fe52a1c8a11140db876f42252f7e761bd7efb64e371e5b269b4"],
     notes: {
-      es: "Fusión de 3 modelos con confianza calibrada (ECE limpio 1,23\u00a0%) y cabeza INT8 ONNX (−21,7\u00a0MB en zstd y 10,5× más rápida en WASM de 4 hilos frente a Slot 1 FP16).",
-      en: "3-backbone fusion with calibrated confidence (1.23\u00a0% clean ECE) and an INT8 ONNX head (−21.7\u00a0MB zstd and 10.5× faster in 4-thread WASM vs Slot 1 FP16).",
+      es: "Mejora fotos difíciles sin máscara de ala usando reencuadre por atención (sin cambios en fotos con máscara).",
+      en: "Improves hard photos without a wing mask using attention recrop (no change on masked photos).",
     } },
-  { name: "head_slot1_v3_26_mmi.onnx", role: "fusion-v2-head", bytes: 35059372, sha256: "4c460b0ae0128763fe9841c331cc1185fee3047e302a2efb302fb6f5dfcb5a17", version: "slot1-3bb-20261204",
+  { name: "head_slot1_v3_26_mmi.onnx", role: "fusion-v2-head", bytes: 35059372, sha256: "4c460b0ae0128763fe9841c331cc1185fee3047e302a2efb302fb6f5dfcb5a17", version: "slot1-3bb-20261211",
     url: "https://huggingface.co/fr4nzzch/butterfly-id-slot1-fusion-onnx/resolve/a33b02d114ddfd76969ba24a0b4bad91370f888f/head_slot1_v3_26_mmi.onnx",
     parts: ["9cd7a24b053a8a08555650d1d78def86d5685f5b586201c7928d9afe3aa3fecb", "7b47129aeb1ad6eaf429f85b31f6309883711c77a82b42e0cbbc529a2ebf2bba"] },
 ]

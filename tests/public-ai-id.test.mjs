@@ -20,9 +20,12 @@ import {
   DEFAULT_ALLOWED_ORIGINS,
   detectImageExt,
   IMMATURE_MODEL_VERSION,
+  isAttnRecropEnabled,
   LIFESTAGE_SHA256,
   normalizeAllowedOrigins,
   parsePredictRawMultipart,
+  W1C_ATTN_FP32_BYTES,
+  W1C_ATTN_FP32_SHA256,
 } from '../server/public-ai-id.mjs';
 import { immatureIdBlock } from '../server/identify-photos.mjs';
 import { IMMATURE_MODELS } from '../server/offline-id.mjs';
@@ -737,4 +740,57 @@ test('public-ai-id: /metadata advertises immature_id fail-closed (SHA-256 + kill
     null,
   );
   await app.publicAiId.idle();
+});
+
+test('public-ai-id: /metadata advertises attn_recrop fail-closed (SHA-256 + bytes + ATTN_RECROP kill-switch) and supports w1c_attn-only installs', t => {
+  assert.equal(W1C_ATTN_FP32_BYTES, 87508340);
+  assert.equal(W1C_ATTN_FP32_SHA256, 'd6ede58be6f823cc617fddf6bea1a2b3351296fe2959f11f67438675241c7c45');
+  assert.equal(isAttnRecropEnabled({}), true);
+  assert.equal(isAttnRecropEnabled({ ATTN_RECROP: '1' }), true);
+  for (const off of ['0', 'false', 'FALSE', 'no', 'off']) {
+    assert.equal(isAttnRecropEnabled({ ATTN_RECROP: off }), false);
+  }
+
+  const dir = mkdtempSync(join(tmpdir(), 'public-aiid-attn-meta-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  seedOptionAMetadata(dir, { withLifeStage: true });
+
+  // 1. Legacy w1c only -> attn_recrop: false
+  const readLegacy = createMetadataReader(dir, { env: {}, lifeStageSha256: FAKE_LIFESTAGE_SHA256 });
+  assert.equal(readLegacy().attn_recrop, false);
+
+  // 2. Valid w1c_pre384_attn_fp32.onnx -> attn_recrop: true
+  const attnBuf = Buffer.from('fake-w1c-attn-fp32-bytes');
+  const attnSha = createHash('sha256').update(attnBuf).digest('hex');
+  const attnPath = join(dir, 'onnx', 'w1c_pre384_attn_fp32.onnx');
+  writeFileSync(attnPath, attnBuf);
+  const readAttn = createMetadataReader(dir, {
+    env: {},
+    lifeStageSha256: FAKE_LIFESTAGE_SHA256,
+    w1cAttnSha256: attnSha,
+    w1cAttnBytes: attnBuf.length,
+  });
+  assert.equal(readAttn().attn_recrop, true);
+
+  // 3. Kill-switch ATTN_RECROP=0 -> attn_recrop: false
+  const readOff = createMetadataReader(dir, {
+    env: { ATTN_RECROP: '0' },
+    lifeStageSha256: FAKE_LIFESTAGE_SHA256,
+    w1cAttnSha256: attnSha,
+    w1cAttnBytes: attnBuf.length,
+  });
+  assert.equal(readOff().attn_recrop, false);
+
+  // 4. Same-size 1-byte tamper invalidates memo and reports attn_recrop: false fail-closed!
+  const badBuf = Buffer.from(attnBuf);
+  badBuf[0] ^= 0xff;
+  writeFileSync(`${attnPath}.tmp`, badBuf);
+  renameSync(`${attnPath}.tmp`, attnPath);
+  assert.equal(readAttn().attn_recrop, false);
+
+  // 5. Restore valid w1c_attn and remove legacy w1c_pre384_fp32.onnx -> /metadata still works with attn_recrop: true!
+  writeFileSync(`${attnPath}.ok`, attnBuf);
+  renameSync(`${attnPath}.ok`, attnPath);
+  rmSync(join(dir, 'onnx', 'w1c_pre384_fp32.onnx'));
+  assert.equal(readAttn().attn_recrop, true);
 });

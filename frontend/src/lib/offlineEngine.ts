@@ -12,6 +12,9 @@ import type * as Ort from 'onnxruntime-web'
 import {
   ALL_FULL_ROLES,
   applyP1aNms,
+  attnMapToRecropBbox,
+  attnRecropInput,
+  attnRecropSquare,
   center70EncoderInput,
   chooseModel,
   cropBox,
@@ -26,13 +29,17 @@ import {
   fullStoredAny,
   fullStoredFusion,
   fullStoredFusionV2,
+  fullStoredFusionV3,
   fuseBranchLogits,
   FUSION_FULL_ROLES,
   FUSION_ROLES,
   FUSION_V2_FULL_ROLES,
   FUSION_V2_ROLES,
+  FUSION_V3_FULL_ROLES,
+  FUSION_V3_ROLES,
   hasFusionListing,
   hasFusionV2Listing,
+  hasFusionV3Listing,
   hasImmatureListing,
   IMMATURE_ROLES,
   immatureStored,
@@ -124,12 +131,13 @@ export interface Stored { files: Record<string, StoredFile>; at: string }
 
 export const CACHE = 'ithomiini-prueba-offline'
 /**
- * The list this build asks for: the versioned one plus Slot 1 fusion and ImmLep-v1 immature support
- * (server/offline-id.mjs LIST_CAPS, LIST_CAPS_FUSION, LIST_CAPS_FUSION_V2, LIST_CAPS_IMMATURE). Servers and public HF
- * with Option A serve `head_slot1_v3_26_mmi.onnx` + `head_slot1_v3_26_int8.json` and optional `immature_v1/` files;
- * servers with v1 only fall back cleanly to FP16 `.bin`; non-fusion listings run legacy head_6fa6ab78.
+ * The list this build asks for: the versioned one plus Slot 1 fusion (v1, Option A, M3 attention recrop) and
+ * ImmLep-v1 immature support (server/offline-id.mjs LIST_CAPS, LIST_CAPS_FUSION, LIST_CAPS_FUSION_V2,
+ * LIST_CAPS_IMMATURE, LIST_CAPS_ATTN). Servers and public HF with M3 serve `w1c_pre384_attn_fp16.onnx` +
+ * `head_slot1_v3_26_mmi.onnx` + `head_slot1_v3_26_int8.json` and optional `immature_v1/` files; servers without
+ * `w1c_pre384_attn_fp16.onnx` fall back cleanly to Option A (`dino-w1c`), then v1 FP16 `.bin`, then legacy head_6fa6ab78.
  */
-export const LIST_PATH = 'models/list.json?caps=versions,fusion,fusion2,immature1'
+export const LIST_PATH = 'models/list.json?caps=versions,fusion,fusion2,immature1,attn1'
 export const PART = 32 * 1024 * 1024
 /**
  * A part comes in pieces of this size, each kept on the phone as it arrives (pieceKey), so a download cut off by a
@@ -193,6 +201,7 @@ export interface RunResult {
   head?: Head
   headFile?: string
   immatureId?: ImmatureIdResult | null
+  attnRecrop?: boolean
   square: Uint8Array
   status: 'success' | 'centre_crop_fallback' | string
   ms: number
@@ -329,18 +338,22 @@ export function createEngine(
     return { full: fullStoredAny(s?.files), small: rolesStored(MODEL_ROLES.small, s?.files ?? null) }
   }
 
-  /** Target roles for `kind` against `files` and `s` (preserves an already-installed Slot 1 fusion bundle on older/non-fusion listings). */
+  /** Target roles for `kind` against `files` and `s` (preserves an already-installed newer Slot 1 fusion bundle on older/non-fusion listings). */
   function targetRoles(kind: ModelKind, files: ModelFile[] | null, s: Stored | null): FileRole[] {
     if (kind === 'small') return MODEL_ROLES.small
-    const base = hasFusionV2Listing(files)
-      ? FUSION_V2_FULL_ROLES
-      : hasFusionListing(files)
-        ? fullStoredFusionV2(s?.files)
+    const base = hasFusionV3Listing(files)
+      ? FUSION_V3_FULL_ROLES
+      : hasFusionV2Listing(files)
+        ? fullStoredFusionV3(s?.files)
           ? (['detector', 'encoder'] as FileRole[])
-          : FUSION_FULL_ROLES
-        : fullStoredFusion(s?.files)
-          ? (['detector', 'encoder'] as FileRole[])
-          : MODEL_ROLES.full
+          : FUSION_V2_FULL_ROLES
+        : hasFusionListing(files)
+          ? fullStoredFusionV2(s?.files)
+            ? (['detector', 'encoder'] as FileRole[])
+            : FUSION_FULL_ROLES
+          : fullStoredFusion(s?.files)
+            ? (['detector', 'encoder'] as FileRole[])
+            : MODEL_ROLES.full
     return hasImmatureListing(files) ? [...base, ...IMMATURE_ROLES] : base
   }
 
@@ -351,10 +364,20 @@ export function createEngine(
     }, 0)
 
   function toDownload(kind: ModelKind, files: ModelFile[], s: Stored | null) {
-    if (kind === 'full' && fullStoredFusion(s?.files) && (!hasFusionListing(files) || (!hasFusionV2Listing(files) && fullStoredFusionV2(s?.files)))) {
+    if (
+      kind === 'full' &&
+      fullStoredFusion(s?.files) &&
+      (!hasFusionListing(files) ||
+        (!hasFusionV3Listing(files) && fullStoredFusionV3(s?.files)) ||
+        (!hasFusionV3Listing(files) && !hasFusionV2Listing(files) && fullStoredFusionV2(s?.files)))
+    ) {
       const sharedRoles: FileRole[] = hasImmatureListing(files) ? ['detector', 'encoder', ...IMMATURE_ROLES] : ['detector', 'encoder']
       const shared = roleSizes(sharedRoles, files, s)
-      const baseStored = fullStoredFusionV2(s?.files) ? FUSION_V2_FULL_ROLES : FUSION_FULL_ROLES
+      const baseStored = fullStoredFusionV3(s?.files)
+        ? FUSION_V3_FULL_ROLES
+        : fullStoredFusionV2(s?.files)
+          ? FUSION_V2_FULL_ROLES
+          : FUSION_FULL_ROLES
       const totalRoles = immatureStored(s?.files) ? [...baseStored, ...IMMATURE_ROLES] : baseStored
       return { plain: shared.plain, wire: shared.wire, total: storedBytesOf(s, totalRoles) }
     }
@@ -375,7 +398,34 @@ export function createEngine(
     if (which === 'full') {
       const hasImm = hasImmatureListing(files)
       const immExtra = immatureStored(s?.files) ? IMMATURE_ROLES : []
-      if (hasFusionV2Listing(files)) {
+      if (hasFusionV3Listing(files)) {
+        const target = hasImm ? [...FUSION_V3_FULL_ROLES, ...IMMATURE_ROLES] : FUSION_V3_FULL_ROLES
+        const res = offerFor(target, s?.files ?? null, files)
+        // A phone with Option A (v2), v1 fusion, or legacy «Más preciso» gets a seamless delta update (no BioCLIP/w1d/head re-download).
+        const state = res.state === 'missing' && fullStoredAny(s?.files) ? 'update' : res.state
+        const mainListed = files.find(f => f.role === 'fusion-v2-head-meta')
+        const haveMeta = s && (storedName(s.files, 'fusion-v2-head-meta') ?? storedName(s.files, 'fusion-head-meta'))
+        const sizes = roleSizes(target, files, s)
+        const fromBytes = fullStoredFusionV3(s?.files)
+          ? storedBytesOf(s, [...FUSION_V3_FULL_ROLES, ...immExtra])
+          : rolesStored(FUSION_V2_FULL_ROLES, s?.files ?? null)
+            ? storedBytesOf(s, [...FUSION_V2_FULL_ROLES, ...immExtra])
+            : rolesStored(FUSION_FULL_ROLES, s?.files ?? null)
+              ? storedBytesOf(s, [...FUSION_FULL_ROLES, ...immExtra])
+              : rolesStored(MODEL_ROLES.full, s?.files ?? null)
+                ? storedBytesOf(s, [...MODEL_ROLES.full, ...immExtra])
+                : null
+        return {
+          state,
+          ...sizes,
+          from: haveMeta ? (s.files[haveMeta].version ?? null) : null,
+          to: mainListed?.version ?? null,
+          fromBytes,
+          toBytes: sizes.total,
+          notes: mainListed?.notes ?? null,
+        }
+      }
+      if (hasFusionV2Listing(files) && !fullStoredFusionV3(s?.files)) {
         const target = hasImm ? [...FUSION_V2_FULL_ROLES, ...IMMATURE_ROLES] : FUSION_V2_FULL_ROLES
         const res = offerFor(target, s?.files ?? null, files)
         // A phone with v1 fusion, Option A without immature, or legacy «Más preciso» gets a seamless delta update (no BioCLIP/DINO re-download).
@@ -430,7 +480,11 @@ export function createEngine(
         const sizes = roleSizes(shared, files, s)
         const haveMeta = s && (storedName(s.files, 'fusion-v2-head-meta') ?? storedName(s.files, 'fusion-head-meta'))
         const ver = haveMeta ? (s.files[haveMeta].version ?? null) : null
-        const baseStored = fullStoredFusionV2(s?.files) ? FUSION_V2_FULL_ROLES : FUSION_FULL_ROLES
+        const baseStored = fullStoredFusionV3(s?.files)
+          ? FUSION_V3_FULL_ROLES
+          : fullStoredFusionV2(s?.files)
+            ? FUSION_V2_FULL_ROLES
+            : FUSION_FULL_ROLES
         const total = storedBytesOf(s, [...baseStored, ...immExtra])
         const state = res.state === 'none' ? 'current' : res.state === 'missing' ? 'update' : res.state
         return {
@@ -599,9 +653,10 @@ export function createEngine(
         delete encoders[k]
         delete encoderSize[k]
       }
-    if (roles.includes('dino-w1c')) {
+    if (roles.includes('dino-w1c') || roles.includes('dino-w1c-attn')) {
       retire(dinoW1c)
       dinoW1c = null
+      dinoW1cHasAttn = false
     }
     if (roles.includes('dino-w1d')) {
       retire(dinoW1d)
@@ -630,7 +685,7 @@ export function createEngine(
       fusionV2HeadLoaded = null
       fusionV2HeadFile = null
     }
-    if (roles.some(r => r === 'encoder' || r === 'head' || r === 'head-meta' || FUSION_ROLES.includes(r) || FUSION_V2_ROLES.includes(r))) {
+    if (roles.some(r => r === 'encoder' || r === 'head' || r === 'head-meta' || FUSION_ROLES.includes(r) || FUSION_V2_ROLES.includes(r) || FUSION_V3_ROLES.includes(r))) {
       fullLoadedFusion = null
     }
     if (roles.includes('sex')) {
@@ -993,6 +1048,7 @@ export function createEngine(
   const encoderSize: Partial<Record<ModelKind, number>> = {}
   /** Optional Slot 1 3-backbone fusion sessions (loaded only when `full` has the 4 fusion files stored). */
   let dinoW1c: Ort.InferenceSession | null = null
+  let dinoW1cHasAttn = false
   let dinoW1d: Ort.InferenceSession | null = null
   let fusionHeadSession: Ort.InferenceSession | null = null
   /** Optional ImmLep-v1 immature head session, metadata bundle, and FP16 life-stage router (loaded ONLY when full BioCLIP encoder + all 5 immature files are stored). */
@@ -1046,8 +1102,10 @@ export function createEngine(
     if (kind === 'full' && fullStoredFusion(s.files)) {
       if (!dinoW1c) {
         const t = performance.now()
-        let bytes: Uint8Array | null = await readModel(name('dino-w1c'))
+        const w1cFile = storedName(s.files, 'dino-w1c-attn') ?? name('dino-w1c')
+        let bytes: Uint8Array | null = await readModel(w1cFile)
         dinoW1c = await ort!.InferenceSession.create(bytes, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' })
+        dinoW1cHasAttn = dinoW1c.outputNames.includes('cls_attn_map')
         generation++
         bytes = null
         lastMs.w1c_load = Math.round(performance.now() - t)
@@ -1379,11 +1437,36 @@ export function createEngine(
     const encoder = encoders[kind]!, size = encoderSize[kind]!
     const useFusion = kind === 'full' && fullLoadedFusion === true && !!dinoW1c && !!dinoW1d
     const w1c = useFusion ? dinoW1c : null
+    const w1cHasAttn = useFusion && dinoW1cHasAttn
     const w1d = useFusion ? dinoW1d : null
     const runHead = useFusion ? activeFusionHead() : legacyHeadLoaded
     const runHeadFile = useFusion ? (fusionV2HeadLoaded ? fusionV2HeadFile : fusionV1HeadFile) : legacyHeadFile
     const runHeadSession = useFusion && runHead?.fusion?.onnx ? fusionHeadSession : null
-    const { square, status, img } = await cutWithImage(photo)
+    const { square: cutSquare, status, img } = await cutWithImage(photo)
+    let square = cutSquare
+    let attnRecrop = false
+    if (w1c && w1cHasAttn && status === 'centre_crop_fallback') {
+      let aOut: { data: unknown; dims: readonly number[]; dispose?: () => void } | undefined
+      try {
+        const aRes = await w1c.run(
+          { [w1c.inputNames[0]]: new ort!.Tensor('float32', attnRecropInput(img, 336), [1, 3, 336, 336]) },
+          ['cls_attn_map'],
+        )
+        aOut = aRes.cls_attn_map as typeof aOut
+        if (!aOut) throw new Error('missing cls_attn_map output')
+        const dims = aOut.dims
+        const gridN = dims[dims.length - 1]
+        const recropBox = attnMapToRecropBbox(aOut.data as Float32Array, gridN, img.width, img.height)
+        square = attnRecropSquare(img, recropBox, 224)
+        attnRecrop = true
+      } catch {
+        // Fail open to the detector's centre-90% square crop (e.g. low-RAM phone WASM allocation failure).
+        square = cutSquare
+        attnRecrop = false
+      } finally {
+        aOut?.dispose?.()
+      }
+    }
     const x =
       kind === 'small'
         ? new ort!.Tensor('float32', studentInput(square, 224, size), [1, 3, size, size])
@@ -1395,8 +1478,10 @@ export function createEngine(
     let fusionFeatures: FusionFeatures | undefined
     let mergedLeafP: Float64Array | undefined
     if (w1c && w1d && runHead) {
-      const cRes = await w1c.run({ [w1c.inputNames[0]]: new ort!.Tensor('float32', dinoW1cInput(square), [1, 3, 224, 224]) })
-      const cOut = cRes[w1c.outputNames[0]]
+      const w1cFeeds = { [w1c.inputNames[0]]: new ort!.Tensor('float32', dinoW1cInput(square), [1, 3, 224, 224]) }
+      const w1cHasPre384 = w1c.outputNames.includes('pre384')
+      const cRes = w1cHasPre384 ? await w1c.run(w1cFeeds, ['pre384']) : await w1c.run(w1cFeeds)
+      const cOut = cRes[w1cHasPre384 ? 'pre384' : w1c.outputNames[0]]
       const fW1c = Float32Array.from(cOut.data as Float32Array)
       ;(cOut as { dispose?: () => void }).dispose?.()
       const dRes = await w1d.run({ [w1d.inputNames[0]]: new ort!.Tensor('float32', dinoW1dInput(square), [1, 3, 208, 208]) })
@@ -1433,6 +1518,7 @@ export function createEngine(
       ...(runHead ? { head: runHead } : {}),
       ...(runHeadFile ? { headFile: runHeadFile } : {}),
       ...(immatureId !== undefined ? { immatureId } : {}),
+      ...(attnRecrop ? { attnRecrop: true } : {}),
       square,
       status,
       ms,
@@ -1514,7 +1600,7 @@ export function createEngine(
   }
 
   async function removeModel(kind: ModelKind) {
-    await cancel(kind === 'full' ? ['encoder', ...FUSION_ROLES, ...FUSION_V2_ROLES, ...IMMATURE_ROLES] : ['student'])
+    await cancel(kind === 'full' ? ['encoder', ...FUSION_ROLES, ...FUSION_V2_ROLES, ...FUSION_V3_ROLES, ...IMMATURE_ROLES] : ['student'])
     await markBegun(kind, false)
     const s = await stored()
     if (!s) return
@@ -1579,6 +1665,7 @@ export function createEngine(
       fusionHeadSession?.release().catch(() => {})
       immatureSession?.release().catch(() => {})
       dinoW1c = null
+      dinoW1cHasAttn = false
       dinoW1d = null
       fusionHeadSession = null
       immatureSession = null
@@ -1610,6 +1697,7 @@ export function createEngine(
     immatureSession?.release().catch(() => {})
     sexSession = null
     dinoW1c = null
+    dinoW1cHasAttn = false
     dinoW1d = null
     fusionHeadSession = null
     immatureSession = null

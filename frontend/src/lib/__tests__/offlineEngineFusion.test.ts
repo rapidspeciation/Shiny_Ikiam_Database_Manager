@@ -109,8 +109,8 @@ afterEach(() => {
 })
 
 describe('offlineEngine Slot 1 fusion lifecycle', () => {
-  it('requests caps=versions,fusion,fusion2,immature1, upgrades legacy More accurate by downloading ONLY the 4 delta files (not BioCLIP), retains legacy head for older tabs/saved results, and reuses the loaded BioCLIP session', async () => {
-    expect(LIST_PATH).toBe('models/list.json?caps=versions,fusion,fusion2,immature1')
+  it('requests caps=versions,fusion,fusion2,immature1,attn1, upgrades legacy More accurate by downloading ONLY the 4 delta files (not BioCLIP), retains legacy head for older tabs/saved results, and reuses the loaded BioCLIP session', async () => {
+    expect(LIST_PATH).toBe('models/list.json?caps=versions,fusion,fusion2,immature1,attn1')
     const store = memoryCaches()
     const legacyList = makeList(false)
     const fusionList = makeList(true)
@@ -584,5 +584,221 @@ describe('offlineEngine Slot 1 fusion lifecycle', () => {
     expect(out2.immatureId).toBeNull()
     expect(Array.from(out2.feature)).toEqual([10, 11])
     expect(out2.mergedLeafP?.length).toBe(2)
+  })
+
+  it('delta-upgrades Option A (v2) -> M3 (attn1) downloading ONLY w1c_pre384_attn_fp16.onnx, retains dino-w1c for rollback, runs cls_attn_map ONLY on centre_crop_fallback, and never nags to downgrade', async () => {
+    const store = memoryCaches()
+    const v1List = makeList(true)
+    const v2Meta: HeadMeta = {
+      schema: 'ithomiini-offline-fusion-head/2',
+      slot: 'slot1',
+      head_sha256: 'slot1test',
+      weights: 'head_slot1_v3_26_int8.bin',
+      onnx_head_mmi: 'head_slot1_v3_26_mmi.onnx',
+      v3_11_beta_display_cal: {
+        species_slot1_frozen: { a: 0.88064, b: 0.979115, c: 0.944051 },
+        genus_slot1_frozen: { a: 1.167092, b: 1.144634, c: 2.180142 },
+      },
+      rows: 2,
+      K: 1,
+      blend_mode: 'prob',
+      T_disp: 0.97,
+      branches: [
+        { name: 'bio', role: 'encoder', input_size: 224, norm: 'clip', l2_normalize_input: true, weight: 0.5, arch: 'res_adapter', dim: 2, bottleneck: 1, residual_scale: 0.2, s: 25, ln_eps: 1e-5, dtype: 'float16' },
+        { name: 'w1c', role: 'dino_w1c', input_size: 224, norm: 'imagenet', l2_normalize_input: false, weight: 0.25, arch: 'res_adapter', dim: 2, bottleneck: 1, residual_scale: 0.2, s: 25, ln_eps: 1e-5, dtype: 'float16' },
+        { name: 'w1d', role: 'dino_w1d', input_size: 208, norm: 'imagenet', l2_normalize_input: false, weight: 0.25, arch: 'res_adapter', dim: 2, bottleneck: 1, residual_scale: 0.2, s: 25, ln_eps: 1e-5, dtype: 'float16' },
+      ],
+      species: ['Sp a', 'Sp b'],
+      leaf2sp: [0, 1],
+      leaves: ['Sp a', 'Sp b'],
+      is_ssp: '00',
+      geo: null,
+      full_photo_overrides: [],
+    }
+    const v2MetaBytes = new TextEncoder().encode(JSON.stringify(v2Meta))
+    const v2OnnxBytes = new Uint8Array([50, 51, 52, 53, 54])
+    const w1cAttnBytes = new Uint8Array([60, 61, 62, 63, 64, 65, 66])
+    const allBytes: Record<string, Uint8Array> = {
+      ...BYTES,
+      'head_slot1_v3_26_int8.json': v2MetaBytes,
+      'head_slot1_v3_26_mmi.onnx': v2OnnxBytes,
+      'w1c_pre384_attn_fp16.onnx': w1cAttnBytes,
+    }
+    const v2List = [
+      ...makeList(false),
+      { ...v1List.find(f => f.role === 'dino-w1c')!, version: 'slot1-3bb-20261204' },
+      { ...v1List.find(f => f.role === 'dino-w1d')!, version: 'slot1-3bb-20261204' },
+      { name: 'head_slot1_v3_26_int8.json', role: 'fusion-v2-head-meta' as const, etag: '"fhm2"', bytes: v2MetaBytes.length, wire: 90, sha256: sha(v2MetaBytes), parts: [sha(v2MetaBytes)], version: 'slot1-3bb-20261204', notes: FUSION_NOTES },
+      { name: 'head_slot1_v3_26_mmi.onnx', role: 'fusion-v2-head' as const, etag: '"fhb2"', bytes: v2OnnxBytes.length, wire: 32, sha256: sha(v2OnnxBytes), parts: [sha(v2OnnxBytes)], version: 'slot1-3bb-20261204' },
+    ]
+    const v3Notes = { es: 'Reencuadre por atención.', en: 'Attention recrop.' }
+    const v3List = [
+      ...makeList(false),
+      { name: 'w1c_pre384_attn_fp16.onnx', role: 'dino-w1c-attn' as const, etag: '"w1ca"', bytes: w1cAttnBytes.length, wire: 6, sha256: sha(w1cAttnBytes), parts: [sha(w1cAttnBytes)], version: 'slot1-3bb-20261211' },
+      { ...v1List.find(f => f.role === 'dino-w1d')!, version: 'slot1-3bb-20261211' },
+      { name: 'head_slot1_v3_26_int8.json', role: 'fusion-v2-head-meta' as const, etag: '"fhm2"', bytes: v2MetaBytes.length, wire: 90, sha256: sha(v2MetaBytes), parts: [sha(v2MetaBytes)], version: 'slot1-3bb-20261211', notes: v3Notes },
+      { name: 'head_slot1_v3_26_mmi.onnx', role: 'fusion-v2-head' as const, etag: '"fhb2"', bytes: v2OnnxBytes.length, wire: 32, sha256: sha(v2OnnxBytes), parts: [sha(v2OnnxBytes)], version: 'slot1-3bb-20261211' },
+    ]
+
+    const fetchWith = (list: { name: string; etag: string }[]) => {
+      const asked: string[] = []
+      vi.stubGlobal('fetch', async (url: string) => {
+        const u = String(url)
+        asked.push(u)
+        if (u.includes('/ort/')) return new Response('')
+        if (u.includes('list.json')) return Response.json({ files: list, partBytes: 32 * 1024 * 1024 })
+        const f = list.find(x => u.includes(`/models/${x.name}?`))
+        if (!f) return new Response('', { status: 404 })
+        const b = allBytes[f.name]
+        return new Response(b.slice(), { status: 200, headers: { etag: `W/${f.etag.slice(0, -1)}-p0"`, 'x-part-bytes': String(b.length) } })
+      })
+      return asked
+    }
+
+    const W = 32, H = 24
+    const rgba = new Uint8ClampedArray(W * H * 4)
+    for (let i = 0; i < W * H; i++) { rgba[i * 4] = 200; rgba[i * 4 + 1] = 100; rgba[i * 4 + 2] = 50; rgba[i * 4 + 3] = 255 }
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:mock', revokeObjectURL: () => {} }))
+    vi.stubGlobal('Image', class { naturalWidth = W; naturalHeight = H; decoding = 'async'; src = ''; async decode() {} })
+    vi.stubGlobal('document', {
+      createElement: () => ({ width: 0, height: 0, getContext: () => ({ drawImage: () => {}, getImageData: () => ({ width: W, height: H, data: rgba }) }) }),
+    })
+
+    let detectHit = false
+    let failAttn = false
+    const createdByTag: number[] = []
+    const w1cRunCalls: { dims: number[]; fetches?: string[] }[] = []
+    let attnDisposed = 0
+    let pre384Disposed = 0
+    const runtime = async () => ({
+      env: { wasm: {}, logLevel: 'error' },
+      InferenceSession: {
+        create: async (b: Uint8Array) => {
+          createdByTag.push(b[0])
+          return {
+            inputNames: b[0] === 50 ? ['feat_bio', 'feat_w1c', 'feat_w1d'] : ['pixel_values'],
+            outputNames:
+              b[0] === 1
+                ? ['output0', 'output1']
+                : b[0] === 50
+                  ? ['logits_bio', 'logits_w1c', 'logits_w1d']
+                  : b[0] === 60
+                    ? ['pre384', 'cls_attn_map']
+                    : ['out'],
+            release: async () => {},
+            run: async (feeds: Record<string, { dims: number[] }>, fetches?: string[]) => {
+              if (b[0] === 1) {
+                const det = new Float32Array(38)
+                const proto = new Float32Array(32 * 160 * 160)
+                if (detectHit) {
+                  det[0] = 100; det[1] = 100; det[2] = 500; det[3] = 500; det[4] = 0.92; det[6] = 1
+                  proto.fill(1, 0, 160 * 160)
+                }
+                return {
+                  output0: { data: det, dims: [1, 1, 38], dispose: () => {} },
+                  output1: { data: proto, dims: [1, 32, 160, 160], dispose: () => {} },
+                }
+              }
+              if (b[0] === 60) {
+                w1cRunCalls.push({ dims: feeds.pixel_values.dims, fetches })
+                if (fetches?.includes('cls_attn_map')) {
+                  if (failAttn) throw new Error('simulated 336px WASM OOM')
+                  const sal = new Float32Array(24 * 24)
+                  sal[10 * 24 + 12] = 5
+                  sal[10 * 24 + 13] = 4
+                  return { cls_attn_map: { data: sal, dims: [1, 24, 24], dispose: () => attnDisposed++ } }
+                }
+                return { pre384: { data: new Float32Array([60, 61]), dims: [1, 2], dispose: () => pre384Disposed++ } }
+              }
+              if (b[0] === 50) {
+                return {
+                  logits_bio: { data: new Float32Array([3.0, 0.5]), dims: [1, 2], dispose: () => {} },
+                  logits_w1c: { data: new Float32Array([2.5, 0.4]), dims: [1, 2], dispose: () => {} },
+                  logits_w1d: { data: new Float32Array([2.8, 0.6]), dims: [1, 2], dispose: () => {} },
+                }
+              }
+              return { out: { data: new Float32Array([b[0], b[0] + 1]), dims: [1, 2], dispose: () => {} } }
+            },
+          }
+        },
+      },
+      Tensor: class { constructor(public type: string, public data: Float32Array, public dims: number[]) {} },
+    }) as never
+
+    // 1. Install V2 and load into memory
+    fetchWith(v2List)
+    const engine = createEngine(BASE, () => [], { signedIn: () => false, runtime })
+    await engine.download('full', v2List, () => {})
+    await engine.load('full')
+    expect(createdByTag).toEqual([1, 10, 30, 40, 50])
+
+    // 2. Upgrade to V3: ONLY w1c_pre384_attn_fp16.onnx is fetched; legacy dino-w1c stays stored for rollback!
+    const before = await engine.stored()
+    const off = engine.offer('full', v3List, before)
+    expect(off.state).toBe('update')
+    expect(off.from).toBe('slot1-3bb-20261204')
+    expect(off.to).toBe('slot1-3bb-20261211')
+    expect(off.plain).toBe(w1cAttnBytes.length)
+    expect(off.wire).toBe(6)
+    expect(off.notes).toEqual(v3Notes)
+
+    const asked = fetchWith(v3List)
+    await engine.download('full', v3List, () => {})
+    expect(asked.some(u => u.includes('w1c_pre384_attn_fp16.onnx'))).toBe(true)
+    expect(asked.some(u => u.includes('bioclip25h_visual_int8.onnx'))).toBe(false)
+    expect(asked.some(u => u.includes('w1d_pre384_fp16.onnx'))).toBe(false)
+    expect(asked.some(u => u.includes('head_slot1_v3_26_mmi.onnx'))).toBe(false)
+
+    const after = storedJson(store)
+    expect(after.files['w1c_pre384_attn_fp16.onnx']?.role).toBe('dino-w1c-attn')
+    expect(after.files['w1c_pre384_fp16.onnx']?.role).toBe('dino-w1c')
+    // Viewing an older V2 listing never nags to downgrade!
+    expect(engine.offer('full', v2List, after).state).toBe('current')
+    expect(engine.toDownload('full', v2List, after).plain).toBe(0)
+
+    const photo = { blob: new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])]), bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer, name: 'x.png', type: 'image/png', size: 4 }
+
+    // 3. On success crop: loads ONLY w1c_attn (reusing BioCLIP/w1d/head!) and runs ONLY ['pre384'] (0 cls_attn_map calls!)
+    detectHit = true
+    const outSucc = await engine.run(photo, 'full')
+    expect(createdByTag).toEqual([1, 10, 30, 40, 50, 60])
+    expect(outSucc.status).toBe('success')
+    expect(outSucc.attnRecrop).toBeUndefined()
+    expect(w1cRunCalls).toEqual([{ dims: [1, 3, 224, 224], fetches: ['pre384'] }])
+    expect(attnDisposed).toBe(0)
+    expect(pre384Disposed).toBe(1)
+
+    // 4. On centre_crop_fallback: fires 336px ['cls_attn_map'] -> 224px recrop -> single-pass ['pre384'], disposes both!
+    detectHit = false
+    w1cRunCalls.length = 0
+    const outFb = await engine.run(photo, 'full')
+    expect(outFb.status).toBe('centre_crop_fallback')
+    expect(outFb.attnRecrop).toBe(true)
+    expect(w1cRunCalls).toEqual([
+      { dims: [1, 3, 336, 336], fetches: ['cls_attn_map'] },
+      { dims: [1, 3, 224, 224], fetches: ['pre384'] },
+    ])
+    expect(attnDisposed).toBe(1)
+    expect(pre384Disposed).toBe(2)
+
+    // 4b. If the optional 336px cls_attn_map call rejects (e.g. low-RAM phone WASM error), fail open to cutSquare!
+    failAttn = true
+    w1cRunCalls.length = 0
+    const outFailOpen = await engine.run(photo, 'full')
+    failAttn = false
+    expect(outFailOpen.status).toBe('centre_crop_fallback')
+    expect(outFailOpen.attnRecrop).toBeUndefined()
+    expect(outFailOpen.mergedLeafP?.length).toBe(2)
+    expect(w1cRunCalls).toEqual([
+      { dims: [1, 3, 336, 336], fetches: ['cls_attn_map'] },
+      { dims: [1, 3, 224, 224], fetches: ['pre384'] },
+    ])
+    expect(pre384Disposed).toBe(3)
+
+    // 5. removeModel('full') removes BOTH dino-w1c-attn and retained dino-w1c!
+    await engine.removeModel('full')
+    const afterRemove = storedJson(store)
+    expect(afterRemove.files['w1c_pre384_attn_fp16.onnx']).toBeUndefined()
+    expect(afterRemove.files['w1c_pre384_fp16.onnx']).toBeUndefined()
   })
 })

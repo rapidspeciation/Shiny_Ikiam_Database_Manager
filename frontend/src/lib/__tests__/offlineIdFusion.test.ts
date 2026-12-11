@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   applyGeoPrior,
+  attnMapToRecropBbox,
+  attnRecropInput,
+  attnRecropSquare,
   dinoInput,
   dinoW1cInput,
   dinoW1dInput,
@@ -13,6 +16,7 @@ import {
   makeHead,
   parseBetaDisplayCal,
   resizeBilinear,
+  roleOf,
   SLOT1_BETA_DISPLAY_CAL,
   speciesTop,
   subspeciesBySpecies,
@@ -336,5 +340,39 @@ describe('Slot 1 offline fusion preprocessing and head math', () => {
     expect(dcWest!.species).toBeCloseTo(evalBetaDisplay(spWest[1], SLOT1_BETA_DISPLAY_CAL.species), 4)
     expect(dcEast!.method).toBe('v3_11_beta_slot1')
     expect(() => makeHead(metaV2, new ArrayBuffer(8))).toThrow(/ONNX/)
+  })
+
+  it('Slot 1 M3 attnMapToRecropBbox, black-pad attnRecropInput/Square, and dino-w1c-attn role detection', () => {
+    expect(roleOf('w1c_pre384_attn_fp16.onnx')).toBe('dino-w1c-attn')
+    expect(roleOf('w1c_pre384_fp16.onnx')).toBe('dino-w1c')
+
+    // Zero or NaN saliency map falls back cleanly to full image
+    expect(attnMapToRecropBbox(new Float32Array(24 * 24), 24, 800, 600)).toEqual([0, 0, 800, 600])
+    expect(attnMapToRecropBbox(new Float32Array(24 * 24).fill(Number.NaN), 24, 800, 600)).toEqual([0, 0, 800, 600])
+
+    // Two disconnected blobs: selects the 8-connected component containing the peak and enforces minBoxFrac=0.35
+    const sal = new Float32Array(24 * 24)
+    for (let r = 10; r < 12; r++) for (let c = 14; c < 16; c++) sal[r * 24 + c] = 10
+    sal[10 * 24 + 14] = 15
+    for (let r = 2; r < 4; r++) for (let c = 2; c < 4; c++) sal[r * 24 + c] = 8
+    const [ix0, iy0, ix1, iy1] = attnMapToRecropBbox(sal, 24, 1200, 800)
+    expect(ix0).toBeGreaterThanOrEqual(0)
+    expect(iy0).toBeGreaterThanOrEqual(0)
+    expect(ix1).toBeLessThanOrEqual(1200)
+    expect(iy1).toBeLessThanOrEqual(800)
+    expect(ix1 - ix0).toBeGreaterThanOrEqual(420)
+    expect(iy1 - iy0).toBeGreaterThanOrEqual(280)
+    expect(0.5 * (ix0 + ix1)).toBeGreaterThan(600)
+
+    // Black-padded letterbox at 336 and 224: top bar is (0, 0, 0) normalized by ImageNet mean/std
+    const w = 40, h = 20
+    const data = new Uint8ClampedArray(w * h * 4)
+    for (let i = 0; i < w * h; i++) { data[i * 4] = 200; data[i * 4 + 1] = 100; data[i * 4 + 2] = 50; data[i * 4 + 3] = 255 }
+    const x336 = attnRecropInput({ width: w, height: h, data }, 336)
+    expect(x336.length).toBe(3 * 336 * 336)
+    expect(x336[0]).toBeCloseTo((0 - 0.485) / 0.229, 5)
+    const sq224 = attnRecropSquare({ width: w, height: h, data }, [0, 0, w, h], 40)
+    expect(Array.from(sq224.slice(0, 3))).toEqual([0, 0, 0])
+    expect(Array.from(sq224.slice((20 * 40 + 20) * 3, (20 * 40 + 20) * 3 + 3))).toEqual([200, 100, 50])
   })
 })

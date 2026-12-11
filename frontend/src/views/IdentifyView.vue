@@ -51,7 +51,7 @@ import { phoneTiming, timed, timingLine, type PhoneTiming } from '../lib/identif
 import { parseCalibration, SEX_DEFAULT, SEX_FILE, sexApplies, sexShown, type SexCalibration, type SexModelInfo } from '../lib/sexModel'
 import { PUBLIC_FILES } from '../lib/publicModels'
 import { ITHOMIINI_GENERA } from '../lib/ithomiiniGenera'
-import { fullRolesFor, fullStoredAny, fullStoredFusion, fullStoredFusionV2, FUSION_FULL_ROLES, FUSION_V2_FULL_ROLES, isCurrent, MODEL_ROLES, rolesStored, storedName, type FileRole, type StoredFile } from '../lib/offlineId'
+import { fullRolesFor, fullStoredAny, fullStoredFusion, fullStoredFusionV2, fullStoredFusionV3, FUSION_FULL_ROLES, FUSION_V2_FULL_ROLES, FUSION_V3_FULL_ROLES, isCurrent, MODEL_ROLES, rolesStored, storedName, type FileRole, type StoredFile } from '../lib/offlineId'
 import { appRoot } from '../lib/appRoot'
 import { locale, t, tn } from '../lib/i18n'
 import { CACHE as OFFLINE_CACHE, chooseModel, createEngine, KINDS, type Listing, type ModelFile, type Offer } from '../lib/offlineEngine'
@@ -237,13 +237,15 @@ async function refresh() {
   for (const k of KINDS) sizes.value[k] = files.value ? engine.toDownload(k, files.value, s) : null
   stored.value.small = rolesStored(MODEL_ROLES.small, s?.files ?? null)
   stored.value.full = fullStoredAny(s?.files)
-  const fullStoredRoles = fullStoredFusionV2(s?.files)
-    ? FUSION_V2_FULL_ROLES
-    : fullStoredFusion(s?.files)
-      ? FUSION_FULL_ROLES
-      : rolesStored(MODEL_ROLES.full, s?.files ?? null)
-        ? MODEL_ROLES.full
-        : null
+  const fullStoredRoles = fullStoredFusionV3(s?.files)
+    ? FUSION_V3_FULL_ROLES
+    : fullStoredFusionV2(s?.files)
+      ? FUSION_V2_FULL_ROLES
+      : fullStoredFusion(s?.files)
+        ? FUSION_FULL_ROLES
+        : rolesStored(MODEL_ROLES.full, s?.files ?? null)
+          ? MODEL_ROLES.full
+          : null
   storedBytes.value = {
     small: s && stored.value.small ? bundleBytes(s.files, MODEL_ROLES.small) : null,
     full: s && fullStoredRoles ? bundleBytes(s.files, fullStoredRoles) : null,
@@ -586,7 +588,7 @@ async function identifyOnline(photo: Photo, known?: Known) {
       at,
       idVersion: activeHeadRelease(answeredHead ?? listedFusionHead.value ?? listedHead.value),
       source: 'online',
-      crop: squareCrop(canvas, out.wingBox),
+      crop: squareCrop(canvas, out.wingBox, 224, Boolean(out.attnRecrop)),
       status: out.crop ?? 'success',
       ms: Math.round(performance.now() - started),
       server: out,

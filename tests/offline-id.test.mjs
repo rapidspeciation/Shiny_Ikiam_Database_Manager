@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { request } from 'node:http';
 import { gunzipSync, zstdDecompressSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
-import { serveOfflineId, MODELS, FUSION_MODELS, FUSION_VERSION, FUSION_NOTES, FUSION_MODELS_V2, FUSION_V2_VERSION, FUSION_V2_NOTES, IMMATURE_MODELS, IMMATURE_VERSION, COMPAT_MODELS, PART_BYTES, SEX, SEX_B, SEX_MANIFEST, STUDENT, STUDENT_L1, STUDENT_MANIFEST, checkPhoneManifest, checkSexManifest, contentVersion, modelsWithoutParts, phoneModels, pickEncoding, precompressParts } from '../server/offline-id.mjs';
+import { serveOfflineId, MODELS, FUSION_MODELS, FUSION_VERSION, FUSION_NOTES, FUSION_MODELS_V2, FUSION_V2_VERSION, FUSION_V2_NOTES, FUSION_MODELS_V3, FUSION_V3_VERSION, FUSION_V3_NOTES, IMMATURE_MODELS, IMMATURE_VERSION, COMPAT_MODELS, PART_BYTES, SEX, SEX_B, SEX_MANIFEST, STUDENT, STUDENT_L1, STUDENT_MANIFEST, checkPhoneManifest, checkSexManifest, contentVersion, modelsWithoutParts, phoneModels, pickEncoding, precompressParts } from '../server/offline-id.mjs';
 
 const student = MODELS.find(m => m.role === 'student');
 const sex = MODELS.find(m => m.role === 'sex');
@@ -866,6 +866,104 @@ test('ImmLep-v1 (?caps=versions,fusion,fusion2,immature1): fail-closed 5-file bu
     IMMATURE_MODELS.forEach((m, i) => {
       m.bytes = origImm[i].bytes;
       m.sha256 = origImm[i].sha256;
+    });
+    server.close();
+    server.closeAllConnections();
+  }
+});
+
+test('Slot 1 M3 (?caps=versions,fusion,fusion2,immature1,attn1): serves dino-w1c-attn, preserves v2/v1 for older caps, fails closed to v2 on missing/tampered w1c_attn, precompresses zstd/gzip parts', async () => {
+  const { port, ident, server, signIn } = await setup();
+  const p = '/prueba-offline/models';
+  const origV1 = FUSION_MODELS.map(m => ({ bytes: m.bytes, sha256: m.sha256 }));
+  const origV2 = FUSION_MODELS_V2.map(m => ({ bytes: m.bytes, sha256: m.sha256 }));
+  const origV3 = FUSION_MODELS_V3.map(m => ({ bytes: m.bytes, sha256: m.sha256 }));
+  try {
+    signIn();
+    const writeModel = (m, seed) => {
+      const b = Buffer.alloc(1200 + seed * 89);
+      for (let i = 0; i < b.length; i++) b[i] = ((i * (seed + 9)) % 251) & 0x7f;
+      writeFileSync(join(ident, m.path), b);
+      m.bytes = b.length;
+      m.sha256 = sha256Of(b);
+    };
+    for (let i = 0; i < FUSION_MODELS.length; i++) writeModel(FUSION_MODELS[i], i + 1);
+    FUSION_MODELS_V2[0].bytes = FUSION_MODELS[0].bytes;
+    FUSION_MODELS_V2[0].sha256 = FUSION_MODELS[0].sha256;
+    FUSION_MODELS_V2[1].bytes = FUSION_MODELS[1].bytes;
+    FUSION_MODELS_V2[1].sha256 = FUSION_MODELS[1].sha256;
+    writeModel(FUSION_MODELS_V2[2], 10);
+    writeModel(FUSION_MODELS_V2[3], 11);
+    // V3 adds w1c_pre384_attn_fp16.onnx and shares w1d + v2 head/meta!
+    writeModel(FUSION_MODELS_V3[0], 20);
+    for (let i = 1; i < 4; i++) {
+      FUSION_MODELS_V3[i].bytes = FUSION_MODELS_V2[i].bytes;
+      FUSION_MODELS_V3[i].sha256 = FUSION_MODELS_V2[i].sha256;
+    }
+
+    // 1. Older tabs without attn1 keep receiving V2 (dino-w1c) and V1 unchanged!
+    const v2List = JSON.parse((await raw(port, `${p}/list.json?caps=versions,fusion,fusion2,immature1`)).body);
+    assert.equal(v2List.files.find(f => f.role === 'dino-w1c')?.name, 'w1c_pre384_fp16.onnx');
+    assert.equal(v2List.files.some(f => f.role === 'dino-w1c-attn'), false);
+    const v1List = JSON.parse((await raw(port, `${p}/list.json?caps=versions,fusion`)).body);
+    assert.equal(v1List.files.find(f => f.role === 'fusion-head')?.name, 'head_slot1_7d54b54f_fp16.bin');
+    assert.equal(v1List.files.some(f => f.role === 'dino-w1c-attn'), false);
+
+    // 2. M3 client (?caps=versions,fusion,fusion2,immature1,attn1) receives dino-w1c-attn + shared w1d + v2 head/meta!
+    const v3List = JSON.parse((await raw(port, `${p}/list.json?caps=versions,fusion,fusion2,immature1,attn1`, { 'accept-encoding': 'zstd' })).body);
+    assert.equal(v3List.files.length, MODELS.length + FUSION_MODELS_V3.length);
+    const w1cAttn = v3List.files.find(f => f.role === 'dino-w1c-attn');
+    const v3Meta = v3List.files.find(f => f.role === 'fusion-v2-head-meta');
+    assert.equal(w1cAttn.name, 'w1c_pre384_attn_fp16.onnx');
+    assert.equal(w1cAttn.version, FUSION_V3_VERSION);
+    assert.equal(v3List.files.some(f => f.role === 'dino-w1c'), false);
+    assert.deepEqual(v3Meta.notes, FUSION_V3_NOTES);
+
+    // 3. precompressParts covers w1c_pre384_attn_fp16.onnx and serves zstd while keeping w1c_pre384_fp16.onnx downloadable!
+    const without = await modelsWithoutParts(ident);
+    assert.ok(without.includes('w1c_pre384_attn_fp16.onnx'));
+    await precompressParts(ident, { stamp: '20261211T040000Z' });
+    assert.deepEqual(await modelsWithoutParts(ident), []);
+    const rAttn = await raw(port, `${p}/w1c_pre384_attn_fp16.onnx?part=0`, { 'accept-encoding': 'zstd' });
+    assert.equal(rAttn.status, 200);
+    assert.equal(rAttn.headers['content-encoding'], 'zstd');
+    assert.deepEqual(zstdDecompressSync(rAttn.body), readFileSync(join(ident, FUSION_MODELS_V3[0].path)));
+    assert.equal((await raw(port, `${p}/w1c_pre384_fp16.onnx?part=0`, { 'accept-encoding': 'zstd' })).status, 200);
+
+    // 4. Fail-closed: tampered w1c_pre384_attn_fp16.onnx falls back cleanly to V2 (dino-w1c) and returns 404 on w1c_attn download!
+    const attnPath = join(ident, FUSION_MODELS_V3[0].path);
+    const origAttn = readFileSync(attnPath);
+    const badAttn = Buffer.from(origAttn);
+    badAttn[0] ^= 0xff;
+    writeFileSync(attnPath + '.bad', badAttn);
+    renameSync(attnPath + '.bad', attnPath);
+    const fallbackTamper = JSON.parse((await raw(port, `${p}/list.json?caps=versions,fusion,fusion2,immature1,attn1`)).body);
+    assert.equal(fallbackTamper.files.find(f => f.role === 'dino-w1c')?.name, 'w1c_pre384_fp16.onnx');
+    assert.equal(fallbackTamper.files.some(f => f.role === 'dino-w1c-attn'), false);
+    assert.equal((await raw(port, `${p}/w1c_pre384_attn_fp16.onnx?part=0`)).status, 404);
+    assert.equal((await raw(port, `${p}/w1c_pre384_fp16.onnx?part=0`)).status, 200);
+
+    // 5. Missing w1c_pre384_attn_fp16.onnx also falls back cleanly to V2!
+    renameSync(attnPath, attnPath + '.away');
+    const fallbackAbsent = JSON.parse((await raw(port, `${p}/list.json?caps=versions,fusion,fusion2,immature1,attn1`)).body);
+    assert.equal(fallbackAbsent.files.find(f => f.role === 'dino-w1c')?.name, 'w1c_pre384_fp16.onnx');
+    assert.equal((await raw(port, `${p}/w1c_pre384_attn_fp16.onnx?part=0`)).status, 404);
+
+    // 6. checkPhoneManifest rejects colliding with w1c_pre384_attn_fp16.onnx.
+    const nb = Buffer.from('x');
+    assert.match(checkPhoneManifest({ ...newManifest(nb), file: 'w1c_pre384_attn_fp16.onnx' }).why ?? '', /identifier model/);
+  } finally {
+    FUSION_MODELS.forEach((m, i) => {
+      m.bytes = origV1[i].bytes;
+      m.sha256 = origV1[i].sha256;
+    });
+    FUSION_MODELS_V2.forEach((m, i) => {
+      m.bytes = origV2[i].bytes;
+      m.sha256 = origV2[i].sha256;
+    });
+    FUSION_MODELS_V3.forEach((m, i) => {
+      m.bytes = origV3[i].bytes;
+      m.sha256 = origV3[i].sha256;
     });
     server.close();
     server.closeAllConnections();
