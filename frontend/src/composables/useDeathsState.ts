@@ -1,9 +1,9 @@
-import { fieldScope } from '../lib/fieldDraft'
 import { computed, type Ref, type WritableComputedRef } from 'vue'
 import { todayIso } from '../lib/dates'
 import { CROSS_PURPOSE, type DeathChoice } from '../lib/deaths'
 import { addCards, cardsForIds, keepDefaults, readDefaults, type DeathCard, type KeptDefaults } from '../lib/deathsCart'
-import { persistentRef } from '../lib/persist'
+import { fieldScope } from '../lib/fieldDraft'
+import { defineScopedState, readStored as read, removeStored as drop, scopedDraftRef, writeStored as write } from './useCardDrafts'
 
 /**
  * What Muertes is recording, shared by its two modes (the cards and the
@@ -36,18 +36,6 @@ export interface DeathsState {
   cause: WritableComputedRef<string>
   preserved: WritableComputedRef<boolean>
 }
-
-const PREFIX = 'ithomiini:'
-const read = (storage: Storage, key: string): unknown => {
-  try {
-    const saved = storage.getItem(PREFIX + key)
-    return saved === null ? undefined : JSON.parse(saved)
-  } catch {
-    return undefined
-  }
-}
-const write = (storage: Storage, key: string, value: unknown) => storage.setItem(PREFIX + key, JSON.stringify(value))
-const drop = (storage: Storage, key: string) => storage.removeItem(PREFIX + key)
 
 /**
  * Moves what the two separate screens kept before (until 1 Oct 2026) into the
@@ -134,7 +122,7 @@ export function createDeathsState(): DeathsState {
   migrateDeathKeys()
   migrateGroupKeys()
   // The panel's values are kept as long as the tab; the date only the day it was chosen (then today's).
-  const kept = persistentRef<KeptDefaults>('deaths:defaults' + scope, { cause: '', preserved: false, note: '' })
+  const kept = scopedDraftRef<KeptDefaults>('deaths:defaults', { cause: '', preserved: false, note: '' }, { scoped: true })
   const defaults = computed<DeathChoice>({
     get: () => readDefaults(kept.value, todayIso()),
     set: v => (kept.value = keepDefaults(v, todayIso())),
@@ -146,9 +134,9 @@ export function createDeathsState(): DeathsState {
       write(sessionStorage, 'deaths:selection' + scope, [oldFocus])
     drop(sessionStorage, 'deaths:focus')
   }
-  const cards = persistentRef<DeathCard[]>('deaths:cards' + scope, [], { lasting: true })
-  const samples = persistentRef<DeathsState['samples']>('deaths:samples' + scope, {}, { lasting: true })
-  const suggested = persistentRef<DeathsState['suggested']>('deaths:suggested' + scope, {}, { lasting: true })
+  const cards = scopedDraftRef<DeathCard[]>('deaths:cards', [], { lasting: true, scoped: true })
+  const samples = scopedDraftRef<DeathsState['samples']>('deaths:samples', {}, { lasting: true, scoped: true })
+  const suggested = scopedDraftRef<DeathsState['suggested']>('deaths:suggested', {}, { lasting: true, scoped: true })
   const field = <F extends keyof DeathChoice>(key: F) =>
     computed<DeathChoice[F]>({
       get: () => defaults.value[key],
@@ -157,10 +145,10 @@ export function createDeathsState(): DeathsState {
   return {
     defaults,
     cards,
-    selected: persistentRef<string[]>('deaths:selection' + scope, []),
-    several: persistentRef('deaths:several-pick' + scope, false),
-    medium: persistentRef('deaths:medium' + scope, 'Flash frozen', { lasting: true }),
-    purpose: persistentRef('deaths:purpose' + scope, CROSS_PURPOSE),
+    selected: scopedDraftRef<string[]>('deaths:selection', [], { scoped: true }),
+    several: scopedDraftRef('deaths:several-pick', false, { scoped: true }),
+    medium: scopedDraftRef('deaths:medium', 'Flash frozen', { lasting: true, scoped: true }),
+    purpose: scopedDraftRef('deaths:purpose', CROSS_PURPOSE, { scoped: true }),
     samples: samples.value,
     suggested: suggested.value,
     picked: computed({
@@ -173,13 +161,5 @@ export function createDeathsState(): DeathsState {
   }
 }
 
-let shared: DeathsState | null = null
-let owner = ''
 /** The one state both Muertes modes read and write. */
-export function useDeathsState(): DeathsState {
-  if (owner !== fieldScope()) {
-    owner = fieldScope()
-    shared = null
-  }
-  return (shared ??= createDeathsState())
-}
+export const useDeathsState: () => DeathsState = defineScopedState(createDeathsState)

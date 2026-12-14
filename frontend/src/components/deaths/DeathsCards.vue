@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { specimen } from '../../lib/specimens'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -8,7 +8,6 @@ import {
   ChevronUp,
   Circle,
   Columns3,
-  History,
   ListChecks,
   Loader2,
   Plus,
@@ -17,20 +16,23 @@ import {
   StickyNote,
   X,
 } from 'lucide-vue-next'
-import DateField from '../DateField.vue'
-import EntryModeToggle from '../EntryModeToggle.vue'
-import RowDrawer from '../RowDrawer.vue'
+import CardModeHistoryBar from '../cards/CardModeHistoryBar.vue'
+import CardOverlays from '../cards/CardOverlays.vue'
+import MediumPicker from '../cards/MediumPicker.vue'
+import MissingIdFeedback from '../cards/MissingIdFeedback.vue'
+import QuickDatePicker from '../cards/QuickDatePicker.vue'
 import IdFilters from '../IdFilters.vue'
 import IdSuggestion from '../IdSuggestion.vue'
 import SexBadge from '../SexBadge.vue'
 import LifeBadge from './LifeBadge.vue'
 import DeathsRecorded, { type RecordedItem } from './DeathsRecorded.vue'
 import DeathsHighlights from './DeathsHighlights.vue'
-import TabHistory from '../history/TabHistory.vue'
 import UndoDialog from '../history/UndoDialog.vue'
+import { useCardDrafts } from '../../composables/useCardDrafts'
 import { useDeathsState } from '../../composables/useDeathsState'
 import type { EntryMode } from '../../composables/useEntryMode'
 import { useKeyboard, useMedia } from '../../composables/usePhone'
+import { parseBulkIdTokens, useSpecimenLookup } from '../../composables/useSpecimenLookup'
 import { useUndo } from '../../composables/useUndo'
 import { api } from '../../lib/api'
 import { isBlank } from '../../lib/cells'
@@ -45,17 +47,14 @@ import {
   WHOLE,
   bestRack,
   bodyReminder,
-  buildIndex,
   cardCells,
   causeForKey,
   causesByToday,
   diesBeforeEntry,
-  factsOf,
   hasGap,
   hasSampleIds,
   lackOf,
   lifeOf,
-  lookAlikes,
   noteCell,
   onlyWingClip,
   preservationGaps,
@@ -64,12 +63,9 @@ import {
   replaceCells,
   searchKey,
   suggest,
-  usedSamples,
   type ChoiceField,
   type DeathCell,
   type DeathChoice,
-  type Entry,
-  type Facts,
   type Lack,
   type PreservationGap,
   type RackSuggestion,
@@ -83,7 +79,6 @@ import {
   commonChoice,
   differing,
   focusAfterPick,
-  hasCard,
   namedIds,
   nextDefaults,
   readOrder,
@@ -99,12 +94,11 @@ import {
 } from '../../lib/deathsCart'
 import { isPattern, matchIds, type SexFilter } from '../../lib/idMatch'
 import { useLookAlikes } from '../../composables/useLookAlikes'
-import { idTokens, resolveIds } from '../../lib/ids'
 import { errorText, notify } from '../../lib/notice'
 import { persistentRef } from '../../lib/persist'
 import { verificationsFor } from '../../lib/verifications'
 import type { AlertsData, MissingSample } from '../../lib/review'
-import { fillIfBlank, initialsOf } from '../../lib/rows'
+import { fillIfBlank } from '../../lib/rows'
 import type { CellValue, Table, TableRow } from '../../lib/types'
 import { usePending, type SaveResult } from '../../stores/pending'
 import { useSession } from '../../stores/session'
@@ -157,14 +151,31 @@ const touch = useMedia('(pointer: coarse)')
 
 const { defaults, cards: scratch, selected, several, medium, purpose, samples, suggested } = useDeathsState()
 const query = ref('')
-const today = computed(() => isoToSerial(todayIso()))
+const {
+  today,
+  quickDates,
+  initials,
+  canEdit,
+  index,
+  byKey,
+  rowById,
+  usedSampleIds: used,
+  aliveSaved,
+  get,
+  isAlive,
+  factsFor,
+  idOf,
+  sameId,
+  line,
+  lookAlikesFor,
+  typedMissingFor,
+  resolveTokens,
+} = useSpecimenLookup(() => props.table, () => props.collectors, {
+  speciesOverride: row => specimen(row.id, null, true),
+})
 /** Who signs the notes added here ("1/10/26 FCH: …"), as in Clutches. */
-const initials = computed(() => initialsOf(session.user?.displayName || '', props.collectors, session.user?.username || ''))
 const notePrefix = computed(() => `${noteDay(today.value)} ${initials.value}:`)
-const canEdit = computed(() => session.canEdit)
 
-// --- The butterflies, indexed once per version of the sheet (13,500 rows: typing must stay instant).
-const index = computed(() => (props.table ? buildIndex(props.table.rows) : []))
 const repeated = computed(() => {
   const seen = new Set<string>()
   const duplicates = new Set<string>()
@@ -176,25 +187,16 @@ const repeated = computed(() => {
   }
   return duplicates
 })
-const byKey = computed(() => new Map(index.value.map(e => [e.key, e])))
-const known = computed(() => new Map(index.value.map(e => [e.key, e.id])))
-/** Rows alive in the sheet; a row with unsaved edits is asked again (its death may be pending). */
-const aliveSaved = computed(() => {
-  const out = new Set<string>()
-  for (const e of index.value) if (lifeOf(f => e.row.values[f] ?? null).state === 'alive') out.add(e.row.id)
-  return out
-})
-const get = (row: TableRow) => (field: string) => pending.value(row, field)
-const isAlive = (entry: Entry) =>
-  toRaw(pending.edits)[entry.row.id] ? lifeOf(get(entry.row)).state === 'alive' : aliveSaved.value.has(entry.row.id)
-const factsFor = (row: TableRow): Facts => {
-  const facts = factsOf(get(row), today.value)
-  return { ...facts, species: specimen(row.id, null, true) || facts.species }
-}
-const idOf = (row: TableRow) => String(row.values.Insectary_ID)
-const sameId = (a: string, b: string) => searchKey(a) === searchKey(b)
-const rowById = computed(() => new Map((props.table?.rows || []).map(r => [r.id, r])))
 const cellText = (v: CellValue) => (isBlank(v) ? '' : String(v))
+
+const cardDrafts = useCardDrafts<DeathCard>({
+  items: scratch,
+  selected,
+  panelKey: 'deaths:panel-open',
+  keyOf: c => c.id,
+  normalizeKey: searchKey,
+})
+const { panelOpen, cleared } = cardDrafts
 
 // --- «Seleccionadas»: each butterfly with its own death values
 /** The cards with their rows, newest first: the one just picked shows right under the search box. */
@@ -213,25 +215,19 @@ watch(
   () => props.ready && index.value.length > 0,
   loaded => {
     if (!loaded) return
-    const gone = scratch.value.filter(c => !byKey.value.has(searchKey(c.id))).map(c => c.id)
-    if (!gone.length) return
-    scratch.value = removeCards(scratch.value, gone)
-    notify(t('No encontrado: {ids}', { ids: gone.join(', ') }), 'info')
+    const gone = cardDrafts.pruneMissing(byKey.value).map(c => c.id)
+    if (gone.length) notify(t('No encontrado: {ids}', { ids: gone.join(', ') }), 'info')
   },
   { immediate: true },
 )
 
 /** The cards the panel shows (one, or several: a change goes to each), in the cards' order; none: the values for the next butterflies. */
-const selectedRows = computed(() => cardRows.value.filter(r => selected.value.some(id => sameId(id, idOf(r)))))
+const selectedRows = computed(() => cardRows.value.filter(r => cardDrafts.isSelected(idOf(r))))
 const selectedIds = computed(() => selectedRows.value.map(idOf))
 /** The one card open, when only one is. */
 const focusRow = computed(() => (selectedRows.value.length === 1 ? selectedRows.value[0] : null))
 const multi = computed(() => selectedRows.value.length > 1)
-const isSelected = (row: TableRow) => selected.value.some(id => sameId(id, idOf(row)))
-watch(scratch, list => {
-  const kept = selected.value.filter(id => hasCard(list, id))
-  if (kept.length !== selected.value.length) selected.value = kept
-})
+const isSelected = (row: TableRow) => cardDrafts.isSelected(idOf(row))
 /** A death of «Registradas hoy» open in the panel to correct it (its row id). */
 const editingId = ref<string | null>(null)
 const editingRow = computed(() => (editingId.value ? (rowById.value.get(editingId.value) ?? null) : null))
@@ -283,14 +279,10 @@ const suggestions = computed<Suggestion[]>(() => {
 })
 /** What was typed that is no ID, with IDs that look like it ("did you mean"). */
 const missing = ref<string[]>([])
-const typedMissing = computed(() => {
-  const q = searchKey(query.value)
-  if (q.length < 2 || suggestions.value.length || !props.ready) return null
-  return { typed: query.value.trim(), alike: lookAlikes(q, known.value) }
-})
-const missingAlike = computed(() => (missing.value.length ? lookAlikes(missing.value[0], known.value) : []))
+const typedMissing = computed(() => typedMissingFor(query.value, suggestions.value.length > 0, props.ready))
+const missingAlike = computed(() => (missing.value.length ? lookAlikesFor(missing.value[0]) : []))
 
-const isPicked = (id: string) => hasCard(scratch.value, id)
+const isPicked = (id: string) => cardDrafts.has(id)
 /**
  * IDs into «Seleccionadas», each with the panel's values; the panel then shows
  * the one picked alone (one at a time), else the values for the next ones.
@@ -319,8 +311,8 @@ function choose(id: string, add = false, tapped = false) {
 function enter() {
   const text = query.value.trim()
   if (!text) return
-  const tokens = idTokens(text)
-  if (tokens.length > 1 || tokens[0]?.includes('-')) return addTokens(tokens)
+  const bulk = parseBulkIdTokens(text)
+  if (bulk) return addTokens(bulk)
   const exact = byKey.value.get(searchKey(text))
   const top = suggestions.value[0]
   if (exact) choose(exact.id)
@@ -331,19 +323,16 @@ function enter() {
 }
 /** Several IDs or a range: all into «Seleccionadas». */
 function addTokens(tokens: string[]) {
-  const { found, missing: none } = resolveIds(
-    tokens,
-    index.value.map(e => e.id),
-  )
+  const { found, missing: none } = resolveTokens(tokens)
   pick(found)
   missing.value = none
   query.value = ''
 }
 function onPaste(event: ClipboardEvent) {
-  const tokens = idTokens(event.clipboardData?.getData('text') || '')
-  if (tokens.length > 1 || tokens[0]?.includes('-')) {
+  const bulk = parseBulkIdTokens(event.clipboardData?.getData('text') || '')
+  if (bulk) {
     event.preventDefault()
-    addTokens(tokens)
+    addTokens(bulk)
   }
 }
 /** A suggestion: Ctrl, Cmd or Shift adds it beside the others; so does a long press on a touch screen. */
@@ -384,17 +373,12 @@ function remove(id: string) {
   delete refusals.value[id]
 }
 /** «Vaciar»: every card out, to bring back with «Deshacer». */
-const cleared = ref<DeathCard[] | null>(null)
 function clearAll() {
-  cleared.value = scratch.value
-  scratch.value = []
-  selected.value = []
+  cardDrafts.clearAll()
   selecting.value = false
 }
 function undoClear() {
-  if (!cleared.value) return
-  scratch.value = addCards(cleared.value, scratch.value.map(c => c.id), defaults.value).cards
-  cleared.value = null
+  cardDrafts.undoClear((previous, current) => addCards(previous, current.map(c => c.id), defaults.value).cards)
 }
 /** «Seleccionar varias»: each ID tapped joins (or leaves) without opening it; the search is ready for the next. */
 function enterSeveral() {
@@ -505,10 +489,6 @@ const todayCauses = computed(() => {
 })
 /** The buttons: today's causes first, most first, with their count («Heat stroke ×5»); then the rest as before. Keys 1–9 pick them. */
 const causeButtons = computed(() => causesByToday(causes.value, todayCauses.value))
-const quickDates = computed(() => [
-  { iso: todayIso(), name: t('Hoy') },
-  { iso: serialToIso(today.value - 1), name: t('Ayer') },
-])
 /** A recorded death being corrected: its date and cause as the sheet has them, and a note to add. */
 const draft = ref<DeathChoice>({ date: '', cause: '', preserved: false, note: '' })
 /** The cards open: the values they share, and the fields where they differ («varios», shown empty). */
@@ -544,7 +524,6 @@ const spread = (field: ChoiceField) => (panelMode.value === 'defaults' && defaul
 function spreadField(field: ChoiceField) {
   scratch.value = applyToAll(scratch.value, field, defaults.value[field])
 }
-const mediums = ['Flash frozen', 'Ethanol', 'DMSO']
 /** A quick phrase goes after what is typed ("Head eaten; With fungi"): each card open, after its own note. */
 function addPhrase(p: string) {
   if (panelMode.value === 'card') scratch.value = addPhraseTo(scratch.value, selectedIds.value, p)
@@ -567,7 +546,6 @@ const panelSummary = computed(() => {
     .join(' · ')
 })
 /** On a phone the values for the next ones fold into one line («Cambiar»); a card or a death opened unfolds them. */
-const panelOpen = persistentRef('deaths:panel-open', false)
 const unfolded = computed(() => wide.value || panelOpen.value || panelMode.value !== 'defaults')
 const panel = ref<HTMLElement>()
 function revealPanel() {
@@ -667,8 +645,6 @@ watch([toPreserve, camRun, tubeRun], () => {
     }
   }
 })
-/** The CAMs and tubes already in the sheet: one typed again is flagged before recording (the server would refuse it). */
-const used = computed(() => usedSamples(index.value))
 /** What each butterfly being preserved still lacks (CAM, tube, a free slot), shown on its card and in the panel. */
 const gaps = computed(() => preservationGaps(toPreserve.value, pending.value, samples, used.value))
 const gapById = computed(() => new Map(gaps.value.map(g => [g.id, g])))
@@ -1202,15 +1178,6 @@ function nextBox(event: KeyboardEvent) {
   else (event.target as HTMLInputElement).blur()
 }
 
-/** Clutch and the day it entered the insectary, as one line under the species (the sex is a badge beside it). */
-const line = (f: Facts) =>
-  [
-    f.clutch && t('clutch {c}', { c: f.clutch }),
-    f.entered !== null &&
-      (f.wild ? t('Capturada {date}', { date: formatSerial(f.entered) }) : t('Emergió {date}', { date: formatSerial(f.entered) })),
-  ]
-    .filter(Boolean)
-    .join(' · ')
 const choice = (on: boolean) =>
   on ? 'border-brand bg-brand text-white' : 'border-stone-300 bg-surface text-stone-800 active:bg-stone-100'
 </script>
@@ -1269,17 +1236,8 @@ const choice = (on: boolean) =>
               </button>
             </div>
           </div>
-          <!-- Cards or the table: kept in this browser. -->
-          <EntryModeToggle v-model="mode" :compact="!roomy" class="h-13 shrink-0 short:h-11 *:min-w-11" />
-          <!-- Today's saves of Muertes, to see and undo an accident. -->
-          <button
-            class="flex h-13 min-w-11 shrink-0 items-center justify-center gap-1 rounded-md border border-stone-300 bg-surface px-2 text-sm text-stone-700 active:bg-stone-100 short:h-11"
-            :aria-label="$t('Historial de Muertes')"
-            :title="$t('Historial de Muertes')"
-            @click="showHistory = true"
-          >
-            <History :size="18" /> <span v-if="roomy">{{ $t('Historial') }}</span>
-          </button>
+          <!-- Cards or the table, and today's saves of Muertes to undo an accident. -->
+          <CardModeHistoryBar v-model="mode" :roomy="roomy" :history-title="$t('Historial de Muertes')" @history="showHistory = true" />
         </div>
         <!-- Keep filters mounted on blur so the intended tap stays over the same row. -->
         <IdFilters
@@ -1323,23 +1281,13 @@ const choice = (on: boolean) =>
           </li>
         </ul>
         <p v-if="!ready" class="mt-1.5 text-sm text-stone-500">{{ $t('Cargando {sheet}…', { sheet: MODULE }) }}</p>
-        <div v-else-if="typedMissing || missing.length" class="mt-1.5 text-sm">
-          <p class="text-red-700">
-            {{ $t('No encontrado: {ids}', { ids: typedMissing ? typedMissing.typed.toUpperCase() : missing.join(', ') }) }}
-          </p>
-          <div v-if="(typedMissing ? typedMissing.alike : missingAlike).length" class="mt-1 flex flex-wrap items-center gap-2">
-            <span class="text-stone-600">{{ $t('¿Quisiste decir?') }}</span>
-            <button
-              v-for="id in typedMissing ? typedMissing.alike : missingAlike"
-              :key="id"
-              class="h-11 rounded-lg border border-brand-600 bg-surface px-4 font-semibold text-brand-800"
-              @mousedown.prevent
-              @click="choose(id)"
-            >
-              {{ id }}
-            </button>
-          </div>
-        </div>
+        <MissingIdFeedback
+          v-else-if="typedMissing || missing.length"
+          :typed-missing="typedMissing"
+          :missing="missing"
+          :missing-alike="missingAlike"
+          @choose="choose"
+        />
         <!-- Choosing cards on a touch screen (a long press on one): each tap adds or takes one out; «Listo» shows them in the panel. -->
         <div
           v-if="ready && canEdit && selecting"
@@ -1495,24 +1443,12 @@ const choice = (on: boolean) =>
             <h2 class="mb-1.5 text-sm font-semibold text-stone-700">
               {{ $t('Fecha de muerte') }} <span v-if="isMixed('date')" :class="mixedChip">{{ $t('varios') }}</span>
             </h2>
-            <div class="grid grid-cols-[1fr_1fr_minmax(9rem,1.4fr)] gap-2">
-              <button
-                v-for="d in quickDates"
-                :key="d.iso"
-                class="h-12 rounded-lg border text-base font-medium"
-                :class="choice(shownDate === d.iso)"
-                :aria-pressed="shownDate === d.iso"
-                @click="setField('date', d.iso)"
-              >
-                {{ d.name }}
-              </button>
-              <DateField
-                :model-value="shownDate"
-                class="field-input h-12 text-base"
-                :aria-label="$t('Fecha de muerte')"
-                @update:model-value="setField('date', $event)"
-              />
-            </div>
+            <QuickDatePicker
+              :model-value="shownDate"
+              :quick-dates="quickDates"
+              :label="$t('Fecha de muerte')"
+              @update:model-value="setField('date', $event)"
+            />
             <p v-if="dateError" class="mt-1 text-sm text-red-700">{{ dateError }}</p>
             <p v-else-if="shownDate" class="mt-1 text-sm text-stone-600">{{ dayLabel(shownDate) }}</p>
             <p v-for="row in panelBeforeEntry" :key="row.id" class="mt-1 text-sm text-amber-900">
@@ -1622,18 +1558,7 @@ const choice = (on: boolean) =>
                   {{ $t('Cuerpo entero ({tissue}) en un tubo: confirma o escribe el CAM y el tubo de cada una.', { tissue: WHOLE }) }}
                 </p>
                 <span class="field-label mt-3 short:mt-0">{{ $t('Medio') }}</span>
-                <div class="grid grid-cols-3 gap-2">
-                  <button
-                    v-for="m in mediums"
-                    :key="m"
-                    class="min-h-11 rounded-lg border px-1 text-sm font-medium"
-                    :class="choice(medium === m)"
-                    :aria-pressed="medium === m"
-                    @click="medium = m"
-                  >
-                    {{ m }}
-                  </button>
-                </div>
+                <MediumPicker v-model="medium" compact />
                 <p v-if="rack" class="mt-1 text-xs text-stone-500">
                   {{ $t('Tubos del rack {rack}', { rack: tx(rack.label, rack.labelMsg) }) }}
                 </p>
@@ -1958,7 +1883,6 @@ const choice = (on: boolean) =>
       </footer>
     </Teleport>
 
-    <TabHistory v-if="showHistory" :title="$t('Historial de Muertes')" purpose="muertes" @close="showHistory = false" />
     <UndoDialog
       v-if="undoing"
       v-model:reason="undoReason"
@@ -1969,18 +1893,16 @@ const choice = (on: boolean) =>
       @cancel="cancelUndo"
       @confirm="confirmUndo"
     />
-    <RowDrawer
-      v-if="drawerRow && table"
+    <CardOverlays
+      :show-history="showHistory"
+      :history-title="$t('Historial de Muertes')"
+      history-purpose="muertes"
+      :drawer-row="drawerRow"
+      :table="table"
       :module="MODULE"
-      :row-id="drawerRow.id"
-      :rows="table.rows"
-      :creates="[]"
-      :columns="table.columns"
       :options="options"
-      :locked-fields="[]"
-      :create-formulas="[]"
-      label-field="Insectary_ID"
-      @close="drawerRow = null"
+      @close-history="showHistory = false"
+      @close-drawer="drawerRow = null"
       @changed="pending.touch()"
     />
   </div>

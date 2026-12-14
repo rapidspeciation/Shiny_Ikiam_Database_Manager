@@ -1,26 +1,29 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { AlertTriangle, Check, ChevronDown, ChevronRight, History, Loader2, Plus, Undo2, X } from 'lucide-vue-next'
-import DateField from '../DateField.vue'
-import EntryModeToggle from '../EntryModeToggle.vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Loader2, Plus, X } from 'lucide-vue-next'
+import CardModeHistoryBar from '../cards/CardModeHistoryBar.vue'
+import CardOverlays from '../cards/CardOverlays.vue'
+import LastSaveBanner from '../cards/LastSaveBanner.vue'
+import QuickDatePicker from '../cards/QuickDatePicker.vue'
 import ExtendRowsButton from '../ExtendRowsButton.vue'
 import InsectaryIdsWarning from '../InsectaryIdsWarning.vue'
-import RowDrawer from '../RowDrawer.vue'
 import SexBadge from '../SexBadge.vue'
-import TabHistory from '../history/TabHistory.vue'
 import ClutchPicker from './ClutchPicker.vue'
 import DraftCard from './DraftCard.vue'
 import PreservedForm from './PreservedForm.vue'
 import YoungPanel, { type Rack } from './YoungPanel.vue'
+import { useCardDrafts } from '../../composables/useCardDrafts'
 import { useClutchDay } from '../../composables/useClutchDay'
 import { heldIds, useEmergedState } from '../../composables/useEmergedState'
 import type { EntryMode } from '../../composables/useEntryMode'
 import { useKeyboard, useMedia } from '../../composables/usePhone'
+import { formatSampleProblem, useSampleRuns } from '../../composables/useSampleRuns'
+import { useSpecimenLookup } from '../../composables/useSpecimenLookup'
 import { api, ApiError, requestId } from '../../lib/api'
 import { isBlank } from '../../lib/cells'
 import { countCell, readCount, totalOf, type Count } from '../../lib/clutches'
-import { dayFirst, dayLabel, formatSerial, isoToSerial, serialFromIso, serialToIso, todayIso } from '../../lib/dates'
-import { bestRack, buildIndex, searchKey, usedSamples } from '../../lib/deaths'
+import { dayFirst, dayLabel, formatSerial, serialFromIso, serialToIso } from '../../lib/dates'
+import { bestRack, searchKey } from '../../lib/deaths'
 import {
   CROSS_PURPOSE,
   MODULE,
@@ -66,11 +69,10 @@ import {
   type StartAnswer,
 } from '../../lib/idGaps'
 import { persistentRef } from '../../lib/persist'
-import { localRun, normalizeId, problemsOf as tubeProblems, type Problem as TubeProblem } from '../../lib/tubes'
+import { normalizeId, problemsOf as tubeProblems, type Problem as TubeProblem } from '../../lib/tubes'
 import { errorText, notify } from '../../lib/notice'
-import { initialsOf } from '../../lib/rows'
 import type { CellValue, Table, TableRow } from '../../lib/types'
-import { claimHolder, usedWhere, type StagedMark, type UsedHolder } from '../../lib/staged'
+import { claimHolder, type StagedMark } from '../../lib/staged'
 import { useLive } from '../../stores/live'
 import { useSession } from '../../stores/session'
 import { type ServerRecord, useTables } from '../../stores/tables'
@@ -124,9 +126,11 @@ const date = props.focus ? ref(props.focus.date) : state.date
 const day = useClutchDay()
 const keyboard = useKeyboard()
 const roomy = useMedia('(min-width: 1024px)')
-const canEdit = computed(() => session.canEdit)
-const today = computed(() => isoToSerial(todayIso()))
-const initials = computed(() => initialsOf(session.user?.displayName || '', props.collectors, session.user?.username || ''))
+const { today, quickDates, initials, canEdit, index, byKey, usedSampleIds } = useSpecimenLookup(
+  () => props.table,
+  () => props.collectors,
+)
+const draftList = useCardDrafts<Draft>({ items: drafts, selected, keyOf: d => d.key })
 
 // --- The clutches (Insectary_stocks) and what Insectary_data already holds of each
 const stockRows = computed(() => (props.stocks?.rows || []).filter(r => r.observed))
@@ -186,10 +190,6 @@ const totalIn = (row: TableRow | undefined, field: string) => {
 }
 
 // --- The day
-const quickDates = computed(() => [
-  { iso: todayIso(), name: t('Hoy') },
-  { iso: serialToIso(today.value - 1), name: t('Ayer') },
-])
 const daySerial = computed(() => serialFromIso(date.value))
 const dateError = computed(() => (date.value && daySerial.value === null ? t('Fecha no válida: el año debe estar entre 1990 y 2099') : ''))
 const doubt = computed(() => {
@@ -541,8 +541,6 @@ const sections = computed(() => {
 })
 
 // --- CAM and tube of preserved bodies: the next free ones, never one in the sheet or on another card
-const index = computed(() => (props.table ? buildIndex(props.table.rows) : []))
-const usedSampleIds = computed(() => usedSamples(index.value))
 const usedIds = computed(() => new Set(index.value.map(e => e.key)))
 const freeSet = computed(() => new Set(freeIds.value.map(id => id.toUpperCase())))
 /** The next free CAM and the racks in use (the next free tube of each), as Tubos offers them. */
@@ -627,22 +625,9 @@ const rackFor = (m: string) =>
   )?.value ?? ''
 const startsOf = (d: Pick<Draft, 'own'>) => youngStarts(d, young.value, { camFirst: camFirst.value, rackFor })
 /** The runs of free IDs: the server's (skipping IDs used anywhere), counted up here until they arrive. */
-const runs = reactive(new Map<string, string[]>())
-const asked = new Set<string>()
-function run(start: string, count: number): string[] {
-  const used = (id: string) => usedSampleIds.value.has(id)
-  const have = runs.get(start)?.filter(id => !used(id))
-  if (have && have.length >= count) return have
-  const want = Math.ceil(count / 20) * 20
-  const key = `${start}:${want}`
-  if (!asked.has(key)) {
-    asked.add(key)
-    api<{ sequence: string[] }>(`ids?kind=${start.startsWith('CAM') ? 'cam' : 'tube'}&start=${encodeURIComponent(start)}&count=${want}`)
-      .then(r => runs.set(start, r.sequence))
-      .catch(() => {})
-  }
-  return localRun(start, count, used)
-}
+const { serverUsed, run, watchAvailability, resetRuns } = useSampleRuns({
+  isLocallyUsed: id => usedSampleIds.value.has(id),
+})
 /** The CAMs and tubes of adults preserved on the cards: never handed to an egg or larva. */
 const adultSamples = computed(() => {
   const out = new Set<string>()
@@ -666,9 +651,7 @@ function sampleOf(d: Draft): { cam: string; tube: string } {
 watch(
   () => [tables.versions[MODULE], live.claims.map(c => `${c.kind}:${c.value}`).join()],
   () => {
-    runs.clear()
-    asked.clear()
-    serverUsed.clear()
+    resetRuns(true)
     if (drafts.value.some(preserving)) void loadSuggestions()
   },
 )
@@ -680,9 +663,7 @@ watch(youngCards, cards => {
   const keys = new Set(cards.map(d => d.key))
   if (selected.value.some(k => !keys.has(k))) selected.value = selected.value.filter(k => keys.has(k))
 })
-function toggleSelect(key: string) {
-  selected.value = selected.value.includes(key) ? selected.value.filter(k => k !== key) : [...selected.value, key]
-}
+const toggleSelect = (key: string) => draftList.toggleSelect(key)
 function setBatch(field: YoungField, value: string) {
   const next = setYoung(drafts.value, young.value, selectedCards.value.map(d => d.key), field, value)
   drafts.value = next.drafts
@@ -721,9 +702,6 @@ function chipsOf(d: Draft) {
 }
 
 // Checks of the eggs' and larvae's CAMs and tubes: the form, repeats, and IDs used anywhere (the server knows the other sheets).
-const serverUsed = reactive(new Map<string, string | null>())
-let checkTimer: ReturnType<typeof setTimeout> | undefined
-onBeforeUnmount(() => clearTimeout(checkTimer))
 const toCheck = computed(() => {
   const cams = new Set<string>()
   const tubes = new Set<string>()
@@ -733,27 +711,7 @@ const toCheck = computed(() => {
   }
   return { cams: [...cams], tubes: [...tubes] }
 })
-watch(toCheck, ({ cams, tubes }) => {
-  clearTimeout(checkTimer)
-  if (!cams.length && !tubes.length) return
-  checkTimer = setTimeout(async () => {
-    const ask = async (kind: string, values: string[]) => {
-      if (!values.length) return
-      const r = await api<{ used: Record<string, UsedHolder> }>(
-        `ids?kind=${kind}&check=${encodeURIComponent(values.join(','))}`,
-      )
-      for (const v of values) {
-        const h = r.used[v]
-        serverUsed.set(v, h ? usedWhere(h) : null)
-      }
-    }
-    try {
-      await Promise.all([ask('cam', cams), ask('tube', tubes)])
-    } catch {
-      /* Save checks again on the server. */
-    }
-  }, 400)
-})
+watchAvailability(toCheck)
 const usedSample = {
   has: (v: string) => usedSampleIds.value.has(v) || !!serverUsed.get(v),
   get: (v: string) => (usedSampleIds.value.has(v) ? `Insectary_data · ${usedSampleIds.value.get(v)}` : (serverUsed.get(v) ?? undefined)),
@@ -779,30 +737,7 @@ const sampleProblems = computed(() => {
   return tubeProblems(cards, { used: usedSample, accepted: accepted.value, near: near.filter(Boolean) })
 })
 const idOfKey = (key: string) => drafts.value.find(d => d.key === key)?.id || '—'
-function sampleText(p: TubeProblem, id: string): string {
-  switch (p.kind) {
-    case 'missing':
-      return p.field === 'cam' ? t('Falta el CAM') : t('Falta el tubo')
-    case 'repeated':
-      return t('{value} está en {a} y en {b}', { value: p.value, a: idOfKey(p.with), b: id })
-    case 'used':
-      return t('{value} ya está usado: {where}', { value: p.value, where: p.where })
-    case 'form': {
-      const f = p.form
-      if (f.problem === 'cam') return t('{value} es un CAM, no un tubo', { value: p.value })
-      if (f.problem === 'tube') return t('{value} es un tubo, no un CAM', { value: p.value })
-      if (f.problem === 'digits')
-        return p.field === 'cam'
-          ? t('{value}: un CAM lleva 6 dígitos', { value: p.value })
-          : t('{value}: un tubo lleva 2 letras y 8 dígitos', { value: p.value })
-      return p.field === 'cam'
-        ? t('{value} no parece un CAM (CAM y 6 dígitos)', { value: p.value })
-        : t('{value} no parece un tubo (2 letras y 8 dígitos)', { value: p.value })
-    }
-    default:
-      return ''
-  }
-}
+const sampleText = (p: TubeProblem, id: string) => formatSampleProblem(p, id, { labelOf: idOfKey })
 /** The CAM and tube boxes of an egg or larva card: values, how each looks, the fixes offered. */
 function sampleView(d: Draft) {
   const a = youngAssigned.value[d.key]
@@ -840,8 +775,7 @@ const ID_PROBLEM: Record<string, (id: string) => string> = {
   'not-free': id => t('{id} no es una fila preasignada libre de Insectary_data', { id }),
 }
 /** The sheet's butterfly holding an Insectary ID (a row with data: written over only on «Sobrescribir de todas formas»). */
-const sheetRowOf = computed(() => new Map(index.value.map(e => [e.key, e.row])))
-const rowWithData = (id: string) => (id.trim() ? sheetRowOf.value.get(searchKey(id)) : undefined)
+const rowWithData = (id: string) => (id.trim() ? byKey.value.get(searchKey(id))?.row : undefined)
 /** What a row with data holds, in short: «♀, emergió 3-Oct-26, clutch 990». */
 function rowText(r: TableRow): string {
   const v = r.values
@@ -1160,32 +1094,12 @@ const nextRow = computed(() => (next.value ? rowOf.value.get(next.value.toUpperC
       <div v-else class="border-b border-stone-200 bg-surface px-3 pt-2.5 pb-2">
         <!-- Upright phone: the day on its own row, the mode and history beside its label; wider: one row. -->
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-          <div class="grid min-w-0 flex-[1_1_20rem] grid-cols-[auto_auto_minmax(8.5rem,1fr)] gap-1.5">
-            <button
-              v-for="d in quickDates"
-              :key="d.iso"
-              class="h-11 rounded-lg border px-3 text-base font-medium"
-              :class="date === d.iso ? 'border-brand bg-brand text-white' : 'border-stone-300 bg-surface text-stone-800 active:bg-stone-100'"
-              :aria-pressed="date === d.iso"
-              @click="date = d.iso"
-            >
-              {{ d.name }}
-            </button>
-            <DateField v-model="date" class="field-input h-11 text-base" :aria-label="$t('Día de emergencia')" />
-          </div>
+          <QuickDatePicker v-model="date" :quick-dates="quickDates" :label="$t('Día de emergencia')" compact />
           <p class="min-w-0 flex-[1_1_12rem] text-sm" :class="dateError ? 'text-red-700' : 'text-stone-600'">
             <span class="font-medium">{{ $t('Emergieron') }}:</span> {{ dateError || (date ? dayLabel(date) : $t('Elige el día')) }}
           </p>
           <span class="ml-auto flex shrink-0 gap-2">
-            <EntryModeToggle v-model="mode" :compact="!roomy" class="h-11 *:min-w-11" />
-            <button
-              class="flex h-11 min-w-11 items-center justify-center gap-1 rounded-md border border-stone-300 bg-surface px-2 text-sm text-stone-700 active:bg-stone-100"
-              :aria-label="$t('Historial de Emergidos')"
-              :title="$t('Historial de Emergidos')"
-              @click="showHistory = true"
-            >
-              <History :size="18" /> <span v-if="roomy">{{ $t('Historial') }}</span>
-            </button>
+            <CardModeHistoryBar v-model="mode" :roomy="roomy" :history-title="$t('Historial de Emergidos')" :tall="false" @history="showHistory = true" />
           </span>
         </div>
         <p v-if="otherDay.length" class="mt-1 flex flex-wrap items-center gap-2 text-sm text-amber-900">
@@ -1610,17 +1524,14 @@ const nextRow = computed(() => (next.value ? rowOf.value.get(next.value.toUpperC
       v-show="!keyboard.open.value"
       class="shrink-0 border-t border-stone-200 bg-surface px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))]"
     >
-      <div v-if="lastSave && !drafts.length" class="flex items-center gap-2" role="status">
-        <Check :size="22" class="shrink-0 text-brand-700" />
-        <p class="min-w-0 flex-1 text-sm">
-          <span class="font-medium">{{ $tn(lastSave.count, '{n} emergido guardado en la app (aún no en Google Sheets)', '{n} emergidos guardados en la app (aún no en Google Sheets)') }}</span>
-          <span class="block truncate text-xs text-stone-500">{{ lastSave.ids.join(', ') }}</span>
-        </p>
-        <button class="btn h-12 px-4 text-base" :disabled="undoing" @click="undo">
-          <Loader2 v-if="undoing" :size="18" class="animate-spin" /><Undo2 v-else :size="18" /> {{ $t('Deshacer') }}
-        </button>
-        <button class="btn h-12 px-3" :aria-label="$t('Cerrar')" @click="lastSave = null"><X :size="18" /></button>
-      </div>
+      <LastSaveBanner
+        v-if="lastSave && !drafts.length"
+        :title="$tn(lastSave.count, '{n} emergido guardado en la app (aún no en Google Sheets)', '{n} emergidos guardados en la app (aún no en Google Sheets)')"
+        :subtitle="lastSave.ids.join(', ')"
+        :undoing="undoing"
+        @undo="undo"
+        @close="lastSave = null"
+      />
       <div v-else class="mx-auto flex max-w-3xl items-center gap-3">
         <p class="line-clamp-2 min-w-0 flex-1 text-sm" :class="blocker ? 'text-amber-900' : 'text-stone-600'">{{ blocker || summary }}</p>
         <button v-if="focus" class="btn h-13 shrink-0 px-3 text-base" :disabled="saving" @click="cancelFocus">{{ $t('Cancelar') }}</button>
@@ -1631,19 +1542,17 @@ const nextRow = computed(() => (next.value ? rowOf.value.get(next.value.toUpperC
       </div>
     </footer>
 
-    <TabHistory v-if="showHistory" :title="$t('Historial de Emergidos')" purpose="emergidos" @close="showHistory = false" />
-    <RowDrawer
-      v-if="drawerRow && table"
+    <CardOverlays
+      :show-history="showHistory"
+      :history-title="$t('Historial de Emergidos')"
+      history-purpose="emergidos"
+      :drawer-row="drawerRow"
+      :table="table"
       :module="MODULE"
-      :row-id="drawerRow.id"
-      :rows="table.rows"
-      :creates="[]"
-      :columns="table.columns"
       :options="options"
       :locked-fields="['Collection_location']"
-      :create-formulas="[]"
-      label-field="Insectary_ID"
-      @close="drawerRow = null"
+      @close-history="showHistory = false"
+      @close-drawer="drawerRow = null"
     />
   </div>
 </template>

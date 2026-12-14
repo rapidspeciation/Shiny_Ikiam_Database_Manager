@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { ChevronDown, ChevronUp } from 'lucide-vue-next'
 import ChoiceField from '../ChoiceField.vue'
+import MediumPicker from '../cards/MediumPicker.vue'
 import { MEDIUMS, type YoungField } from '../../lib/emerged'
 import type { RackSuggestion } from '../../lib/deaths'
 import { normalizeId } from '../../lib/tubes'
@@ -91,18 +92,7 @@ const ownText = (field: YoungField) => props.own[field].join(', ')
       </p>
       <div>
         <h3 class="field-label">T1_Preservation_medium</h3>
-        <div class="grid grid-cols-3 gap-1.5">
-          <button
-            v-for="m in MEDIUMS"
-            :key="m"
-            class="min-h-11 rounded-lg border px-1 text-sm font-medium"
-            :class="choice(shown.medium === m)"
-            :aria-pressed="shown.medium === m"
-            @click="emit('set', 'medium', m)"
-          >
-            {{ m }}
-          </button>
-        </div>
+        <MediumPicker :model-value="shown.medium" :mediums="MEDIUMS" compact tight @update:model-value="emit('set', 'medium', $event)" />
         <p v-if="own.medium.length" class="mt-1 text-xs text-violet-800">{{ $t('Con medio propio: {ids}', { ids: ownText('medium') }) }}</p>
       </div>
       <label class="block">

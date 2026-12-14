@@ -1,0 +1,106 @@
+import { getCurrentInstance, onBeforeUnmount, reactive, watch, type ComputedRef } from 'vue'
+import { api } from '../lib/api'
+import { t } from '../lib/i18n'
+import { usedWhere, type UsedHolder } from '../lib/staged'
+import { localRun, type Problem } from '../lib/tubes'
+
+export interface SampleRunsOptions {
+  /** Local check for IDs already used in the active sheet or pending edits (skips server re-fetch). */
+  isLocallyUsed: (id: string) => boolean
+  /** Debounce delay in ms before querying `ids?kind=...&check=...` (default 400). */
+  debounceMs?: number
+}
+
+/**
+ * Shared CAM/tube sequence caching (`localRun` fallback + server `ids?kind=...&start=...`)
+ * and debounced cross-sheet availability checks (`ids?kind=...&check=...`),
+ * used by both `TubesCards.vue` and `EmergedCards.vue`.
+ */
+export function useSampleRuns(options: SampleRunsOptions) {
+  const runs = reactive(new Map<string, string[]>())
+  const asked = new Set<string>()
+  const serverUsed = reactive(new Map<string, string | null>())
+
+  function run(start: string, count: number): string[] {
+    const have = runs.get(start)?.filter(id => !options.isLocallyUsed(id))
+    if (have && have.length >= count) return have
+    const want = Math.ceil(count / 20) * 20
+    const key = `${start}:${want}`
+    if (!asked.has(key)) {
+      asked.add(key)
+      const kind = start.startsWith('CAM') ? 'cam' : 'tube'
+      api<{ sequence: string[] }>(`ids?kind=${kind}&start=${encodeURIComponent(start)}&count=${want}`)
+        .then(r => runs.set(start, r.sequence))
+        .catch(() => {})
+    }
+    return localRun(start, count, options.isLocallyUsed)
+  }
+
+  let checkTimer: ReturnType<typeof setTimeout> | undefined
+  function watchAvailability(toCheck: ComputedRef<{ cams: string[]; tubes: string[] }>) {
+    watch(toCheck, ({ cams, tubes }) => {
+      clearTimeout(checkTimer)
+      if (!cams.length && !tubes.length) return
+      checkTimer = setTimeout(async () => {
+        const ask = async (kind: 'cam' | 'tube', values: string[]) => {
+          if (!values.length) return
+          const r = await api<{ used: Record<string, UsedHolder> }>(
+            `ids?kind=${kind}&check=${encodeURIComponent(values.join(','))}`,
+          )
+          for (const v of values) {
+            const h = r.used[v]
+            serverUsed.set(v, h ? usedWhere(h) : null)
+          }
+        }
+        try {
+          await Promise.all([ask('cam', cams), ask('tube', tubes)])
+        } catch {
+          /* Save checks again on the server. */
+        }
+      }, options.debounceMs ?? 400)
+    })
+  }
+  if (getCurrentInstance()) onBeforeUnmount(() => clearTimeout(checkTimer))
+
+  function resetRuns(clearServer = false) {
+    runs.clear()
+    asked.clear()
+    if (clearServer) serverUsed.clear()
+  }
+
+  return { runs, serverUsed, run, watchAvailability, resetRuns }
+}
+
+/** Formats shared CAM/tube validation problems (`form`, `used`, `repeated`, `missing`). */
+export function formatSampleProblem(
+  p: Problem,
+  id: string,
+  options: { labelOf?: (key: string) => string; includeIdInMissing?: boolean } = {},
+): string {
+  const other = (key: string) => (options.labelOf ? options.labelOf(key) : key)
+  switch (p.kind) {
+    case 'missing':
+      if (options.includeIdInMissing) {
+        return p.field === 'cam' ? t('Falta el CAM de {id}', { id }) : t('Falta el tubo de {id}', { id })
+      }
+      return p.field === 'cam' ? t('Falta el CAM') : t('Falta el tubo')
+    case 'repeated':
+      return t('{value} está en {a} y en {b}', { value: p.value, a: other(p.with), b: id })
+    case 'used':
+      return t('{value} ya está usado: {where}', { value: p.value, where: p.where })
+    case 'form': {
+      const f = p.form
+      if (f.problem === 'cam') return t('{value} es un CAM, no un tubo', { value: p.value })
+      if (f.problem === 'tube') return t('{value} es un tubo, no un CAM', { value: p.value })
+      if (f.problem === 'digits')
+        return p.field === 'cam'
+          ? t('{value}: un CAM lleva 6 dígitos', { value: p.value })
+          : t('{value}: un tubo lleva 2 letras y 8 dígitos', { value: p.value })
+      return p.field === 'cam'
+        ? t('{value} no parece un CAM (CAM y 6 dígitos)', { value: p.value })
+        : t('{value} no parece un tubo (2 letras y 8 dígitos)', { value: p.value })
+    }
+    default:
+      return ''
+  }
+}

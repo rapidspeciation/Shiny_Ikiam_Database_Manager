@@ -4,8 +4,7 @@ import { todayIso } from '../lib/dates'
 import { YOUNG_BATCH, type Draft, type YoungBatch } from '../lib/emerged'
 import type { IdGap } from '../lib/idGaps'
 import { errorText, notify } from '../lib/notice'
-import { fieldScope } from '../lib/fieldDraft'
-import { persistentRef } from '../lib/persist'
+import { defineScopedState, scopedDraftRef } from './useCardDrafts'
 import { useLive } from '../stores/live'
 import { usePending } from '../stores/pending'
 import { useTables } from '../stores/tables'
@@ -52,7 +51,7 @@ function create(): EmergedState {
   const rowOf = ref(new Map<string, number>())
   const idsLoaded = ref(false)
   const gaps = ref<IdGap[]>([])
-  const drafts = persistentRef<Draft[]>('emerged:drafts' + fieldScope(), [], { lasting: true })
+  const drafts = scopedDraftRef<Draft[]>('emerged:drafts', [], { lasting: true, scoped: true })
   let asking: Promise<void> | null = null
   async function loadFreeIds() {
     if (asking) return asking
@@ -100,13 +99,17 @@ function create(): EmergedState {
   void loadFreeIds()
   return {
     // The same keys the table used before (the clutch and day survive the update).
-    date: persistentRef('emerged:date' + fieldScope(), todayIso()),
-    clutch: persistentRef('emerged:clutch' + fieldScope(), ''),
+    date: scopedDraftRef('emerged:date', todayIso(), { scoped: true }),
+    clutch: scopedDraftRef('emerged:clutch', '', { scoped: true }),
     drafts,
-    skipStock: persistentRef<string[]>('emerged:skip-stock' + fieldScope(), []),
-    medium: persistentRef('emerged:medium' + fieldScope(), 'Flash frozen', { lasting: true }),
-    young: youngBatch(),
-    selected: persistentRef<string[]>('emerged:selected' + fieldScope(), []),
+    skipStock: scopedDraftRef<string[]>('emerged:skip-stock', [], { scoped: true }),
+    medium: scopedDraftRef('emerged:medium', 'Flash frozen', { lasting: true, scoped: true }),
+    young: scopedDraftRef<YoungBatch>('emerged:young', { ...YOUNG_BATCH }, {
+      lasting: true,
+      scoped: true,
+      normalize: saved => ({ ...YOUNG_BATCH, ...saved }),
+    }),
+    selected: scopedDraftRef<string[]>('emerged:selected', [], { scoped: true }),
     freeIds,
     inOrder,
     rowOf,
@@ -116,23 +119,8 @@ function create(): EmergedState {
   }
 }
 
-/** The batch kept in this browser, with any field added since filled from the defaults. */
-function youngBatch() {
-  const batch = persistentRef<YoungBatch>('emerged:young' + fieldScope(), { ...YOUNG_BATCH }, { lasting: true })
-  batch.value = { ...YOUNG_BATCH, ...batch.value }
-  return batch
-}
-
-let owner = ''
-let shared: EmergedState | null = null
 /** The one state both Emergidos modes read and write. */
-export function useEmergedState(): EmergedState {
-  if (owner !== fieldScope()) {
-    owner = fieldScope()
-    shared = null
-  }
-  return (shared ??= create())
-}
+export const useEmergedState: () => EmergedState = defineScopedState(create)
 
 /** The cards' IDs, upper case. */
 export const heldIds = (drafts: Draft[]) => drafts.map(d => d.id.trim().toUpperCase())

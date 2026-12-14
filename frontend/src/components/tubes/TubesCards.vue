@@ -1,57 +1,50 @@
 <script setup lang="ts">
 import SpecimenLine from '../SpecimenLine.vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, toRaw, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import {
   AlertTriangle,
   ChevronDown,
   ChevronUp,
-  Check,
   CheckCircle2,
   ChevronRight,
   Circle,
-  History,
   Loader2,
   Plus,
   Printer,
   RotateCcw,
   ScanLine,
   Search,
-  Undo2,
   X,
 } from 'lucide-vue-next'
-import DateField from '../DateField.vue'
-import EntryModeToggle from '../EntryModeToggle.vue'
-import RowDrawer from '../RowDrawer.vue'
+import CardModeHistoryBar from '../cards/CardModeHistoryBar.vue'
+import CardOverlays from '../cards/CardOverlays.vue'
+import LastSaveBanner from '../cards/LastSaveBanner.vue'
+import MediumPicker from '../cards/MediumPicker.vue'
+import MissingIdFeedback from '../cards/MissingIdFeedback.vue'
+import QuickDatePicker from '../cards/QuickDatePicker.vue'
 import SexBadge from '../SexBadge.vue'
 import TubeLabels from '../TubeLabels.vue'
 import LifeBadge from '../deaths/LifeBadge.vue'
-import TabHistory from '../history/TabHistory.vue'
 import TubeScanner from './TubeScanner.vue'
+import { useCardDrafts } from '../../composables/useCardDrafts'
 import { useTubesState } from '../../composables/useTubesState'
 import type { EntryMode } from '../../composables/useEntryMode'
 import { useKeyboard, useMedia } from '../../composables/usePhone'
+import { formatSampleProblem, useSampleRuns } from '../../composables/useSampleRuns'
+import { parseBulkIdTokens, useSpecimenLookup } from '../../composables/useSpecimenLookup'
 import { api, requestId } from '../../lib/api'
 import { isBlank } from '../../lib/cells'
 import { noteDay } from '../../lib/clutches'
-import { dayLabel, formatSerial, isoToSerial, serialFromIso, serialToIso, todayIso } from '../../lib/dates'
+import { dayLabel, formatSerial, isoToSerial, serialFromIso, todayIso } from '../../lib/dates'
 import {
   bestRack,
-  buildIndex,
-  factsOf,
-  lifeOf,
-  lookAlikes,
   searchKey,
   suggest,
-  usedSamples,
   type DeathCell,
-  type Entry,
-  type Facts,
   type RackSuggestion,
 } from '../../lib/deaths'
-import { idTokens, resolveIds } from '../../lib/ids'
 import { errorText, notify } from '../../lib/notice'
-import { persistentRef } from '../../lib/persist'
-import { initialsOf, fillIfBlank } from '../../lib/rows'
+import { fillIfBlank } from '../../lib/rows'
 import {
   WHOLE,
   WING_CLIP,
@@ -62,7 +55,6 @@ import {
   freeSlots,
   isBody,
   kindOfTissue,
-  localRun,
   nextAfter,
   normalizeId,
   problemsOf,
@@ -83,8 +75,6 @@ import {
 import type { Table, TableRow } from '../../lib/types'
 import { verificationsFor } from '../../lib/verifications'
 import { usePending } from '../../stores/pending'
-import { usedWhere, type UsedHolder } from '../../lib/staged'
-import { useSession } from '../../stores/session'
 import { type ServerRecord, useTables } from '../../stores/tables'
 import { t, tn, tx, type Msg } from '../../lib/i18n'
 
@@ -111,7 +101,6 @@ const props = defineProps<{
 const mode = defineModel<EntryMode>('mode', { required: true })
 
 const pending = usePending()
-const session = useSession()
 const tables = useTables()
 const keyboard = useKeyboard()
 /** Two columns from 700 px (tablets, phones sideways); the toggle names its modes from 1024 px. */
@@ -122,32 +111,37 @@ const state = useTubesState()
 const { picked, tissue, none, parts, medium, presDate, clipDate, camStart, tubeStart, rackChosen, closeRest, own, typed, accepted, selected } =
   state
 const query = ref('')
-const today = computed(() => isoToSerial(todayIso()))
-const initials = computed(
-  () =>
-    state.initials.value.trim().toUpperCase() ||
-    initialsOf(session.user?.displayName || '', props.collectors, session.user?.username || ''),
-)
-const canEdit = computed(() => session.canEdit)
+const {
+  today,
+  quickDates,
+  initials,
+  canEdit,
+  index,
+  byKey,
+  usedSampleIds: usedHere,
+  get,
+  isAlive,
+  factsFor,
+  idOf,
+  line,
+  lookAlikesFor,
+  typedMissingFor,
+  resolveTokens,
+} = useSpecimenLookup(() => props.table, () => props.collectors, {
+  initialsOverride: () => state.initials.value,
+})
+const cardDrafts = useCardDrafts<string>({
+  items: picked,
+  selected,
+  panelKey: 'tubes:panel-open',
+  keyOf: id => id,
+  normalizeKey: searchKey,
+})
+const { panelOpen } = cardDrafts
 
 // The days start at today (kept from the last time otherwise; the weekday and "N days ago" show under them).
 if (!presDate.value) presDate.value = todayIso()
 if (!clipDate.value) clipDate.value = todayIso()
-
-// --- The butterflies, indexed once per version of the sheet
-const index = computed(() => (props.table ? buildIndex(props.table.rows) : []))
-const byKey = computed(() => new Map(index.value.map(e => [e.key, e])))
-const known = computed(() => new Map(index.value.map(e => [e.key, e.id])))
-const aliveSaved = computed(() => {
-  const out = new Set<string>()
-  for (const e of index.value) if (lifeOf(f => e.row.values[f] ?? null).state === 'alive') out.add(e.row.id)
-  return out
-})
-const get = (row: TableRow) => (field: string) => pending.value(row, field)
-const isAlive = (entry: Entry) =>
-  toRaw(pending.edits)[entry.row.id] ? lifeOf(get(entry.row)).state === 'alive' : aliveSaved.value.has(entry.row.id)
-const factsFor = (row: TableRow): Facts => factsOf(get(row), today.value)
-const idOf = (row: TableRow) => String(row.values.Insectary_ID)
 
 /** The cards, in the order added: tubes are handed out in this order. */
 const cards = computed(() => {
@@ -170,15 +164,11 @@ const suggestions = computed(() =>
   query.value.trim() ? suggest(index.value, query.value, { alive: isAlive, skip: new Set(picked.value) }) : [],
 )
 const missing = ref<string[]>([])
-const typedMissing = computed(() => {
-  const q = searchKey(query.value)
-  if (q.length < 2 || suggestions.value.length || !props.ready) return null
-  return { typed: query.value.trim(), alike: lookAlikes(q, known.value) }
-})
-const missingAlike = computed(() => (missing.value.length ? lookAlikes(missing.value[0], known.value) : []))
+const typedMissing = computed(() => typedMissingFor(query.value, suggestions.value.length > 0, props.ready))
+const missingAlike = computed(() => (missing.value.length ? lookAlikesFor(missing.value[0]) : []))
 const alreadyChosen = computed(() => {
   const q = searchKey(query.value)
-  return q && picked.value.some(id => searchKey(id) === q) ? query.value.trim().toUpperCase() : ''
+  return q && cardDrafts.has(q) ? query.value.trim().toUpperCase() : ''
 })
 function add(ids: string[]) {
   const have = new Set(picked.value.map(searchKey))
@@ -195,8 +185,8 @@ function choose(id: string) {
 function enter() {
   const text = query.value.trim()
   if (!text) return
-  const tokens = idTokens(text)
-  if (tokens.length > 1 || tokens[0]?.includes('-')) return addTokens(tokens)
+  const bulk = parseBulkIdTokens(text)
+  if (bulk) return addTokens(bulk)
   const exact = byKey.value.get(searchKey(text))
   const top = suggestions.value[0]
   if (exact) choose(exact.id)
@@ -204,26 +194,22 @@ function enter() {
   else missing.value = [text]
 }
 function addTokens(tokens: string[]) {
-  const { found, missing: none } = resolveIds(
-    tokens,
-    index.value.map(e => e.id),
-  )
+  const { found, missing: none } = resolveTokens(tokens)
   add(found)
   missing.value = none
   query.value = ''
 }
 function onPaste(event: ClipboardEvent) {
-  const tokens = idTokens(event.clipboardData?.getData('text') || '')
-  if (tokens.length > 1 || tokens[0]?.includes('-')) {
+  const bulk = parseBulkIdTokens(event.clipboardData?.getData('text') || '')
+  if (bulk) {
     event.preventDefault()
-    addTokens(tokens)
+    addTokens(bulk)
   }
 }
 function forget(ids: string[]) {
   const gone = new Set(ids.map(searchKey))
   const keep = (map: Record<string, unknown>) => Object.fromEntries(Object.entries(map).filter(([id]) => !gone.has(searchKey(id))))
-  picked.value = picked.value.filter(p => !gone.has(searchKey(p)))
-  selected.value = selected.value.filter(p => !gone.has(searchKey(p)))
+  cardDrafts.removeKeys(ids)
   own.value = keep(own.value) as typeof own.value
   typed.value = keep(typed.value) as typeof typed.value
 }
@@ -251,11 +237,8 @@ const selectedIds = computed(() => {
   return cards.value.map(idOf).filter(id => keys.has(searchKey(id)))
 })
 const isSelected = (row: TableRow) => selectedIds.value.includes(idOf(row))
-function toggleSelect(row: TableRow) {
-  const id = idOf(row)
-  selected.value = isSelected(row) ? selected.value.filter(s => searchKey(s) !== searchKey(id)) : [...selected.value, id]
-}
-const doneSelecting = () => (selected.value = [])
+const toggleSelect = (row: TableRow) => cardDrafts.toggleSelect(idOf(row))
+const doneSelecting = () => cardDrafts.clearSelection()
 function shown<F extends ChoiceKey>(field: F): TubeChoice[F] | undefined {
   return selectedIds.value.length ? sharedChoice(all.value, own.value, selectedIds.value, field) : all.value[field]
 }
@@ -301,10 +284,6 @@ function pickKind(kind: SampleKind) {
   if (kind === 'parts' && !(shown('parts') ?? []).filter(Boolean).length) setField('parts', [''])
 }
 const MEDIUMS = ['Flash frozen', 'Ethanol', 'DMSO']
-const quickDates = computed(() => [
-  { iso: todayIso(), name: t('Hoy') },
-  { iso: serialToIso(today.value - 1), name: t('Ayer') },
-])
 const shownKind = computed(() => shown('kind'))
 const shownDate = computed(() => shown('date') ?? '')
 const dateError = computed(() =>
@@ -384,8 +363,6 @@ const insectaryRacks = computed(() => racks.value.filter(s => s.context === 'Cru
 const otherRacks = computed(() => racks.value.filter(s => !insectaryRacks.value.includes(s)))
 
 // --- The runs of free IDs: the server's (skipping IDs used anywhere), counted up here until they arrive
-/** CAMs and tubes the sheet's butterflies have (search key → Insectary ID). */
-const usedHere = computed(() => usedSamples(index.value))
 /** A tube waiting to be saved is reserved, including on this same card. */
 const pendingUsed = computed(() => {
   const out = new Map<string, string>()
@@ -395,23 +372,9 @@ const pendingUsed = computed(() => {
   }
   return out
 })
-const runs = reactive(new Map<string, string[]>())
-const asked = new Set<string>()
-function run(start: string, count: number): string[] {
-  const have = runs.get(start)?.filter(value => !usedHere.value.has(value))
-  if (have && have.length >= count) return have
-  const want = Math.ceil(count / 20) * 20
-  const key = `${start}:${want}`
-  if (!asked.has(key)) {
-    asked.add(key)
-    const kind = start.startsWith('CAM') ? 'cam' : 'tube'
-    api<{ sequence: string[] }>(`ids?kind=${kind}&start=${encodeURIComponent(start)}&count=${want}`)
-      .then(r => runs.set(start, r.sequence))
-      .catch(() => {})
-  }
-  const used = (id: string) => usedHere.value.has(id) || pendingUsed.value.has(id)
-  return localRun(start, count, used)
-}
+const { serverUsed, run, watchAvailability, resetRuns } = useSampleRuns({
+  isLocallyUsed: id => usedHere.value.has(id) || pendingUsed.value.has(id),
+})
 
 /** Each card's sample: its choice, the tube columns it can use, and whether it still needs a CAM. */
 const needs = computed(() =>
@@ -441,8 +404,6 @@ const assigned = computed(() =>
 )
 
 // --- Checks: the form, repeats, and IDs used anywhere (the server knows the other sheets)
-const serverUsed = reactive(new Map<string, string | null>())
-let checkTimer: ReturnType<typeof setTimeout> | undefined
 const toCheck = computed(() => {
   const cams = new Set<string>()
   const tubes = new Set<string>()
@@ -452,28 +413,7 @@ const toCheck = computed(() => {
   }
   return { cams: [...cams], tubes: [...tubes] }
 })
-watch(toCheck, ({ cams, tubes }) => {
-  clearTimeout(checkTimer)
-  if (!cams.length && !tubes.length) return
-  checkTimer = setTimeout(async () => {
-    const ask = async (kind: string, values: string[]) => {
-      if (!values.length) return
-      const r = await api<{ used: Record<string, UsedHolder> }>(
-        `ids?kind=${kind}&check=${encodeURIComponent(values.join(','))}`,
-      )
-      for (const v of values) {
-        const h = r.used[v]
-        serverUsed.set(v, h ? usedWhere(h) : null)
-      }
-    }
-    try {
-      await Promise.all([ask('cam', cams), ask('tube', tubes)])
-    } catch {
-      /* Save checks again on the server. */
-    }
-  }, 400)
-})
-onBeforeUnmount(() => clearTimeout(checkTimer))
+watchAvailability(toCheck)
 /** Where a CAM or tube is used already: a butterfly of the sheet, another unsaved change, or another sheet. */
 const used = {
   has: (v: string) => usedHere.value.has(v) || pendingUsed.value.has(v) || !!serverUsed.get(v),
@@ -509,24 +449,8 @@ function problemText(p: Problem, id: string): string {
       return `${id}: ${t('Fecha no válida: el año debe estar entre 1990 y 2099')}`
     case 'parts':
       return t('Elige el tejido de cada tubo de {id}', { id })
-    case 'missing':
-      return p.field === 'cam' ? t('Falta el CAM de {id}', { id }) : t('Falta el tubo de {id}', { id })
-    case 'repeated':
-      return t('{value} está en {a} y en {b}', { value: p.value, a: p.with, b: id })
-    case 'used':
-      return t('{value} ya está usado: {where}', { value: p.value, where: p.where })
-    case 'form': {
-      const f = p.form
-      if (f.problem === 'cam') return t('{value} es un CAM, no un tubo', { value: p.value })
-      if (f.problem === 'tube') return t('{value} es un tubo, no un CAM', { value: p.value })
-      if (f.problem === 'digits')
-        return p.field === 'cam'
-          ? t('{value}: un CAM lleva 6 dígitos', { value: p.value })
-          : t('{value}: un tubo lleva 2 letras y 8 dígitos', { value: p.value })
-      return p.field === 'cam'
-        ? t('{value} no parece un CAM (CAM y 6 dígitos)', { value: p.value })
-        : t('{value} no parece un tubo (2 letras y 8 dígitos)', { value: p.value })
-    }
+    default:
+      return formatSampleProblem(p, id, { includeIdInMissing: true })
   }
 }
 
@@ -761,8 +685,7 @@ async function save() {
     const lastTube = sent.labels.at(-1)?.tube
     if (rackChosen.value && lastTube) tubeStart.value = nextAfter(lastTube)
     if (camStart.value) camStart.value = ''
-    runs.clear()
-    asked.clear()
+    resetRuns()
     loadSuggestions()
     scroller.value?.scrollTo({ top: 0 })
   } catch (e) {
@@ -787,8 +710,7 @@ async function undo() {
     picked.value = [...new Set([...picked.value, ...last.ids])]
     typed.value = { ...typed.value, ...Object.fromEntries(Object.entries(last.typed).filter(([id]) => last.ids.includes(id))) }
     own.value = { ...own.value, ...Object.fromEntries(Object.entries(last.own).filter(([id]) => last.ids.includes(id))) }
-    runs.clear()
-    asked.clear()
+    resetRuns()
     loadSuggestions()
     lastSave.value = null
     notify(tn(last.count, '{n} mariposa deshecha en Google Sheets', '{n} mariposas deshechas en Google Sheets'), 'success')
@@ -832,14 +754,6 @@ function restText(row: TableRow) {
   if (after === undefined || after >= 4) return ''
   return after + 1 === 4 ? t('Tubo 4: sin muestra (NA)') : t('Tubos {from}–4: sin muestra (NA)', { from: after + 1 })
 }
-const line = (f: Facts) =>
-  [
-    f.clutch && t('clutch {c}', { c: f.clutch }),
-    f.entered !== null &&
-      (f.wild ? t('Capturada {date}', { date: formatSerial(f.entered) }) : t('Emergió {date}', { date: formatSerial(f.entered) })),
-  ]
-    .filter(Boolean)
-    .join(' · ')
 const choice = (on: boolean) =>
   on ? 'border-brand bg-brand text-white' : 'border-stone-300 bg-surface text-stone-800 active:bg-stone-100'
 const showHistory = ref(false)
@@ -860,7 +774,6 @@ function goTo(id?: string, field?: Field) {
  * On a phone held upright the options fold into one line above the cards (they are
  * usually the same as last time); a tap opens them. With cards selected they open.
  */
-const panelOpen = persistentRef('tubes:panel-open', false)
 const panel = ref<HTMLElement>()
 function toPanel() {
   panelOpen.value = true
@@ -988,35 +901,17 @@ watch(
               </li>
             </ul>
           </div>
-          <EntryModeToggle v-model="mode" :compact="!roomy" class="h-13 shrink-0 short:h-11 *:min-w-11" />
-          <button
-            class="flex h-13 min-w-11 shrink-0 items-center justify-center gap-1 rounded-md border border-stone-300 bg-surface px-2 text-sm text-stone-700 active:bg-stone-100 short:h-11"
-            :aria-label="$t('Historial de Tubos')"
-            :title="$t('Historial de Tubos')"
-            @click="showHistory = true"
-          >
-            <History :size="18" /> <span v-if="roomy">{{ $t('Historial') }}</span>
-          </button>
+          <CardModeHistoryBar v-model="mode" :roomy="roomy" :history-title="$t('Historial de Tubos')" @history="showHistory = true" />
         </div>
         <p v-if="!ready" class="mt-1.5 text-sm text-stone-500">{{ $t('Cargando {sheet}…', { sheet: MODULE }) }}</p>
         <p v-else-if="alreadyChosen" class="mt-1.5 text-sm text-stone-600">{{ $t('{id} ya está en las tarjetas', { id: alreadyChosen }) }}</p>
-        <div v-else-if="typedMissing || missing.length" class="mt-1.5 text-sm">
-          <p class="text-red-700">
-            {{ $t('No encontrado: {ids}', { ids: typedMissing ? typedMissing.typed.toUpperCase() : missing.join(', ') }) }}
-          </p>
-          <div v-if="(typedMissing ? typedMissing.alike : missingAlike).length" class="mt-1 flex flex-wrap items-center gap-2">
-            <span class="text-stone-600">{{ $t('¿Quisiste decir?') }}</span>
-            <button
-              v-for="id in typedMissing ? typedMissing.alike : missingAlike"
-              :key="id"
-              class="h-11 rounded-lg border border-brand-600 bg-surface px-4 font-semibold text-brand-800"
-              @mousedown.prevent
-              @click="choose(id)"
-            >
-              {{ id }}
-            </button>
-          </div>
-        </div>
+        <MissingIdFeedback
+          v-else-if="typedMissing || missing.length"
+          :typed-missing="typedMissing"
+          :missing="missing"
+          :missing-alike="missingAlike"
+          @choose="choose"
+        />
         <p v-else-if="!picked.length && !query" class="mt-1.5 text-xs text-stone-500 short:hidden">
           {{ $t('Escribe o pega los IDs de las mariposas que reciben tubo (uno, varios o un rango como B0D-B9D).') }}
         </p>
@@ -1113,24 +1008,12 @@ watch(
               <h2 class="mb-1.5 text-sm font-semibold text-stone-700">
                 {{ shownKind === 'clip' ? $t('Fecha del wing clip') : $t('Fecha de preservación') }}
               </h2>
-              <div class="grid grid-cols-[1fr_1fr_minmax(9rem,1.4fr)] gap-2">
-                <button
-                  v-for="d in quickDates"
-                  :key="d.iso"
-                  class="h-12 rounded-lg border text-base font-medium"
-                  :class="choice(shownDate === d.iso)"
-                  :aria-pressed="shownDate === d.iso"
-                  @click="setField('date', d.iso)"
-                >
-                  {{ d.name }}
-                </button>
-                <DateField
-                  :model-value="shownDate"
-                  class="field-input h-12 text-base"
-                  :aria-label="shownKind === 'clip' ? $t('Fecha del wing clip') : $t('Fecha de preservación')"
-                  @update:model-value="setField('date', $event)"
-                />
-              </div>
+              <QuickDatePicker
+                :model-value="shownDate"
+                :quick-dates="quickDates"
+                :label="shownKind === 'clip' ? $t('Fecha del wing clip') : $t('Fecha de preservación')"
+                @update:model-value="setField('date', $event)"
+              />
               <p v-if="dateError" class="mt-1 text-sm text-red-700">{{ dateError }}</p>
               <p v-else-if="shownDate" class="mt-1 text-sm" :class="oldDate ? 'font-medium text-amber-800' : 'text-stone-600'">
                 {{ dayLabel(shownDate) }}
@@ -1140,18 +1023,7 @@ watch(
             </div>
             <div>
               <h2 class="mb-1.5 text-sm font-semibold text-stone-700">{{ $t('Medio') }}</h2>
-              <div class="grid grid-cols-3 gap-2">
-                <button
-                  v-for="m in MEDIUMS"
-                  :key="m"
-                  class="min-h-12 rounded-lg border px-1 text-sm font-medium"
-                  :class="choice(shown('medium') === m)"
-                  :aria-pressed="shown('medium') === m"
-                  @click="setField('medium', m)"
-                >
-                  {{ m }}
-                </button>
-              </div>
+              <MediumPicker :model-value="shown('medium')" :mediums="MEDIUMS" @update:model-value="setField('medium', $event)" />
               <p v-if="ownOf('medium').length" class="mt-1 text-xs text-violet-800">{{ $t('Con medio propio: {ids}', { ids: ownOf('medium').join(', ') }) }}</p>
             </div>
             <label v-if="shownKind === 'whole' || shownKind === 'parts'" class="flex min-h-12 items-center gap-3 rounded-lg border border-stone-200 bg-surface px-3 py-2 text-sm">
@@ -1487,18 +1359,20 @@ watch(
         class="relative z-20 shrink-0 border-t border-stone-200 bg-surface px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] short:pt-1.5 short:pb-1.5"
         :class="{ hidden: fitted && !wide }"
       >
-        <div v-if="lastSave && !cards.length" class="flex items-center gap-2" role="status">
-          <Check :size="22" class="shrink-0 text-brand-700" />
-          <p class="min-w-0 flex-1 text-sm">
-            <span class="font-medium">{{ $tn(lastSave.count, '{n} mariposa con tubo guardada', '{n} mariposas con tubo guardadas') }}</span>
-            <span class="block truncate text-xs text-stone-500">{{ lastSave.labels.map(l => `${l.id} ${l.tube}`).join(', ') }}</span>
-          </p>
-          <button class="btn h-12 px-3" :title="$t('Imprimir etiquetas')" :aria-label="$t('Imprimir etiquetas')" @click="printLabels"><Printer :size="18" /></button>
-          <button class="btn h-12 px-4 text-base" :disabled="undoing" @click="undo">
-            <Loader2 v-if="undoing" :size="18" class="animate-spin" /><Undo2 v-else :size="18" /> {{ $t('Deshacer') }}
-          </button>
-          <button class="btn h-12 px-3" :aria-label="$t('Cerrar')" @click="lastSave = null"><X :size="18" /></button>
-        </div>
+        <LastSaveBanner
+          v-if="lastSave && !cards.length"
+          :title="$tn(lastSave.count, '{n} mariposa con tubo guardada', '{n} mariposas con tubo guardadas')"
+          :subtitle="lastSave.labels.map(l => `${l.id} ${l.tube}`).join(', ')"
+          :undoing="undoing"
+          @undo="undo"
+          @close="lastSave = null"
+        >
+          <template #actions>
+            <button class="btn h-12 px-3" :title="$t('Imprimir etiquetas')" :aria-label="$t('Imprimir etiquetas')" @click="printLabels">
+              <Printer :size="18" />
+            </button>
+          </template>
+        </LastSaveBanner>
         <template v-else>
           <div v-if="selectedIds.length && !wide" class="mb-1.5 flex items-center gap-2 text-sm">
             <span class="min-w-0 flex-1 truncate font-medium text-brand-800">{{ $t('Seleccionadas: {ids}', { ids: selectedIds.join(', ') }) }}</span>
@@ -1528,19 +1402,16 @@ watch(
 
     </template>
     <TubeScanner v-if="scanning" :status="scanStatus.text" :status-kind="scanStatus.kind" :next="scanNext" @read="onScan" @close="scanning = false" />
-    <TabHistory v-if="showHistory" :title="$t('Historial de Tubos')" purpose="tubos" @close="showHistory = false" />
-    <RowDrawer
-      v-if="drawerRow && table"
+    <CardOverlays
+      :show-history="showHistory"
+      :history-title="$t('Historial de Tubos')"
+      history-purpose="tubos"
+      :drawer-row="drawerRow"
+      :table="table"
       :module="MODULE"
-      :row-id="drawerRow.id"
-      :rows="table.rows"
-      :creates="[]"
-      :columns="table.columns"
       :options="options"
-      :locked-fields="[]"
-      :create-formulas="[]"
-      label-field="Insectary_ID"
-      @close="drawerRow = null"
+      @close-history="showHistory = false"
+      @close-drawer="drawerRow = null"
       @changed="pending.touch()"
     />
     <TubeLabels :labels="lastSave?.labels ?? []" />
