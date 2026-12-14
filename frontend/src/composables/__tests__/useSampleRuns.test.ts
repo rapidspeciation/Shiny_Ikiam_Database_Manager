@@ -167,6 +167,90 @@ describe('useSampleRuns', () => {
     expect(apiMock).not.toHaveBeenCalled()
   })
 
+  it('reschedules availability check after resetRuns(true) for unchanged IDs during delay or in-flight request', async () => {
+    vi.useFakeTimers()
+    const inFlight = deferred<{ used: Record<string, { sheet: string; row: number; label: string }> }>()
+    const freshAfterInFlight = deferred<{ used: Record<string, { sheet: string; row: number; label: string }> }>()
+
+    let call = 0
+    apiMock.mockImplementation(() => {
+      call++
+      if (call === 1) return inFlight.promise
+      return freshAfterInFlight.promise
+    })
+
+    const cams = ref<string[]>([])
+    let handle!: ReturnType<typeof useSampleRuns>
+    const Host = defineComponent({
+      setup() {
+        handle = useSampleRuns({ isLocallyUsed: () => false, debounceMs: 50 })
+        handle.watchAvailability(
+          computed(() => ({
+            cams: cams.value.filter(id => !handle.serverUsed.has(id)),
+            tubes: [],
+          })),
+        )
+        return () => null
+      },
+    })
+    const app = createApp(Host)
+    app.mount(document.createElement('div'))
+    try {
+      // Case A: resetRuns(true) during the debounce delay with unchanged IDs.
+      cams.value = ['CAM123456']
+      await nextTick()
+      handle.resetRuns(true)
+      await nextTick()
+      await vi.advanceTimersByTimeAsync(60)
+      expect(call).toBe(1)
+
+      // Case B: resetRuns(true) while first request is in-flight with unchanged IDs.
+      handle.resetRuns(true)
+      await nextTick()
+      await vi.advanceTimersByTimeAsync(60)
+      expect(call).toBe(2)
+
+      // Stale in-flight response resolves (free): ignored.
+      inFlight.resolve({ used: {} })
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(handle.serverUsed.has('CAM123456')).toBe(false)
+
+      // Fresh post-reset response resolves (occupied): recorded.
+      freshAfterInFlight.resolve({ used: { CAM123456: { sheet: 'Collection_data', row: 9, label: 'CAM123456' } } })
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(handle.serverUsed.get('CAM123456')).toContain('Collection_data')
+    } finally {
+      app.unmount()
+    }
+  })
+
+  it('retains longer same-generation server sequence when a smaller request resolves later', async () => {
+    const seq20 = deferred<{ sequence: string[] }>()
+    const seq40 = deferred<{ sequence: string[] }>()
+    apiMock.mockImplementation((url: string) => (url.includes('count=20') ? seq20.promise : seq40.promise))
+
+    const { run, runs } = useSampleRuns({ isLocallyUsed: () => false })
+    run('FS90000001', 20)
+    run('FS90000001', 21)
+
+    const longSeq = Array.from({ length: 40 }, (_, i) => `FS${String(90000001 + i).padStart(8, '0')}`)
+    const shortSeq = longSeq.slice(0, 20)
+
+    seq40.resolve({ sequence: longSeq })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(runs.get('FS90000001')?.length).toBe(40)
+
+    // Smaller earlier request resolves later: must NOT shrink the cached 40-ID sequence.
+    seq20.resolve({ sequence: shortSeq })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(runs.get('FS90000001')?.length).toBe(40)
+    expect(run('FS90000001', 21).length).toBe(40)
+  })
+
   it('debounces availability checks and populates serverUsed', async () => {
     vi.useFakeTimers()
     apiMock.mockImplementation(async (url: string) => {

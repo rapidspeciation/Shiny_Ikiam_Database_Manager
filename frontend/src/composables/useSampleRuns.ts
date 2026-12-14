@@ -1,4 +1,4 @@
-import { getCurrentInstance, onBeforeUnmount, reactive, watch, type ComputedRef } from 'vue'
+import { getCurrentInstance, onBeforeUnmount, reactive, ref, watch, type ComputedRef } from 'vue'
 import { api } from '../lib/api'
 import { t } from '../lib/i18n'
 import { usedWhere, type UsedHolder } from '../lib/staged'
@@ -30,7 +30,7 @@ export function useSampleRuns(options: SampleRunsOptions) {
   const cancelTimers = new Set<() => void>()
 
   let runGen = 0
-  let availGen = 0
+  const availGen = ref(0)
   let disposed = false
 
   function run(start: string, count: number): string[] {
@@ -45,7 +45,10 @@ export function useSampleRuns(options: SampleRunsOptions) {
       api<{ sequence: string[] }>(`ids?kind=${kind}&start=${encodeURIComponent(start)}&count=${want}`)
         .then(r => {
           if (disposed || gen !== runGen) return
-          runs.set(start, r.sequence)
+          const existing = runs.get(start)
+          if (!existing || r.sequence.length >= existing.length) {
+            runs.set(start, r.sequence)
+          }
         })
         .catch(() => {})
     }
@@ -60,19 +63,18 @@ export function useSampleRuns(options: SampleRunsOptions) {
     }
     cancelTimers.add(cancel)
 
-    watch(toCheck, ({ cams, tubes }) => {
+    watch([toCheck, availGen], ([{ cams, tubes }, gen]) => {
       cancel()
       if (disposed || (!cams.length && !tubes.length)) return
-      const gen = availGen
       timer = setTimeout(async () => {
         timer = undefined
-        if (disposed || gen !== availGen) return
+        if (disposed || gen !== availGen.value) return
         const ask = async (kind: 'cam' | 'tube', values: string[]) => {
           if (!values.length) return
           const r = await api<{ used: Record<string, UsedHolder> }>(
             `ids?kind=${kind}&check=${encodeURIComponent(values.join(','))}`,
           )
-          if (disposed || gen !== availGen) return
+          if (disposed || gen !== availGen.value) return
           for (const v of values) {
             const h = r.used[v]
             serverUsed.set(v, h ? usedWhere(h) : null)
@@ -92,7 +94,7 @@ export function useSampleRuns(options: SampleRunsOptions) {
     runs.clear()
     asked.clear()
     if (clearServer) {
-      availGen++
+      availGen.value++
       for (const cancel of cancelTimers) cancel()
       serverUsed.clear()
     }
@@ -102,7 +104,7 @@ export function useSampleRuns(options: SampleRunsOptions) {
     onBeforeUnmount(() => {
       disposed = true
       runGen++
-      availGen++
+      availGen.value++
       for (const cancel of cancelTimers) cancel()
       cancelTimers.clear()
     })
