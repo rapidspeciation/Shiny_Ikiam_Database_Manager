@@ -95,7 +95,10 @@ describe('identifyAsVisitor', () => {
       vi.fn((url: string, init?: RequestInit) => {
         const method = init?.method ?? 'GET'
         calls.push({ url: String(url), method })
-        if (method === 'POST') return new Promise<Response>(resolve => (replyPost = resolve))
+        if (method === 'POST') {
+          expect(init?.signal).toBe(ctl.signal)
+          return new Promise<Response>(resolve => (replyPost = resolve))
+        }
         return Promise.resolve(json(200, { ok: true }))
       }),
     )

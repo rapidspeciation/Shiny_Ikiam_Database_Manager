@@ -149,8 +149,9 @@ export function onlineError(err: unknown): string {
 }
 
 /** The server's reading of a photo (base64 JPEG) with the side of the Andes. */
-export function identifyOnServer(photo: string, side: 'East' | 'West' | null): Promise<ServerAnswer> {
-  return api<ServerAnswer>('ai/identify-photo', { method: 'POST', body: { photo, side }, signal: AbortSignal.timeout(150_000) })
+export function identifyOnServer(photo: string, side: 'East' | 'West' | null, signal?: AbortSignal): Promise<ServerAnswer> {
+  const timeout = AbortSignal.timeout(150_000)
+  return api<ServerAnswer>('ai/identify-photo', { method: 'POST', body: { photo, side }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
 }
 
 /** A visitor's place in the server's queue (server/visitor-identify.mjs): 1 is the photo being read. */
@@ -213,8 +214,8 @@ export async function identifyAsVisitor(photo: string, side: 'East' | 'West' | n
   }
   for (;;) {
     if (signal?.aborted) throw signal.reason
-    // Let an already-started POST yield its ticket ID on in-app abort so we can DELETE it right away.
-    const post = api<VisitorTicket>('visitor/identify', { method: 'POST', body: { photo, side } })
+    // Stop the upload too. If a ticket still arrives after cancellation, give it up below.
+    const post = api<VisitorTicket>('visitor/identify', { method: 'POST', body: { photo, side }, signal })
     let t = signal
       ? await new Promise<VisitorTicket>((resolve, reject) => {
           const onAbort = () => reject(signal.reason)

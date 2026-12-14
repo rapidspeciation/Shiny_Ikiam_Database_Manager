@@ -411,6 +411,7 @@ const serverOpen = computed(() => !!session.user || visitorOn.value)
 const mode = computed<Mode>(() => effectiveMode(choiceOrDefault(modeChoice.value, !!session.user, anyReady.value, checked.value), serverOpen.value, online.value))
 function chooseMode(m: Mode) {
   if (m === 'online' && (!serverOpen.value || !online.value)) return
+  if (m === 'phone' && onlineAbort.value) cancelOnline()
   modeChoice.value = m
   store.set(MODE, m)
 }
@@ -460,16 +461,40 @@ const head = shallowRef<Head | null>(null)
 const busy = ref<'loading' | 'sending' | 'analysing' | null>(null)
 /** A visitor's photo in the server's queue: its place (1: being read) and the wait the server estimates. */
 const queuePlace = ref<VisitorPlace | null>(null)
-/** The visitor's place given up when the photos are cleared (a new run). */
-let visitorAbort: AbortController | null = null
-/** The photo read on the server: the team's path, or a visitor's place in the queue. */
-function readOnServer(photo: string, side: Side) {
-  if (session.user) return identifyOnServer(photo, side)
-  visitorAbort?.abort()
-  const ctl = (visitorAbort = new AbortController())
-  return identifyAsVisitor(photo, side, { signal: ctl.signal, onPlace: p => (queuePlace.value = p) }).finally(() => {
-    if (visitorAbort === ctl) visitorAbort = null
-    queuePlace.value = null
+// Track the actual read even if connectivity changes the effective mode while it waits.
+const onlineAbort = shallowRef<AbortController | null>(null)
+const slowConnection = ref(false)
+let slowTimer: ReturnType<typeof setTimeout>
+function startOnline(state: 'sending' | 'analysing') {
+  runError.value = null
+  busy.value = state
+  onlineAbort.value = new AbortController()
+  slowTimer = setTimeout(() => (slowConnection.value = true), 15_000)
+  return onlineAbort.value.signal
+}
+function finishOnline() {
+  clearTimeout(slowTimer)
+  slowConnection.value = false
+  onlineAbort.value = null
+  queuePlace.value = null
+  busy.value = null
+}
+function stopRun() {
+  run++
+  onlineAbort.value?.abort()
+  finishOnline()
+}
+function cancelOnline() {
+  if (busy.value === 'analysing' && result.value?.source === 'online') sideFromResult(result.value)
+  stopRun()
+}
+function readOnServer(photo: string, side: Side, signal: AbortSignal) {
+  if (session.user) return identifyOnServer(photo, side, signal)
+  return identifyAsVisitor(photo, side, {
+    signal,
+    onPlace: p => {
+      if (!signal.aborted) queuePlace.value = p
+    },
   })
 }
 const runError = ref<string | null>(null)
@@ -578,8 +603,7 @@ async function identify(photo: Photo, known?: Known) {
   }
 }
 async function identifyOnline(photo: Photo, known?: Known) {
-  runError.value = null
-  busy.value = 'sending'
+  const signal = startOnline('sending')
   const mine = run
   try {
     const canvas = await photoCanvas(photo.blob).catch(() => null)
@@ -593,7 +617,7 @@ async function identifyOnline(photo: Photo, known?: Known) {
     if (mine !== run) return
     const side = sideValue.value
     const started = performance.now()
-    const out = await readOnServer(sent, side)
+    const out = await readOnServer(sent, side, signal)
     if (mine !== run) return
     const answeredHead = onlineHeadFile(out.head)
     if (answeredHead) serverHead.value = answeredHead
@@ -622,7 +646,7 @@ async function identifyOnline(photo: Photo, known?: Known) {
     if (mine === run) keepFailed(photo, known, onlineError(err))
   } finally {
     if (mine === run) {
-      busy.value = null
+      finishOnline()
       sideChangedMeanwhile()
     }
   }
@@ -633,12 +657,11 @@ async function rereadOnline() {
   // Only while online is in use: otherwise the side is kept for the next photo and the old result stays as it is.
   if (!r || r.source !== 'online' || !r.photo || r.side === sideValue.value || busy.value || mode.value !== 'online') return
   const side = sideValue.value
-  runError.value = null
-  busy.value = 'analysing'
+  const signal = startOnline('analysing')
   const mine = run
   try {
     const started = performance.now()
-    const out = await readOnServer(r.photo, side)
+    const out = await readOnServer(r.photo, side, signal)
     if (result.value !== r || mine !== run) return
     const answeredHead = onlineHeadFile(out.head)
     if (answeredHead) serverHead.value = answeredHead
@@ -652,7 +675,7 @@ async function rereadOnline() {
     sideFromResult(r)
   } finally {
     if (mine === run) {
-      busy.value = null
+      finishOnline()
       sideChangedMeanwhile()
     }
   }
@@ -1776,9 +1799,7 @@ function removeShot(at: string) {
 }
 /** «Borrar fotos»: the strip and the result on screen; «Mis identificaciones» keeps them. */
 function clearPhotos() {
-  run++
-  visitorAbort?.abort()
-  busy.value = null
+  stopRun()
   shots.value = []
   failedReads.value = []
   clearResult()
@@ -1792,7 +1813,7 @@ const busyText = computed(() =>
       ? t('Analizando en el servidor… unos {s} s.', { s: numText(queuePlace.value.waitS) })
       : busy.value === 'loading'
         ? t('Preparando el identificador… la primera foto tarda más.')
-        : busy.value === 'sending'
+        : onlineAbort.value
           ? t('Analizando en el servidor…')
           : busy.value === 'analysing'
             ? t('Analizando la foto…')
@@ -2097,8 +2118,7 @@ onBeforeUnmount(() => {
   unmounted = true
   confirmarIdle?.()
   // Left through the app (another tab): a visitor's place is given up (DELETE) and nothing of this run lands after.
-  run++
-  visitorAbort?.abort()
+  stopRun()
   stopSessionWatch?.()
   removeEventListener('online', goOnline)
   removeEventListener('offline', goOffline)
@@ -2157,11 +2177,16 @@ onBeforeUnmount(() => {
 
     <!-- The photos of this visit: add, camera, clear (the Wings Gallery's strip) -->
     <PhotoBar
-      v-if="checked && canIdentify"
+      v-if="checked && (canIdentify || onlineAbort)"
       class="mb-2 sm:mb-4"
       :shots="shotList"
       :current="result?.at ?? null"
       :busy="busyText"
+      :cancellable="!!onlineAbort"
+      :hint="slowConnection ? (anyReady
+        ? $t('Conexión lenta. Puede cancelar o usar «En este teléfono».')
+        : $t('Conexión lenta. Puede cancelar y volver a intentarlo.')) : null"
+      @cancel="cancelOnline"
       :disabled="!!busy"
       :paste-keys="finePointer ? (isMac ? '⌘V' : 'Ctrl+V') : null"
       @select="selectShot"

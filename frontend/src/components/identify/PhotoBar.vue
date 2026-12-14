@@ -25,11 +25,13 @@ const props = defineProps<{
   current: string | null
   /** What is happening now (preparing, sending, analysing), or null. */
   busy: string | null
+  cancellable?: boolean
+  hint?: string | null
   disabled: boolean
   /** Paste and drop work here (a mouse and keyboard): the start says so. */
   pasteKeys: string | null
 }>()
-defineEmits<{ select: [at: string]; remove: [at: string]; files: []; camera: []; clear: [] }>()
+defineEmits<{ select: [at: string]; remove: [at: string]; files: []; camera: []; clear: []; cancel: [] }>()
 
 const stripRow = ref<InstanceType<typeof ScrollRow>>()
 const stripMore = ref<MoreSide>('none')
@@ -130,8 +132,8 @@ watch(
         >
           <ImageMinus :size="18" />
         </button>
-        <span v-if="busy" class="hidden shrink-0 items-center gap-1 text-sm text-fg-muted sm:flex" role="status"><LoaderCircle :size="16" class="animate-spin" />{{ busy }}</span>
-        <span v-else-if="current" class="hidden shrink-0 items-center gap-1 text-sm text-success-text sm:flex"><Check :size="16" />{{ $t('Identificada') }}</span>
+        <span v-if="busy && !cancellable" class="hidden shrink-0 items-center gap-1 text-sm text-fg-muted sm:flex" role="status"><LoaderCircle :size="16" class="animate-spin" />{{ busy }}</span>
+        <span v-else-if="current && !busy" class="hidden shrink-0 items-center gap-1 text-sm text-success-text sm:flex"><Check :size="16" />{{ $t('Identificada') }}</span>
         <button
           class="ml-auto flex min-h-11 shrink-0 items-center gap-1 rounded-md px-1.5 sm:min-h-12 text-sm font-medium text-brand-text underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
           data-testid="clear-photos"
@@ -140,7 +142,7 @@ watch(
           <X :size="16" /><span class="max-[389px]:hidden">{{ $t('Borrar fotos') }}</span><span class="hidden max-[389px]:inline">{{ $t('Borrar') }}</span>
         </button>
       </div>
-      <p v-if="busy" class="mt-1 flex items-center gap-1 px-1 text-sm text-fg-muted sm:hidden" role="status"><LoaderCircle :size="16" class="animate-spin" />{{ busy }}</p>
+      <p v-if="busy && !cancellable" class="mt-1 flex items-center gap-1 px-1 text-sm text-fg-muted sm:hidden" role="status"><LoaderCircle :size="16" class="animate-spin" />{{ busy }}</p>
     </div>
 
     <div v-else class="p-2" data-testid="photo-start">
@@ -151,7 +153,13 @@ watch(
         <button class="btn min-h-12 border-brand px-5 text-base text-brand-text" :disabled="disabled" data-testid="add-photos" @click="$emit('files')"><ImagePlus :size="20" />{{ $t('Añadir fotos') }}</button>
       </div>
       <p v-if="pasteKeys" class="mt-2 text-sm text-fg-subtle">{{ $t('También puede pegar una imagen ({keys}) o arrastrarla a la página.', { keys: pasteKeys }) }}</p>
-      <p v-if="busy" class="mt-2 flex items-center gap-1 text-sm" role="status"><LoaderCircle :size="16" class="animate-spin" />{{ busy }}</p>
+    </div>
+    <div v-if="busy && (cancellable || !shots.length)" class="mt-1 px-1 text-sm text-fg-muted">
+      <div class="flex items-center gap-2">
+        <span class="flex items-center gap-1" role="status"><LoaderCircle :size="16" class="shrink-0 animate-spin" />{{ busy }}</span>
+        <button v-if="cancellable" type="button" class="btn min-h-11 shrink-0 px-2" data-testid="cancel-online" @click="$emit('cancel')">{{ $t('Cancelar') }}</button>
+      </div>
+      <p v-if="hint" class="hint" role="status">{{ hint }}</p>
     </div>
   </section>
 </template>

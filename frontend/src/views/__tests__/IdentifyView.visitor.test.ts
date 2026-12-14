@@ -54,9 +54,6 @@ vi.mock('../../lib/identifyOnline', async orig => {
         signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
         queue.calls.push({ side, signal, place: p => onPlace?.(p), answer: resolve })
       }),
-    identifyOnServer: async () => {
-      throw new Error('the team path is not used signed out')
-    },
     photoCanvas: async () => Object.assign(document.createElement('canvas'), { width: 400, height: 300 }),
     jpegBase64: () => 'AA==',
     squareCrop: () => 'data:image/jpeg;base64,AA==',
@@ -75,6 +72,7 @@ vi.mock('../../lib/offlinePhoto', async orig => {
 let unmount = () => {}
 afterEach(() => {
   unmount()
+  vi.useRealTimers()
   queue.calls = []
   phone.ready = false
   phone.hold = null
@@ -87,7 +85,7 @@ afterEach(() => {
   locale.value = 'en'
 })
 
-async function mountSignedOut(stored: Record<string, unknown> | null = null) {
+async function mountIdentify(stored: Record<string, unknown> | null = null, signedIn = false) {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
   vi.stubGlobal('fetch', async () => new Response('{}', { status: 404 }))
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage() {}, putImageData() {}, createImageData: () => ({ data: [] }) } as never)
@@ -99,7 +97,7 @@ async function mountSignedOut(stored: Record<string, unknown> | null = null) {
   setActivePinia(pinia)
   const session = useSession()
   session.ready = true
-  session.user = null
+  session.user = signedIn ? ({ id: 7, username: 'lab', displayName: 'Lab', role: 'admin' } as never) : null
   const { default: IdentifyView } = await import('../IdentifyView.vue')
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/identificar', component: IdentifyView }, { path: '/buscar', component: { template: '<div />' } }] })
   await router.push('/identificar')
@@ -124,13 +122,72 @@ const modeOf = (host: HTMLElement) =>
 
 const answer = { species: [['Oleria onega', 0.9]], subspecies: [], genus: [['Oleria', 0.95]], recorded: null, crop: 'success', wingBox: null, prior: null, ms: 400 }
 
+describe('IdentifyView online cancellation', () => {
+  it('aborts the team upload, frees the picker and ignores a late answer without a failed read', async () => {
+    phone.ready = true
+    const { host } = await mountIdentify(null, true)
+    let reply!: (response: Response) => void
+    let signal!: AbortSignal
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+      if (!url.endsWith('ai/identify-photo')) return Promise.resolve(new Response('{}', { status: 404 }))
+      signal = init.signal!
+      return new Promise<Response>(resolve => (reply = resolve))
+    })
+    vi.useFakeTimers()
+    host.querySelector('input[multiple]')!.dispatchEvent(new Event('change'))
+    await vi.advanceTimersByTimeAsync(14_999)
+    expect(signal.aborted).toBe(false)
+    expect(host.textContent).not.toContain('Conexión lenta')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(host.textContent).toContain('Puede cancelar o usar «En este teléfono»')
+    host.querySelector<HTMLButtonElement>('[data-testid=cancel-online]')!.click()
+    await nextTick()
+    expect(signal.aborted).toBe(true)
+    expect(host.querySelector<HTMLButtonElement>('[data-testid=add-photos]')!.disabled).toBe(false)
+    expect(host.textContent).not.toContain('Conexión lenta')
+    reply(Response.json(answer))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(host.querySelector('[data-testid=headline], [role=alert], [data-testid=cancel-online]')).toBeNull()
+  })
+
+  it('clears the retry hint on success and a visitor abort never becomes a failed read', async () => {
+    const { host } = await mountIdentify()
+    vi.useFakeTimers()
+    const input = host.querySelector('input[multiple]')!
+    input.dispatchEvent(new Event('change'))
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(host.textContent).toContain('Puede cancelar y volver a intentarlo')
+    queue.calls[0].answer(answer)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(host.textContent).not.toContain('Conexión lenta')
+    expect(host.querySelector('[data-testid=headline]')).not.toBeNull()
+    input.dispatchEvent(new Event('change'))
+    await vi.advanceTimersByTimeAsync(0)
+    host.querySelector<HTMLButtonElement>('[data-testid=cancel-online]')!.click()
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(queue.calls[1].signal!.aborted).toBe(true)
+    expect(host.textContent).not.toMatch(/Conexión lenta|Reintentar/)
+  })
+
+  it('clears the pending hint timer on unmount', async () => {
+    const { host } = await mountIdentify()
+    vi.useFakeTimers()
+    host.querySelector('input[multiple]')!.dispatchEvent(new Event('change'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
+    unmount()
+    unmount = () => {}
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
 describe('IdentifyView signed out, the server open to visitors', () => {
   it('a visitor with nothing on the phone starts online; one whose phone has a model stays on the phone', async () => {
-    const first = await mountSignedOut()
+    const first = await mountIdentify()
     expect(modeOf(first.host)).toMatch(/En línea/)
     unmount()
     phone.ready = true
-    const second = await mountSignedOut()
+    const second = await mountIdentify()
     expect(modeOf(second.host)).toMatch(/En este teléfono/)
   })
 
@@ -138,7 +195,7 @@ describe('IdentifyView signed out, the server open to visitors', () => {
     phone.ready = true
     let release = () => {}
     phone.hold = new Promise<void>(r => (release = r))
-    const { host, settle } = await mountSignedOut()
+    const { host, settle } = await mountIdentify()
     const file = new File(['x'], 'a.jpg', { type: 'image/jpeg' })
     const paste = Object.assign(new Event('paste', { cancelable: true }), { clipboardData: { items: [], files: [file] } })
     dispatchEvent(paste)
@@ -152,7 +209,7 @@ describe('IdentifyView signed out, the server open to visitors', () => {
 
   it('a side change read again in the queue shows the place and the wait', async () => {
     const restored = { at: '2026-11-17T06:00:00.000Z', source: 'online', visitor: true, crop: 'data:image/jpeg;base64,AA==', status: 'success', ms: 400, server: answer, photo: 'AA==', side: null }
-    const { host, settle } = await mountSignedOut(restored)
+    const { host, settle } = await mountIdentify(restored)
     expect(host.querySelector('[data-testid=headline]')!.textContent).toContain('Oleria onega')
     const east = [...host.querySelectorAll<HTMLButtonElement>('[data-testid=settings] [role=radio]')].find(b => /Este/.test(b.textContent ?? ''))!
     east.click()
@@ -168,7 +225,7 @@ describe('IdentifyView signed out, the server open to visitors', () => {
   })
 
   it('retries the same failed photo without another camera or picker action', async () => {
-    const { host, settle } = await mountSignedOut()
+    const { host, settle } = await mountIdentify()
     const input = host.querySelector<HTMLInputElement>('input[type=file][multiple]')!
     input.dispatchEvent(new Event('change'))
     await settle()
@@ -186,7 +243,7 @@ describe('IdentifyView signed out, the server open to visitors', () => {
   })
 
   it('leaving through the app while waiting gives the place up', async () => {
-    const { host, settle, router } = await mountSignedOut()
+    const { host, settle, router } = await mountIdentify()
     const input = host.querySelector<HTMLInputElement>('input[type=file][multiple]')!
     Object.defineProperty(input, 'files', { configurable: true, value: [new File(['x'], 'a.jpg', { type: 'image/jpeg' })] })
     input.dispatchEvent(new Event('change'))
@@ -203,7 +260,7 @@ describe('IdentifyView signed out, the server open to visitors', () => {
   it('leaving while photoCountry is still resolving does not start a visitor upload', async () => {
     let release = () => {}
     countryHold.hold = new Promise<void>(r => (release = r))
-    const { host, settle, router } = await mountSignedOut()
+    const { host, settle, router } = await mountIdentify()
     const input = host.querySelector<HTMLInputElement>('input[type=file][multiple]')!
     Object.defineProperty(input, 'files', { configurable: true, value: [new File(['x'], 'a.jpg', { type: 'image/jpeg' })] })
     input.dispatchEvent(new Event('change'))
