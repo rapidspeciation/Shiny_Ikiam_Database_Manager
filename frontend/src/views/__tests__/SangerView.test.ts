@@ -287,21 +287,43 @@ it('replaces the sex comparison, flags the outlier and keeps the epithet decisio
 
 it('distinguishes absent and uncertain OCR from known conflicting readings in both languages', async () => {
   await mount({}, [
-    { ...candidates[0], sex: { db: 'male', ocr: 'none', model: 'male', modelProb: 0 } },
+    { ...candidates[0], sex: { db: 'male', ocr: 'none', ocrText: ' Sin Marca ', model: 'male', modelProb: 0 } },
     { ...candidates[1], sex: { db: 'female', ocr: 'unclear', model: 'male' } },
-    { ...candidates[2], sex: { db: null, ocr: null } },
+    { ...candidates[2], field: 'form/epithet', sex: { db: null, ocr: null } },
   ])
   expect(get('[data-differs]')).toBeNull()
   expect(get('[data-sex]').textContent).toContain('sin marca')
+  expect(get('[data-source=ocr]').textContent).not.toContain('«')
   expect(get('[data-sex]').textContent).toContain('0%')
   await key('ArrowRight')
   expect(get('[data-source=ocr]').textContent).toContain('dudoso')
   expect(document.querySelectorAll('[data-differs]')).toHaveLength(2)
   locale.value = 'en'
   await nextTick()
-  for (const label of ['Database', 'Envelope OCR', 'Model (photo)', 'Differs'])
+  for (const label of ['Database', 'Envelope OCR', 'Model (photo)', 'Differs', 'unclear'])
     expect(get('[data-sex]').textContent).toContain(label)
   await key('ArrowRight')
   expect(get('[data-differs]')).toBeNull()
   expect(get('[data-sex]').textContent?.match(/—/g)).toHaveLength(3)
+})
+
+it('uses CSV sex values for partial enrichment, tints the prediction and caps near-certain confidence', async () => {
+  await mount({}, [
+    { ...candidates[0], sex: { ocr: 'male', modelProb: .999 } },
+    { ...candidates[1], sex: { db: null, model: null, ocr: 'female', modelProb: .994 } },
+    { ...candidates[2], sex: { ocr: 'none', ocrText: 'solo CAM', modelProb: .995 } },
+  ])
+  expect(get('[data-source=db]').textContent).toContain('hembra')
+  expect(get('[data-source=db] [data-differs]')).toBeTruthy()
+  const model = () => get('[data-source=model]')
+  expect(model().textContent).toContain('macho')
+  expect(model().textContent).toContain('>99%')
+  expect(model().classList.contains('bg-brand-soft')).toBe(true)
+  await key('ArrowRight')
+  expect(model().querySelector('span')?.textContent).toBe('99%')
+  expect(model().classList.contains('bg-brand-soft')).toBe(false)
+  expect(model().querySelector('[data-differs]')).toBeTruthy()
+  await key('ArrowRight')
+  expect(model().textContent).toContain('>99%')
+  expect(get('[data-source=ocr]').textContent).toContain('«solo CAM»')
 })

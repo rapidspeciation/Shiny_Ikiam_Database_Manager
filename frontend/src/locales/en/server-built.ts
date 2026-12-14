@@ -413,7 +413,7 @@ export default {
   'hora, especie y sexo': 'time, species and sex',
   empate: 'tie',
   orden: 'order',
-  dudoso: 'doubtful',
+  dudoso: 'unclear',
   '. La hora de la nota ({t}) no cabe entre los puntos vecinos ({a}–{b}): el punto pudo añadirse en otro lugar':
     '. The note’s time ({t}) does not fit between the neighbouring points ({a}–{b}): the point may have been added elsewhere',
   '. La hora de la nota ({t}) es anterior a la del punto previo ({a}): el punto pudo añadirse después, en otro lugar':

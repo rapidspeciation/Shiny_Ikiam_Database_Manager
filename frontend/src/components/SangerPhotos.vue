@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch, type ObjectDirective } from 'vue'
+import { onBeforeUnmount, ref, watch, type ObjectDirective } from 'vue'
 import { Expand, X, Minus, Plus } from 'lucide-vue-next'
 import { IDENTITY, MAX_SCALE, panBy, pinch, toggleAt, wheel, zoomAt, type View } from '../lib/zoomPan'
 import { apiRoot } from '../lib/api'
@@ -73,16 +73,19 @@ function apply(v: View) {
   view.value = { s: v.s, x: bound(v.x, width, insetX), y: bound(v.y, height, insetY) }
 }
 
-function initialView(img: HTMLImageElement) {
-  view.value = IDENTITY
-  insetX = insetY = 0
-  const { width: w, height: h } = size()
-  if (!img.naturalWidth || !img.naturalHeight || !w || !h) return
+let userAdjusted = false
+function adjust(v: View) {
+  userAdjusted = true
+  apply(v)
+}
+
+function layout(img: HTMLImageElement, w: number, h: number) {
   const fit = Math.min(w / img.naturalWidth, h / img.naturalHeight)
   const iw = img.naturalWidth * fit
   const ih = img.naturalHeight * fit
   insetX = (w - iw) / 2
   insetY = (h - ih) / 2
+  if (userAdjusted) return apply(view.value)
   const box = panel.value !== 'label' && props.views[panel.value]
   if (!box) return
   const [left, top, right, bottom] = box
@@ -99,7 +102,19 @@ const vPhoto: ObjectDirective<HTMLElement, Panel> = {
     const img = pairs.get(props.cam)![value === 'label' ? 'd' : value]
     const home = img.parentElement!
     el.append(img)
-    const fit = () => initialView(img)
+    userAdjusted = false
+    insetX = insetY = 0
+    view.value = IDENTITY
+    let width = 0
+    let height = 0
+    const fit = () => {
+      const r = size()
+      if (!img.naturalWidth || !img.naturalHeight || !r.width || !r.height) return
+      if (width === r.width && height === r.height) return
+      width = r.width
+      height = r.height
+      layout(img, width, height)
+    }
     fit()
     img.addEventListener('load', fit)
     const observer = new ResizeObserver(fit)
@@ -116,13 +131,18 @@ function show(key: Panel) {
   if (!dialog.value?.open) {
     opener = document.activeElement as HTMLElement
     dialog.value?.showModal()
+    // At either zoom limit Chromium can move focus from a disabled button to body.
+    window.addEventListener('keydown', onKey, true)
   }
   resetGesture()
   opened.value = true
   panel.value = key
 }
+const stopKeys = () => window.removeEventListener('keydown', onKey, true)
+onBeforeUnmount(stopKeys)
 function closed() {
   if (dialog.value?.open) return
+  stopKeys()
   opened.value = false
   resetGesture()
   opener?.focus({ preventScroll: true })
@@ -131,17 +151,18 @@ function closed() {
 defineExpose({ open: () => show('d') })
 function zoomBy(k: number) {
   const { width: w, height: h } = size()
-  apply(zoomAt(view.value, view.value.s * k, w / 2, h / 2, w, h))
+  adjust(zoomAt(view.value, view.value.s * k, w / 2, h / 2, w, h))
 }
 function onKey(e: KeyboardEvent) {
   if (!dialog.value?.open || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return
+  if (e.key === ' ' && e.target instanceof HTMLButtonElement && dialog.value.contains(e.target)) return
   const key = e.key.toLowerCase()
   const order = Object.keys(panels) as Panel[]
   if (key === 'arrowleft' || key === 'arrowright') {
     show(order[(order.indexOf(panel.value) + (key === 'arrowleft' ? -1 : 1) + order.length) % order.length])
   } else if (key === '+' || key === '=') zoomBy(1.5)
   else if (key === '-') zoomBy(1 / 1.5)
-  else if (key === '0') view.value = IDENTITY
+  else if (key === '0') adjust(IDENTITY)
   else if (key === 'escape' || key === ' ' || key === 'z') {
     if (!e.repeat) dialog.value.close()
   } else return
@@ -151,11 +172,16 @@ function onKey(e: KeyboardEvent) {
 function onWheel(e: WheelEvent) {
   const r = size()
   const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1
-  apply(wheel(view.value, e.deltaY * unit, e.clientX - r.left, e.clientY - r.top, r.width, r.height))
+  adjust(wheel(view.value, e.deltaY * unit * (e.ctrlKey ? 5 : 1), e.clientX - r.left, e.clientY - r.top, r.width, r.height))
 }
 function toggle(e: MouseEvent) {
   const r = size()
-  apply(toggleAt(view.value, e.clientX - r.left, e.clientY - r.top, r.width, r.height))
+  adjust(toggleAt(view.value, e.clientX - r.left, e.clientY - r.top, r.width, r.height))
+}
+
+let lastPointerType = ''
+function doubleClick(e: MouseEvent) {
+  if (lastPointerType !== 'touch') toggle(e)
 }
 
 const pointers = new Map<number, PointerEvent>()
@@ -163,12 +189,14 @@ let tapStart: PointerEvent | null = null
 let lastTap: PointerEvent | null = null
 const distance = (a: PointerEvent, b: PointerEvent) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
 function resetGesture() {
+  lastPointerType = ''
   pointers.clear()
   dragging.value = false
   tapStart = lastTap = null
 }
 function down(e: PointerEvent) {
   if (e.button !== 0 || pointers.size >= 2) return
+  lastPointerType = e.pointerType
   frame.value?.setPointerCapture?.(e.pointerId)
   pointers.set(e.pointerId, e)
   dragging.value = true
@@ -187,8 +215,8 @@ function move(e: PointerEvent) {
   if (other) {
     const scaled = pinch(view.value, distance(prev, other), distance(e, other),
       (prev.clientX + other.clientX) / 2 - left, (prev.clientY + other.clientY) / 2 - top, w, h)
-    apply(panBy(scaled, dx / 2, dy / 2, w, h))
-  } else apply(panBy(view.value, dx, dy, w, h))
+    adjust(panBy(scaled, dx / 2, dy / 2, w, h))
+  } else adjust(panBy(view.value, dx, dy, w, h))
 }
 function up(e: PointerEvent) {
   if (!pointers.delete(e.pointerId)) return
@@ -214,23 +242,23 @@ function up(e: PointerEvent) {
     </button>
   </div>
   <button class="btn-ghost w-full text-sm" @click="show('label')">{{ $t('Ver foto completa y etiqueta') }}</button>
-  <dialog ref="dialog" class="m-auto h-dvh max-h-none w-screen max-w-none bg-black p-0 text-white backdrop:bg-black/90" :aria-label="cam" @keydown="onKey" @close="closed">
+  <dialog ref="dialog" class="m-auto h-dvh max-h-none w-screen max-w-none bg-black p-0 text-white [--focus:#fff] backdrop:bg-black/90" :aria-label="cam" @close="closed">
     <div v-if="opened" class="flex h-full flex-col">
       <div class="grid grid-cols-[1fr_auto] items-center gap-1 p-1 text-sm sm:flex">
         <strong class="mr-auto px-2 text-xs sm:text-base">{{ cam }}</strong>
         <div class="col-span-2 row-start-2 flex justify-center gap-1">
-          <button v-for="(name,key) in panels" :key="key" :aria-pressed="panel === key" class="min-h-11 rounded-md px-3 aria-pressed:bg-white aria-pressed:text-black" @click="show(key)">{{ $t(name) }}</button>
+          <button v-for="(name,key) in panels" :key="key" :aria-pressed="panel === key" class="min-h-11 rounded-md px-3 aria-[pressed=false]:hover:bg-white/15 aria-pressed:bg-white aria-pressed:text-black" @click="show(key)">{{ $t(name) }}</button>
         </div>
         <div class="flex items-center">
-          <button class="grid size-11 place-items-center disabled:opacity-40" :disabled="view.s <= 1" :aria-label="$t('Reducir')" @click="zoomBy(1 / 1.5)"><Minus /></button>
-          <button class="min-h-11 min-w-20 tabular-nums" @click="view = IDENTITY">{{ $t('Ajustar') }} {{ +view.s.toFixed(1) }}×</button>
-          <button class="grid size-11 place-items-center disabled:opacity-40" :disabled="view.s >= MAX_SCALE" :aria-label="$t('Ampliar')" @click="zoomBy(1.5)"><Plus /></button>
-          <button class="grid size-11 place-items-center" :aria-label="$t('Cerrar')" @click="dialog?.close()"><X /></button>
+          <button class="grid size-11 place-items-center rounded-md enabled:hover:bg-white/15 disabled:opacity-40" :disabled="view.s <= 1" :aria-label="$t('Reducir')" @click="zoomBy(1 / 1.5)"><Minus /></button>
+          <button class="min-h-11 min-w-20 rounded-md px-2 tabular-nums hover:bg-white/15" @click="adjust(IDENTITY)">{{ $t('Ajustar') }} {{ +view.s.toFixed(1) }}×</button>
+          <button class="grid size-11 place-items-center rounded-md enabled:hover:bg-white/15 disabled:opacity-40" :disabled="view.s >= MAX_SCALE" :aria-label="$t('Ampliar')" @click="zoomBy(1.5)"><Plus /></button>
+          <button class="grid size-11 place-items-center rounded-md enabled:hover:bg-white/15" :aria-label="$t('Cerrar')" @click="dialog?.close()"><X /></button>
         </div>
       </div>
       <div ref="frame" class="min-h-0 flex-1 touch-none overflow-hidden overscroll-contain select-none"
-        :class="view.s > 1 ? (dragging ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-zoom-in'"
-        @wheel.prevent="onWheel" @dblclick="toggle" @pointerdown.prevent="down" @pointermove="move"
+        :class="view.s > 1 ? (dragging ? 'cursor-grabbing' : 'cursor-grab') : ''"
+        @wheel.prevent="onWheel" @dblclick="doubleClick" @pointerdown.prevent="down" @pointermove="move"
         @pointerup="up" @pointercancel="up" @lostpointercapture="up">
         <div :key="panel" v-photo="panel" class="photo h-full origin-top-left"
           :style="{ transform: 'translate(' + view.x + 'px, ' + view.y + 'px) scale(' + view.s + ')' }" />

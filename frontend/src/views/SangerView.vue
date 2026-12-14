@@ -77,14 +77,22 @@ const comment = computed({
 })
 const dirty = computed(() => comment.value !== (answer.value?.comment ?? ''))
 const value = (s: string) => s === 'female' ? t('hembra') : s === 'male' ? t('macho') : s
+const ocrQuote = computed(() => {
+  const sex = current.value?.sex
+  const text = sex?.ocrText?.trim()
+  return sex?.ocr === 'none' && text?.toLowerCase() === 'sin marca' ? '' : text
+})
 const sexColumns = computed(() => {
   const sex = current.value?.sex
   if (!sex) return []
-  const known = [sex.db, sex.ocr, sex.model].filter(v => v === 'male' || v === 'female')
+  const row = current.value
+  const db = sex.db ?? (row.field === 'sex' ? row.recorded : null)
+  const model = sex.model ?? (row.field === 'sex' ? row.predicted : null)
+  const known = [db, sex.ocr, model].filter(v => v === 'male' || v === 'female')
   const columns = [
-    { key: 'db', label: t('Base de datos'), result: sex.db },
+    { key: 'db', label: t('Base de datos'), result: db },
     { key: 'ocr', label: t('OCR del sobre'), result: sex.ocr },
-    { key: 'model', label: t('Modelo (foto)'), result: sex.model },
+    { key: 'model', label: t('Modelo (foto)'), result: model },
   ]
   return columns.map(({ key, label, result }) => ({
     key, label,
@@ -266,19 +274,20 @@ onBeforeUnmount(() => {
               :class="{ 'mt-1 text-sm': current.field !== 'sex' }">
               <div v-for="col in sexColumns" :key="col.key" :data-source="col.key"
                 class="min-w-0 px-1.5 py-1 sm:px-3"
-                :class="{ 'bg-amber-50 text-amber-950 ring-1 ring-inset ring-amber-600': col.differs }">
+                :class="{ 'bg-amber-50 text-amber-950 ring-1 ring-inset ring-amber-600': col.differs,
+                  'bg-brand-soft': current.field === 'sex' && col.key === 'model' && !col.differs }">
                 <dt class="text-[11px] leading-4 sm:text-xs" :class="{ 'text-fg-muted': !col.differs }">{{ col.label }}</dt>
                 <dd class="flex flex-wrap items-baseline gap-x-1 font-semibold">
                   {{ col.text }}
-                  <span v-if="col.key === 'model' && current.sex.modelProb != null" class="rounded bg-black/10 px-1 text-xs tabular-nums dark:bg-white/15">{{ Math.round(current.sex.modelProb * 100) }}%</span>
+                  <span v-if="col.key === 'model' && current.sex.modelProb != null" class="rounded bg-black/10 px-1 text-xs tabular-nums dark:bg-white/15">{{ current.sex.modelProb >= .995 ? '>99' : Math.round(current.sex.modelProb * 100) }}%</span>
                   <span v-if="col.differs" data-differs class="text-[11px] leading-4">≠ {{ $t('Difiere') }}</span>
                 </dd>
-                <dd v-if="col.key === 'ocr' && current.sex.ocrText" class="truncate text-xs text-fg-muted" :title="current.sex.ocrText">«{{ current.sex.ocrText }}»</dd>
+                <dd v-if="col.key === 'ocr' && ocrQuote" class="truncate text-xs" :class="col.differs ? 'opacity-80' : 'text-fg-muted'" :title="ocrQuote">«{{ ocrQuote }}»</dd>
               </div>
             </dl>
             <SangerPhotos v-if="current.views" ref="photos" :cam="current.cam" :next-cam="nextPhoto?.views ? nextPhoto.cam : undefined" :views="current.views" />
             <p v-else class="py-2" role="alert">{{ $t('Sin foto') }}</p>
-            <fieldset :disabled="failed?.id === current.id">
+            <fieldset class="mt-2.5" :disabled="failed?.id === current.id">
               <legend class="mb-1.5 text-sm font-medium">{{ $t('¿Estás de acuerdo con la predicción?') }}</legend>
               <div class="grid grid-cols-3 gap-1.5">
                 <button v-for="choice in choices" :key="choice.key" :data-answer="choice.key" class="choice"

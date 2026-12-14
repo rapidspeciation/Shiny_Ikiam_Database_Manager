@@ -13,7 +13,7 @@ const click = async (selector: string) => {
   await nextTick()
 }
 const key = async (key: string) => {
-  get('dialog').dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey: key === '+' }))
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, shiftKey: key === '+' }))
   await nextTick()
 }
 const pointer = (type: string, x: number, id = 1, pointerType = 'mouse') =>
@@ -37,6 +37,7 @@ afterEach(() => {
   unmount()
   document.body.replaceChildren()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 it('frames the wing, cycles through uncropped ventral and label, and returns the same node and focus', async () => {
@@ -115,4 +116,82 @@ it('pinches, continues panning with the remaining finger and double taps to fit'
   }
   await nextTick()
   expect(transform()).toBe(fit)
+})
+
+it('keeps body-level shortcuts after either zoom button disables and leaves button activation native', async () => {
+  await mount()
+  const plus = 'dialog [aria-label="Ampliar"]'
+  const minus = 'dialog [aria-label="Reducir"]'
+  for (const k of [' ', 'Enter']) {
+    const event = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })
+    get(plus).dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(false)
+    expect(get('dialog[open]')).toBeTruthy()
+  }
+  for (const selector of [plus, minus]) {
+    get(selector).focus()
+    for (let i = 0; i < 6 && !get(selector).hasAttribute('disabled'); i++) await click(selector)
+    expect(get(selector).hasAttribute('disabled')).toBe(true)
+    if (selector === plus) {
+      expect(transform()).toContain('scale(6)')
+      await key('-')
+      expect(transform()).toContain('scale(4)')
+    } else {
+      expect(transform()).toBe(fit)
+      await key('+')
+      expect(transform()).toContain('scale(1.5)')
+    }
+  }
+  await key('0')
+  expect(transform()).toBe(fit)
+  await key('ArrowRight')
+  expect(get('dialog [aria-pressed=true]').textContent).toBe('Dorsal')
+  await key('z')
+  expect(get('dialog[open]')).toBeNull()
+})
+
+it('preserves manual zoom and pan on duplicate observer notifications and dimension changes', async () => {
+  let resize!: () => void
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { resize = callback }
+    observe() {}
+    disconnect() {}
+  })
+  await mount(false)
+  await key('+')
+  pointer('down', 100)
+  pointer('move', 125)
+  pointer('up', 125)
+  await nextTick()
+  const before = transform()
+  expect(before).toContain('scale(3)')
+  resize()
+  await nextTick()
+  expect(transform()).toBe(before)
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue(new DOMRect(10, 20, 400, 280))
+  resize()
+  await nextTick()
+  expect(transform()).toBe(before)
+  await key('0')
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue(new DOMRect(10, 20, 400, 300))
+  resize()
+  await nextTick()
+  expect(transform()).toBe(fit)
+})
+
+it('ignores a synthetic double click following a touch double tap and accelerates trackpad pinch', async () => {
+  await mount()
+  for (let i = 0; i < 2; i++) {
+    pointer('down', 110, 1, 'touch')
+    pointer('up', 110, 1, 'touch')
+  }
+  frame().dispatchEvent(new MouseEvent('dblclick', { clientX: 110, clientY: 100 }))
+  await nextTick()
+  expect(transform()).toContain('scale(2.5)')
+  await key('0')
+  const wheel = new WheelEvent('wheel', { deltaY: -Math.log(2) / .0075 })
+  Object.defineProperties(wheel, { clientX: { value: 110 }, clientY: { value: 100 }, ctrlKey: { value: true } })
+  frame().dispatchEvent(wheel)
+  await nextTick()
+  expect(transform()).toContain('scale(2)')
 })
