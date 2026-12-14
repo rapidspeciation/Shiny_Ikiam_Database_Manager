@@ -153,13 +153,14 @@ watch(
         <button class="btn min-h-12 border-brand px-5 text-base text-brand-text" :disabled="disabled" data-testid="add-photos" @click="$emit('files')"><ImagePlus :size="20" />{{ $t('Añadir fotos') }}</button>
       </div>
       <p v-if="pasteKeys" class="mt-2 text-sm text-fg-subtle">{{ $t('También puede pegar una imagen ({keys}) o arrastrarla a la página.', { keys: pasteKeys }) }}</p>
+      <p v-if="busy && !cancellable" class="mt-2 flex items-center gap-1 text-sm" role="status"><LoaderCircle :size="16" class="animate-spin" />{{ busy }}</p>
     </div>
-    <div v-if="busy && (cancellable || !shots.length)" class="mt-1 px-1 text-sm text-fg-muted">
-      <div class="flex items-center gap-2">
+    <div v-if="busy && cancellable" class="mt-1 text-sm text-fg-muted" :class="shots.length ? 'px-1' : 'px-2'">
+      <div class="flex flex-wrap items-center gap-2">
         <span class="flex items-center gap-1" role="status"><LoaderCircle :size="16" class="shrink-0 animate-spin" />{{ busy }}</span>
-        <button v-if="cancellable" type="button" class="btn min-h-11 shrink-0 px-2" data-testid="cancel-online" @click="$emit('cancel')">{{ $t('Cancelar') }}</button>
+        <button type="button" class="btn min-h-11 shrink-0 px-2" data-testid="cancel-online" @click="$emit('cancel')">{{ $t('Cancelar') }}</button>
       </div>
-      <p v-if="hint" class="hint" role="status">{{ hint }}</p>
+      <p class="hint mt-1 empty:mt-0" role="status">{{ hint }}</p>
     </div>
   </section>
 </template>

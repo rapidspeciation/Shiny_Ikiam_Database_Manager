@@ -149,9 +149,18 @@ export function onlineError(err: unknown): string {
 }
 
 /** The server's reading of a photo (base64 JPEG) with the side of the Andes. */
-export function identifyOnServer(photo: string, side: 'East' | 'West' | null, signal?: AbortSignal): Promise<ServerAnswer> {
-  const timeout = AbortSignal.timeout(150_000)
-  return api<ServerAnswer>('ai/identify-photo', { method: 'POST', body: { photo, side }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
+export async function identifyOnServer(photo: string, side: 'East' | 'West' | null, signal?: AbortSignal): Promise<ServerAnswer> {
+  const ctl = new AbortController()
+  const cancel = () => ctl.abort(signal?.reason)
+  if (signal?.aborted) cancel()
+  else signal?.addEventListener('abort', cancel)
+  const timer = setTimeout(() => ctl.abort(new DOMException('Timed out', 'TimeoutError')), 150_000)
+  try {
+    return await api<ServerAnswer>('ai/identify-photo', { method: 'POST', body: { photo, side }, signal: ctl.signal })
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', cancel)
+  }
 }
 
 /** A visitor's place in the server's queue (server/visitor-identify.mjs): 1 is the photo being read. */

@@ -464,8 +464,13 @@ const queuePlace = ref<VisitorPlace | null>(null)
 // Track the actual read even if connectivity changes the effective mode while it waits.
 const onlineAbort = shallowRef<AbortController | null>(null)
 const slowConnection = ref(false)
-let slowTimer: ReturnType<typeof setTimeout>
+let slowTimer: ReturnType<typeof setTimeout> | undefined
 function startOnline(state: 'sending' | 'analysing') {
+  // The next photo in a batch can supersede a side re-read of the previous one.
+  if (onlineAbort.value) {
+    onlineAbort.value.abort()
+    finishOnline()
+  }
   runError.value = null
   busy.value = state
   onlineAbort.value = new AbortController()
@@ -474,6 +479,7 @@ function startOnline(state: 'sending' | 'analysing') {
 }
 function finishOnline() {
   clearTimeout(slowTimer)
+  slowTimer = undefined
   slowConnection.value = false
   onlineAbort.value = null
   queuePlace.value = null
@@ -604,21 +610,20 @@ async function identify(photo: Photo, known?: Known) {
 }
 async function identifyOnline(photo: Photo, known?: Known) {
   const signal = startOnline('sending')
-  const mine = run
   try {
     const canvas = await photoCanvas(photo.blob).catch(() => null)
-    if (mine !== run) return
+    if (signal.aborted) return
     if (!canvas) {
       runError.value = t('No se pudo leer la foto. Pruebe con otra.')
       return
     }
     const sent = jpegBase64(canvas)
     const country = known ? known.country : await photoCountry(photo.bytes).catch(() => null)
-    if (mine !== run) return
+    if (signal.aborted) return
     const side = sideValue.value
     const started = performance.now()
     const out = await readOnServer(sent, side, signal)
-    if (mine !== run) return
+    if (signal.aborted) return
     const answeredHead = onlineHeadFile(out.head)
     if (answeredHead) serverHead.value = answeredHead
     firstRun.value = false
@@ -643,9 +648,9 @@ async function identifyOnline(photo: Photo, known?: Known) {
     window.scrollTo({ top: 0, behavior: 'smooth' })
     estimateSex()
   } catch (err) {
-    if (mine === run) keepFailed(photo, known, onlineError(err))
+    if (!signal.aborted) keepFailed(photo, known, onlineError(err))
   } finally {
-    if (mine === run) {
+    if (onlineAbort.value?.signal === signal) {
       finishOnline()
       sideChangedMeanwhile()
     }
@@ -658,11 +663,10 @@ async function rereadOnline() {
   if (!r || r.source !== 'online' || !r.photo || r.side === sideValue.value || busy.value || mode.value !== 'online') return
   const side = sideValue.value
   const signal = startOnline('analysing')
-  const mine = run
   try {
     const started = performance.now()
     const out = await readOnServer(r.photo, side, signal)
-    if (result.value !== r || mine !== run) return
+    if (result.value !== r || signal.aborted) return
     const answeredHead = onlineHeadFile(out.head)
     if (answeredHead) serverHead.value = answeredHead
     const idVersion = answeredHead ? activeHeadRelease(answeredHead) : (r.idVersion ?? activeHeadRelease(listedFusionHead.value ?? listedHead.value))
@@ -670,11 +674,11 @@ async function rereadOnline() {
     result.value = { ...r, idVersion, server: out, status: out.crop ?? r.status, side, ms: Math.round(performance.now() - started) }
     keepLast()
   } catch (err) {
-    if (mine !== run) return
+    if (signal.aborted) return
     runError.value = onlineError(err)
     sideFromResult(r)
   } finally {
-    if (mine === run) {
+    if (onlineAbort.value?.signal === signal) {
       finishOnline()
       sideChangedMeanwhile()
     }
@@ -2183,10 +2187,9 @@ onBeforeUnmount(() => {
       :current="result?.at ?? null"
       :busy="busyText"
       :cancellable="!!onlineAbort"
-      :hint="slowConnection ? (anyReady
-        ? $t('Conexión lenta. Puede cancelar o usar «En este teléfono».')
+      :hint="slowConnection && !queuePlace ? (anyReady
+        ? $t('Conexión lenta. Puede cancelar o cambiar a «En este teléfono» y elegir la foto de nuevo.')
         : $t('Conexión lenta. Puede cancelar y volver a intentarlo.')) : null"
-      @cancel="cancelOnline"
       :disabled="!!busy"
       :paste-keys="finePointer ? (isMac ? '⌘V' : 'Ctrl+V') : null"
       @select="selectShot"
@@ -2194,6 +2197,7 @@ onBeforeUnmount(() => {
       @files="picker?.click()"
       @camera="camera?.click()"
       @clear="clearPhotos"
+      @cancel="cancelOnline"
     />
     <input ref="camera" type="file" accept="image/*" capture="environment" class="hidden" @change="onPhoto" />
     <input ref="picker" type="file" accept="image/*" multiple class="hidden" @change="onPhoto" />

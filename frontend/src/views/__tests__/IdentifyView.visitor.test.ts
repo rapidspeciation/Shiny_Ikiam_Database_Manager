@@ -123,7 +123,7 @@ const modeOf = (host: HTMLElement) =>
 const answer = { species: [['Oleria onega', 0.9]], subspecies: [], genus: [['Oleria', 0.95]], recorded: null, crop: 'success', wingBox: null, prior: null, ms: 400 }
 
 describe('IdentifyView online cancellation', () => {
-  it('aborts the team upload, frees the picker and ignores a late answer without a failed read', async () => {
+  it.each(['Cancel', 'On this phone'])('%s aborts the team upload and ignores a late answer without a failed read', async action => {
     phone.ready = true
     const { host } = await mountIdentify(null, true)
     let reply!: (response: Response) => void
@@ -139,14 +139,20 @@ describe('IdentifyView online cancellation', () => {
     expect(signal.aborted).toBe(false)
     expect(host.textContent).not.toContain('Conexión lenta')
     await vi.advanceTimersByTimeAsync(1)
-    expect(host.textContent).toContain('Puede cancelar o usar «En este teléfono»')
-    host.querySelector<HTMLButtonElement>('[data-testid=cancel-online]')!.click()
+    expect(host.textContent).toContain('cambiar a «En este teléfono» y elegir la foto de nuevo')
+    const button = action === 'Cancel'
+      ? host.querySelector<HTMLButtonElement>('[data-testid=cancel-online]')
+      : [...host.querySelectorAll<HTMLButtonElement>('[data-testid=mode] [role=radio]')].find(b => b.textContent?.includes('En este teléfono'))
+    button!.click()
     await nextTick()
+    expect(modeOf(host)).toContain(action === 'Cancel' ? 'En línea' : 'En este teléfono')
+    expect(host.querySelector('[data-testid=cancel-online]')).toBeNull()
     expect(signal.aborted).toBe(true)
     expect(host.querySelector<HTMLButtonElement>('[data-testid=add-photos]')!.disabled).toBe(false)
     expect(host.textContent).not.toContain('Conexión lenta')
     reply(Response.json(answer))
     await vi.advanceTimersByTimeAsync(0)
+    expect(vi.getTimerCount()).toBe(0)
     expect(host.querySelector('[data-testid=headline], [role=alert], [data-testid=cancel-online]')).toBeNull()
   })
 
@@ -157,6 +163,10 @@ describe('IdentifyView online cancellation', () => {
     input.dispatchEvent(new Event('change'))
     await vi.advanceTimersByTimeAsync(15_000)
     expect(host.textContent).toContain('Puede cancelar y volver a intentarlo')
+    queue.calls[0].place({ state: 'waiting', place: 3, ahead: 2, waitS: 40 })
+    await nextTick()
+    expect(host.textContent).toContain('En cola:')
+    expect(host.textContent).not.toContain('Conexión lenta')
     queue.calls[0].answer(answer)
     await vi.advanceTimersByTimeAsync(0)
     expect(host.textContent).not.toContain('Conexión lenta')
@@ -167,6 +177,42 @@ describe('IdentifyView online cancellation', () => {
     await vi.advanceTimersByTimeAsync(15_000)
     expect(queue.calls[1].signal!.aborted).toBe(true)
     expect(host.textContent).not.toMatch(/Conexión lenta|Reintentar/)
+  })
+
+  it('cancels a side re-read and restores the previous side without another request', async () => {
+    const { host, settle } = await mountIdentify()
+    host.querySelector('input[multiple]')!.dispatchEvent(new Event('change'))
+    await settle()
+    queue.calls[0].answer(answer)
+    await settle()
+    const [unknown, east] = host.querySelectorAll<HTMLButtonElement>('[data-testid=settings] [role=radio]')
+    east.click()
+    await settle()
+    expect(queue.calls[1].side).toBe('East')
+    host.querySelector<HTMLButtonElement>('[data-testid=cancel-online]')!.click()
+    await settle()
+    expect(queue.calls[1].signal!.aborted).toBe(true)
+    expect(unknown.getAttribute('aria-checked')).toBe('true')
+    expect(queue.calls).toHaveLength(2)
+    expect(host.querySelector('[role=alert]')).toBeNull()
+  })
+
+  it('a superseded side re-read cannot clear the next upload in a batch', async () => {
+    const { host, settle } = await mountIdentify()
+    const input = host.querySelector<HTMLInputElement>('input[multiple]')!
+    Object.defineProperty(input, 'files', { value: ['a.jpg', 'b.jpg'].map(name => new File(['x'], name, { type: 'image/jpeg' })) })
+    input.dispatchEvent(new Event('change'))
+    await settle()
+    host.querySelectorAll<HTMLButtonElement>('[data-testid=settings] [role=radio]')[1].click()
+    await settle()
+    vi.useFakeTimers()
+    queue.calls[0].answer(answer)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(queue.calls[1].signal!.aborted).toBe(true)
+    expect(host.textContent).toContain('Conexión lenta')
+    expect(host.querySelector('[role=alert]')).toBeNull()
+    host.querySelector<HTMLButtonElement>('[data-testid=cancel-online]')!.click()
+    expect(queue.calls[2].signal!.aborted).toBe(true)
   })
 
   it('clears the pending hint timer on unmount', async () => {

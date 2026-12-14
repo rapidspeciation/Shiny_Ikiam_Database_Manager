@@ -430,7 +430,7 @@ export default {
   'Sexo real': 'Real sex',
   'Enviar': 'Send',
   'Con la especie': 'With the species',
-  'Conexión lenta. Puede cancelar o usar «En este teléfono».': 'Slow connection. You can cancel or switch to “On this phone”.',
+  'Conexión lenta. Puede cancelar o cambiar a «En este teléfono» y elegir la foto de nuevo.': 'Slow connection. You can cancel or switch to “On this phone” and pick the photo again.',
   'Conexión lenta. Puede cancelar y volver a intentarlo.': 'Slow connection. You can cancel and try again.',
   'Analizando en el servidor…': 'Analysing on the server…',
   'Esta foto ya no está en el teléfono.': 'This photo is no longer on the phone.',
