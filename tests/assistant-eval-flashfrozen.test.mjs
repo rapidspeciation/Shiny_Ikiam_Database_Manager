@@ -3,12 +3,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { grade } from '../tools/assistant-eval/grade.mjs';
 
 const TASKS = JSON.parse(readFileSync(new URL('../tools/assistant-eval/tasks/flashfrozen.json', import.meta.url), 'utf8')).tasks;
 const FX = JSON.parse(readFileSync(new URL('./fixtures/assistant-eval/flashfrozen.json', import.meta.url), 'utf8'));
 // The production chat's literal replies stay outside the repo (no chat text in git).
-const LOGGED = '/home/franz/.cache/ithomiini-lab/assistant-eval/fixtures/flashfrozen-logged.json';
+const LOGGED =
+  process.env.EVAL_LOGGED_FIXTURES ||
+  join(homedir(), '.cache', 'ithomiini-lab', 'assistant-eval', 'fixtures', 'flashfrozen-logged.json');
 const LX = existsSync(LOGGED) ? JSON.parse(readFileSync(LOGGED, 'utf8')) : null;
 const score = (task, fx) => grade(task, { finalText: fx.finalText, tools: [], proposals: [] }, { checkFiles: false }).score;
 

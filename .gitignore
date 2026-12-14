@@ -37,5 +37,5 @@ reports/personal_progress_20261102/
 tools/assistant-eval/tasks/
 tools/whatsapp/dictation-words.local.json
 
-# Private preview snapshots and verdicts
-.work/ui_audit_impl_20261213/
+# Local scratch, audit, and preview work folders (never committed)
+.work/

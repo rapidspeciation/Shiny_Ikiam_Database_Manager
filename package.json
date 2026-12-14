@@ -11,6 +11,7 @@
     "build": "node scripts/instructions-history.mjs && npm --prefix frontend run build",
     "test": "node scripts/test-server.mjs && npm --prefix frontend test",
     "check": "node scripts/check.mjs",
+    "check:all": "node scripts/check.mjs && npm --prefix frontend test && node scripts/test-server.mjs && npm run build",
     "wikiloc": "node tools/wikiloc/fetch.mjs",
     "test:slow": "node scripts/test-slow.mjs",
     "test:nightly": "bash -c 'node scripts/test-slow.mjs; slow=$?; node scripts/test-server.mjs --isolated \"$@\" && exit $slow' --"
