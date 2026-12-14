@@ -22,6 +22,7 @@ import LastSaveBanner from '../cards/LastSaveBanner.vue'
 import MediumPicker from '../cards/MediumPicker.vue'
 import MissingIdFeedback from '../cards/MissingIdFeedback.vue'
 import QuickDatePicker from '../cards/QuickDatePicker.vue'
+import { choiceButtonClass as choice } from '../cards/cardStyles'
 import SexBadge from '../SexBadge.vue'
 import TubeLabels from '../TubeLabels.vue'
 import LifeBadge from '../deaths/LifeBadge.vue'
@@ -43,6 +44,7 @@ import {
   type DeathCell,
   type RackSuggestion,
 } from '../../lib/deaths'
+import { MEDIUMS } from '../../lib/emerged'
 import { errorText, notify } from '../../lib/notice'
 import { fillIfBlank } from '../../lib/rows'
 import {
@@ -283,7 +285,6 @@ function pickKind(kind: SampleKind) {
   setField('kind', kind)
   if (kind === 'parts' && !(shown('parts') ?? []).filter(Boolean).length) setField('parts', [''])
 }
-const MEDIUMS = ['Flash frozen', 'Ethanol', 'DMSO']
 const shownKind = computed(() => shown('kind'))
 const shownDate = computed(() => shown('date') ?? '')
 const dateError = computed(() =>
@@ -374,6 +375,7 @@ const pendingUsed = computed(() => {
 })
 const { serverUsed, run, watchAvailability, resetRuns } = useSampleRuns({
   isLocallyUsed: id => usedHere.value.has(id) || pendingUsed.value.has(id),
+  isCachedUsed: id => usedHere.value.has(id),
 })
 
 /** Each card's sample: its choice, the tube columns it can use, and whether it still needs a CAM. */
@@ -754,8 +756,6 @@ function restText(row: TableRow) {
   if (after === undefined || after >= 4) return ''
   return after + 1 === 4 ? t('Tubo 4: sin muestra (NA)') : t('Tubos {from}–4: sin muestra (NA)', { from: after + 1 })
 }
-const choice = (on: boolean) =>
-  on ? 'border-brand bg-brand text-white' : 'border-stone-300 bg-surface text-stone-800 active:bg-stone-100'
 const showHistory = ref(false)
 const drawerRow = ref<TableRow | null>(null)
 
@@ -1023,7 +1023,7 @@ watch(
             </div>
             <div>
               <h2 class="mb-1.5 text-sm font-semibold text-stone-700">{{ $t('Medio') }}</h2>
-              <MediumPicker :model-value="shown('medium')" :mediums="MEDIUMS" @update:model-value="setField('medium', $event)" />
+              <MediumPicker :model-value="shown('medium')" @update:model-value="setField('medium', $event)" />
               <p v-if="ownOf('medium').length" class="mt-1 text-xs text-violet-800">{{ $t('Con medio propio: {ids}', { ids: ownOf('medium').join(', ') }) }}</p>
             </div>
             <label v-if="shownKind === 'whole' || shownKind === 'parts'" class="flex min-h-12 items-center gap-3 rounded-lg border border-stone-200 bg-surface px-3 py-2 text-sm">

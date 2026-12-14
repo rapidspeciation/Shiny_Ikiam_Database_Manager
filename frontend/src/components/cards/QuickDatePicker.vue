@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import DateField from '../DateField.vue'
 import type { QuickDate } from '../../composables/useSpecimenLookup'
+import { choiceButtonClass } from './cardStyles'
 
 /**
  * Shared Hoy / Ayer quick-pick buttons paired with `DateField`,
@@ -18,8 +19,6 @@ withDefaults(
   { compact: false },
 )
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
-const choice = (on: boolean) =>
-  on ? 'border-brand bg-brand text-white' : 'border-stone-300 bg-surface text-stone-800 active:bg-stone-100'
 </script>
 
 <template>
@@ -34,7 +33,7 @@ const choice = (on: boolean) =>
       v-for="d in quickDates"
       :key="d.iso"
       class="rounded-lg border text-base font-medium"
-      :class="[compact ? 'h-11 px-3' : 'h-12', choice(modelValue === d.iso)]"
+      :class="[compact ? 'h-11 px-3' : 'h-12', choiceButtonClass(modelValue === d.iso)]"
       :aria-pressed="modelValue === d.iso"
       @click="emit('update:modelValue', d.iso)"
     >

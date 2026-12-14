@@ -12,7 +12,6 @@ import ClutchPicker from './ClutchPicker.vue'
 import DraftCard from './DraftCard.vue'
 import PreservedForm from './PreservedForm.vue'
 import YoungPanel, { type Rack } from './YoungPanel.vue'
-import { useCardDrafts } from '../../composables/useCardDrafts'
 import { useClutchDay } from '../../composables/useClutchDay'
 import { heldIds, useEmergedState } from '../../composables/useEmergedState'
 import type { EntryMode } from '../../composables/useEntryMode'
@@ -130,7 +129,6 @@ const { today, quickDates, initials, canEdit, index, byKey, usedSampleIds } = us
   () => props.table,
   () => props.collectors,
 )
-const draftList = useCardDrafts<Draft>({ items: drafts, selected, keyOf: d => d.key })
 
 // --- The clutches (Insectary_stocks) and what Insectary_data already holds of each
 const stockRows = computed(() => (props.stocks?.rows || []).filter(r => r.observed))
@@ -663,7 +661,9 @@ watch(youngCards, cards => {
   const keys = new Set(cards.map(d => d.key))
   if (selected.value.some(k => !keys.has(k))) selected.value = selected.value.filter(k => keys.has(k))
 })
-const toggleSelect = (key: string) => draftList.toggleSelect(key)
+function toggleSelect(key: string) {
+  selected.value = selected.value.includes(key) ? selected.value.filter(k => k !== key) : [...selected.value, key]
+}
 function setBatch(field: YoungField, value: string) {
   const next = setYoung(drafts.value, young.value, selectedCards.value.map(d => d.key), field, value)
   drafts.value = next.drafts

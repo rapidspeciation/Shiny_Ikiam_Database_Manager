@@ -5,8 +5,14 @@ import { usedWhere, type UsedHolder } from '../lib/staged'
 import { localRun, type Problem } from '../lib/tubes'
 
 export interface SampleRunsOptions {
-  /** Local check for IDs already used in the active sheet or pending edits (skips server re-fetch). */
+  /** Local check for IDs skipped by the `localRun` fallback (e.g. sheet + unsaved pending edits). */
   isLocallyUsed: (id: string) => boolean
+  /**
+   * Optional predicate for filtering cached server sequences (defaults to `isLocallyUsed`).
+   * Tubos filters cached server runs by sheet-occupied IDs only, because `assign()` already
+   * reserves pending edits via `taken` and requests enough IDs to cover them.
+   */
+  isCachedUsed?: (id: string) => boolean
   /** Debounce delay in ms before querying `ids?kind=...&check=...` (default 400). */
   debounceMs?: number
 }
@@ -17,36 +23,56 @@ export interface SampleRunsOptions {
  * used by both `TubesCards.vue` and `EmergedCards.vue`.
  */
 export function useSampleRuns(options: SampleRunsOptions) {
+  const isCachedUsed = options.isCachedUsed ?? options.isLocallyUsed
   const runs = reactive(new Map<string, string[]>())
   const asked = new Set<string>()
   const serverUsed = reactive(new Map<string, string | null>())
+  const cancelTimers = new Set<() => void>()
+
+  let runGen = 0
+  let availGen = 0
+  let disposed = false
 
   function run(start: string, count: number): string[] {
-    const have = runs.get(start)?.filter(id => !options.isLocallyUsed(id))
+    const have = runs.get(start)?.filter(id => !isCachedUsed(id))
     if (have && have.length >= count) return have
     const want = Math.ceil(count / 20) * 20
     const key = `${start}:${want}`
-    if (!asked.has(key)) {
+    if (!asked.has(key) && !disposed) {
       asked.add(key)
+      const gen = runGen
       const kind = start.startsWith('CAM') ? 'cam' : 'tube'
       api<{ sequence: string[] }>(`ids?kind=${kind}&start=${encodeURIComponent(start)}&count=${want}`)
-        .then(r => runs.set(start, r.sequence))
+        .then(r => {
+          if (disposed || gen !== runGen) return
+          runs.set(start, r.sequence)
+        })
         .catch(() => {})
     }
     return localRun(start, count, options.isLocallyUsed)
   }
 
-  let checkTimer: ReturnType<typeof setTimeout> | undefined
   function watchAvailability(toCheck: ComputedRef<{ cams: string[]; tubes: string[] }>) {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const cancel = () => {
+      clearTimeout(timer)
+      timer = undefined
+    }
+    cancelTimers.add(cancel)
+
     watch(toCheck, ({ cams, tubes }) => {
-      clearTimeout(checkTimer)
-      if (!cams.length && !tubes.length) return
-      checkTimer = setTimeout(async () => {
+      cancel()
+      if (disposed || (!cams.length && !tubes.length)) return
+      const gen = availGen
+      timer = setTimeout(async () => {
+        timer = undefined
+        if (disposed || gen !== availGen) return
         const ask = async (kind: 'cam' | 'tube', values: string[]) => {
           if (!values.length) return
           const r = await api<{ used: Record<string, UsedHolder> }>(
             `ids?kind=${kind}&check=${encodeURIComponent(values.join(','))}`,
           )
+          if (disposed || gen !== availGen) return
           for (const v of values) {
             const h = r.used[v]
             serverUsed.set(v, h ? usedWhere(h) : null)
@@ -60,12 +86,26 @@ export function useSampleRuns(options: SampleRunsOptions) {
       }, options.debounceMs ?? 400)
     })
   }
-  if (getCurrentInstance()) onBeforeUnmount(() => clearTimeout(checkTimer))
 
   function resetRuns(clearServer = false) {
+    runGen++
     runs.clear()
     asked.clear()
-    if (clearServer) serverUsed.clear()
+    if (clearServer) {
+      availGen++
+      for (const cancel of cancelTimers) cancel()
+      serverUsed.clear()
+    }
+  }
+
+  if (getCurrentInstance()) {
+    onBeforeUnmount(() => {
+      disposed = true
+      runGen++
+      availGen++
+      for (const cancel of cancelTimers) cancel()
+      cancelTimers.clear()
+    })
   }
 
   return { runs, serverUsed, run, watchAvailability, resetRuns }

@@ -1,4 +1,4 @@
-import { ref, watch, type Ref } from 'vue'
+import { effectScope, getCurrentScope, onScopeDispose, ref, watch, type EffectScope, type Ref } from 'vue'
 import { fieldScope } from '../lib/fieldDraft'
 import { persistentRef } from '../lib/persist'
 
@@ -24,20 +24,44 @@ export function removeStored(storage: Storage, key: string): void {
   storage.removeItem(STORAGE_PREFIX + key)
 }
 
+interface ScopedEntry<T> {
+  owner: string
+  scope: EffectScope
+  value: T
+  consumers: number
+}
+
 /**
- * Keeps one shared state instance per active `fieldScope()` (user + workbook),
- * automatically resetting when a shared device switches accounts or sheets.
+ * Keeps one shared state instance per active `fieldScope()` (user + workbook) inside
+ * its own detached `EffectScope`. Watchers survive sibling view unmounts (cards ↔ table),
+ * stop cleanly when `fieldScope()` changes or all owning Vue scopes dispose (e.g. logout),
+ * and recreate cleanly on re-login under the same account.
  */
 export function defineScopedState<T>(factory: () => T): () => T {
-  let shared: T | null = null
-  let owner = ''
+  let current: ScopedEntry<T> | null = null
+
+  function disposeEntry(entry: ScopedEntry<T>) {
+    entry.scope.stop()
+    if (current === entry) current = null
+  }
+
   return () => {
-    const scope = fieldScope()
-    if (owner !== scope) {
-      owner = scope
-      shared = null
+    const owner = fieldScope()
+    if (!current || current.owner !== owner) {
+      if (current) disposeEntry(current)
+      const scope = effectScope(true)
+      const value = scope.run(factory) as T
+      current = { owner, scope, value, consumers: 0 }
     }
-    return (shared ??= factory())
+    const entry = current
+    if (getCurrentScope()) {
+      entry.consumers++
+      onScopeDispose(() => {
+        entry.consumers--
+        if (entry.consumers <= 0 && current === entry) disposeEntry(entry)
+      })
+    }
+    return entry.value
   }
 }
 
@@ -59,38 +83,25 @@ export function scopedDraftRef<T>(key: string, initial: T, options: ScopedDraftO
 }
 
 export interface CardDraftsOptions<T> {
-  /** Existing drafts ref (e.g. from a shared tab state composable). */
-  items?: Ref<T[]>
-  /** Storage key used when `useCardDrafts` creates its own persistent ref. */
-  storageKey?: string
-  /** Persist in localStorage when creating its own ref (default `true`). */
-  lasting?: boolean
-  /** Isolate storage key by `fieldScope()` when creating its own ref (default `true`). */
-  scoped?: boolean
+  /** Existing drafts ref (from a shared tab state composable). */
+  items: Ref<T[]>
   /** Optional existing selection ref (otherwise an internal ref is created). */
   selected?: Ref<string[]>
   /** Optional storage key for the mobile options panel open/closed state. */
   panelKey?: string
-  /** Extracts the unique key of a draft item (e.g. `c.id` or `d.key`). */
+  /** Extracts the unique key of a draft item (e.g. `c.id`). */
   keyOf: (item: T) => string
   /** Optional key normalizer (e.g. `searchKey` for case-insensitive Insectary IDs). */
   normalizeKey?: (key: string) => string
 }
 
 /**
- * Shared persistent draft-list, selection-pruning, panel-open, and undoable-clear
- * helper for insectary card workflows (`DeathsCards`, `EmergedCards`, `TubesCards`).
+ * Shared draft-list, selection-pruning, panel-open, and undoable-clear
+ * helper for insectary card workflows (`DeathsCards`, `TubesCards`).
  */
 export function useCardDrafts<T>(options: CardDraftsOptions<T>) {
   const normalize = options.normalizeKey ?? ((k: string) => k)
-  const items: Ref<T[]> =
-    options.items ??
-    (options.storageKey
-      ? scopedDraftRef<T[]>(options.storageKey, [], {
-          lasting: options.lasting ?? true,
-          scoped: options.scoped ?? true,
-        })
-      : ref<T[]>([])) as Ref<T[]>
+  const items = options.items
   const selected = options.selected ?? ref<string[]>([])
   const panelOpen = options.panelKey ? persistentRef(options.panelKey, false) : ref(false)
   const cleared = ref<T[] | null>(null) as Ref<T[] | null>

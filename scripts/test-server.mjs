@@ -154,7 +154,7 @@ async function main(argv) {
   const extra = dash >= 0 ? argv.slice(dash + 1) : [];
   const own = dash >= 0 ? argv.slice(0, dash) : argv;
   const opt = name => (own.includes(name) ? own[own.indexOf(name) + 1] : undefined);
-  const concurrency = Number(opt('--concurrency')) || availableParallelism();
+  const concurrency = Number(opt('--concurrency')) || Number(process.env.TEST_SERVER_CONCURRENCY) || availableParallelism();
   const cache = process.env.ITHOMIINI_DEPLOY_CACHE || join(homedir(), '.cache', 'ithomiini-deploy');
   const durationsFile = opt('--durations') ?? join(cache, 'server-test-durations.json');
   const seed = opt('--shuffle') === undefined ? null : Number(opt('--shuffle'));

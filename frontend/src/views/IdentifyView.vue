@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * Identificar: a butterfly from a photo, on this phone, also without signal (DESIGN in
- * .work/offline-id-tab-20261103/DESIGN.md). The models run in the page (lib/offlineEngine.ts); the wording of a
+ * Identificar: a butterfly from a photo, on this phone, also without signal (design notes archived in
+ * git history at 8c5b0b34:.work/offline-id-tab-20261103/DESIGN.md). The models run in the page (lib/offlineEngine.ts); the wording of a
  * result is lib/identifyResult.ts; reference photos lib/identifyRefs.ts; the person's choices stay on the phone
  * (lib/identifyLog.ts). The team sees the flash-frozen gap of the candidate being compared (StockPanel).
  * Without an account: the models from Hugging Face, the static field photos, no request to the team's API (no

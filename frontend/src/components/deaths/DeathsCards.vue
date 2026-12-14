@@ -21,6 +21,7 @@ import CardOverlays from '../cards/CardOverlays.vue'
 import MediumPicker from '../cards/MediumPicker.vue'
 import MissingIdFeedback from '../cards/MissingIdFeedback.vue'
 import QuickDatePicker from '../cards/QuickDatePicker.vue'
+import { choiceButtonClass as choice } from '../cards/cardStyles'
 import IdFilters from '../IdFilters.vue'
 import IdSuggestion from '../IdSuggestion.vue'
 import SexBadge from '../SexBadge.vue'
@@ -1178,8 +1179,6 @@ function nextBox(event: KeyboardEvent) {
   else (event.target as HTMLInputElement).blur()
 }
 
-const choice = (on: boolean) =>
-  on ? 'border-brand bg-brand text-white' : 'border-stone-300 bg-surface text-stone-800 active:bg-stone-100'
 </script>
 
 <template>

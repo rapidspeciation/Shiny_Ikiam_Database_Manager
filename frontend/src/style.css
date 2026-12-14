@@ -25,7 +25,7 @@
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 
 /*
- * Colour roles (.work/ui-overhaul-20261031/PRINCIPLES.md §5), light on :root and dark on [data-theme='dark'].
+ * Colour roles (archived in git history at 8c5b0b34:.work/ui-overhaul-20261031/PRINCIPLES.md §5), light on :root and dark on [data-theme='dark'].
  * Every pair a view uses is measured (src/lib/__tests__/themeTokens.test.ts holds the ratios).
  */
 :root {

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { nextTick, ref } from 'vue'
+import { effectScope, nextTick, ref } from 'vue'
 import { searchKey } from '../../lib/deaths'
 import { useSession } from '../../stores/session'
 import {
@@ -77,30 +77,63 @@ describe('storage helpers and scoped singletons', () => {
     expect(second).not.toBe(first)
     expect(second.token).toBe(2)
   })
+
+  it('defineScopedState keeps storage watchers alive across sibling unmounts and recreates cleanly after full remount under the same account', async () => {
+    const session = useSession()
+    session.user = { id: 'u1', username: 'ana', displayName: 'Ana', role: 'editor' } as never
+    session.settings = { sheetUrl: 'https://sheets/1' } as never
+
+    const useDemo = defineScopedState(() => ({
+      note: scopedDraftRef('demo:remount', '', { lasting: true, scoped: true }),
+    }))
+
+    // First tree mounts with two sibling consumers (e.g. View + Cards).
+    const scopeA = effectScope()
+    const scopeB = effectScope()
+    const stateA = scopeA.run(() => useDemo())!
+    const stateB = scopeB.run(() => useDemo())!
+    expect(stateA).toBe(stateB)
+
+    // Unmounting one sibling leaves the shared detached scope alive.
+    scopeA.stop()
+    stateB.note.value = 'first-edit'
+    await nextTick()
+    expect(readStored(localStorage, 'demo:remount:u1:https://sheets/1')).toBe('first-edit')
+
+    // Unmounting the last consumer (e.g. logout destroying KeepAlive) disposes the detached scope.
+    scopeB.stop()
+
+    // Remounting under the exact same user + workbook recreates live watchers and loads stored state.
+    const scopeC = effectScope()
+    const stateC = scopeC.run(() => useDemo())!
+    expect(stateC).not.toBe(stateB)
+    expect(stateC.note.value).toBe('first-edit')
+
+    stateC.note.value = 'second-edit'
+    await nextTick()
+    expect(readStored(localStorage, 'demo:remount:u1:https://sheets/1')).toBe('second-edit')
+    scopeC.stop()
+  })
 })
 
 describe('useCardDrafts', () => {
-  it('persists drafts and panelOpen, tracks selection case-insensitively, and prunes removed items', async () => {
-    const drafts = useCardDrafts<{ id: string; note: string }>({
-      storageKey: 'cards:test',
+  it('persists panelOpen, tracks selection case-insensitively, and prunes removed items', async () => {
+    const items = ref<{ id: string; note: string }[]>([
+      { id: 'A1D', note: 'one' },
+      { id: 'B2E', note: 'two' },
+    ])
+    const drafts = useCardDrafts({
+      items,
       panelKey: 'cards:test-panel',
       keyOf: d => d.id,
       normalizeKey: searchKey,
     })
 
-    drafts.items.value = [
-      { id: 'A1D', note: 'one' },
-      { id: 'B2E', note: 'two' },
-    ]
     drafts.panelOpen.value = true
     await nextTick()
 
     expect(drafts.has('a1d')).toBe(true)
     expect(drafts.has('Z9Z')).toBe(false)
-    expect(readStored(localStorage, 'cards:test')).toEqual([
-      { id: 'A1D', note: 'one' },
-      { id: 'B2E', note: 'two' },
-    ])
     expect(readStored(sessionStorage, 'cards:test-panel')).toBe(true)
 
     drafts.toggleSelect('A1D')
@@ -109,7 +142,7 @@ describe('useCardDrafts', () => {
     expect(drafts.selected.value).toEqual(['A1D', 'B2E'])
 
     // Removing a draft via items mutation automatically prunes selection.
-    drafts.items.value = [{ id: 'B2E', note: 'two' }]
+    items.value = [{ id: 'B2E', note: 'two' }]
     await nextTick()
     expect(drafts.selected.value).toEqual(['B2E'])
 

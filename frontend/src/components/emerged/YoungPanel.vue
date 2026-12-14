@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { ChevronDown, ChevronUp } from 'lucide-vue-next'
 import ChoiceField from '../ChoiceField.vue'
 import MediumPicker from '../cards/MediumPicker.vue'
+import { choiceButtonClass as choice } from '../cards/cardStyles'
 import { MEDIUMS, type YoungField } from '../../lib/emerged'
 import type { RackSuggestion } from '../../lib/deaths'
 import { normalizeId } from '../../lib/tubes'
@@ -60,7 +61,6 @@ function useCam() {
   emit('set', 'camFrom', normalizeId(typedCam.value))
   typedCam.value = ''
 }
-const choice = (on: boolean) => (on ? 'border-brand bg-brand text-white' : 'border-stone-300 bg-surface text-stone-800 active:bg-stone-100')
 const summary = computed(() =>
   [
     props.shown.medium ?? t('varios medios'),

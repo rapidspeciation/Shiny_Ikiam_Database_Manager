@@ -1245,7 +1245,7 @@ export async function createApp(config = {}, options = {}) {
           { 'set-cookie': cookie(auth.token, { path: config.basePath, secure: config.secureCookies }) },
         );
       }
-      // Public reads without a sign-in (server/public-reads.mjs; .work/public-gates-20261113/GATES.md): reference photos
+      // Public reads without a sign-in (server/public-reads.mjs; archived design note at 8c5b0b34:.work/public-gates-20261113/GATES.md): reference photos
       // of a species and the project's specimen photos, with only their public fields, each with its own limits.
       if (!session) {
         if (method === 'POST' && path === '/api/species-photos') {
