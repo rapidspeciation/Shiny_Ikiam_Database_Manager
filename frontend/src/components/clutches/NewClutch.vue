@@ -7,6 +7,7 @@ import ParentsPicker from './ParentsPicker.vue'
 import SexBadge from '../SexBadge.vue'
 import { useKeyboard } from '../../composables/usePhone'
 import { useParents } from '../../composables/useParents'
+import { requestId } from '../../lib/api'
 import { isBlank } from '../../lib/cells'
 import { MODULE, appendNote, clutchNumber, clutchOptions, eggGroups, formulaOf, hasClutch, nextBatch, nextClutch, parentsText, sameMating, totalOf, type ClutchOption } from '../../lib/clutches'
 import { dayLabel, formatSerial, isoToSerial, serialFromIso, serialToIso, todayIso } from '../../lib/dates'
@@ -36,6 +37,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; created: [clutch: string] }>()
 
 const pending = usePending()
+const clientId = requestId()
 const keyboard = useKeyboard()
 const parents = useParents()
 const withParents = ref(false)
@@ -191,6 +193,14 @@ async function create() {
   saving.value = true
   message.value = ''
   const clutch = number.value.trim()
+  numberTyped.value = true
+  const row = existing.value
+  const id = row?.id ?? clientId
+  if (pending.saving || pending.edits[id]) {
+    message.value = t('Revisa los errores marcados en la tabla')
+    saving.value = false
+    return
+  }
   const today = isoToSerial(todayIso())
   let notes: CellValue = null
   if (withParents.value) notes = appendNote(null, parentsText(female.value, male.value), today, props.initials)
@@ -213,21 +223,29 @@ async function create() {
           pending.setCell(MODULE, existing.value, clutch, field, value)
     } else {
       for (const field of props.createFormulas) delete values[field]
-      pending.addCreate(MODULE, clutch, values)
+      pending.addCreate(MODULE, clutch, values, { manual: true, clientId })
     }
     pending.touch()
-    for (let i = 0; i < 300 && pending.saving; i++) await new Promise(r => setTimeout(r, 100))
-    await pending.save('')
-    const refused = Object.values(pending.issues)[0]
-    if (refused) {
-      message.value = t('No se guardó {ids}: {reason}', { ids: clutch, reason: refused })
+    const result = await pending.save('', { ids: [id], atomic: true })
+    if (!result.queued && !result.saved && !result.staged) {
+      const reason = Object.entries(pending.issues).find(([key]) => key.startsWith(id + ':'))?.[1]
+      message.value = t('No se guardó {ids}: {reason}', { ids: clutch, reason: reason || t('No se guardó la lista.') })
       return
     }
-    notify(t('Clutch {clutch} añadido en la app (aún no en Google Sheets)', { clutch }), 'success')
+    notify(result.queued ? t('Pendiente de envío') : result.staged
+      ? t('Clutch {clutch} añadido en la app (aún no en Google Sheets)', { clutch })
+      : t('Clutch {clutch} guardado', { clutch }), 'success')
     emit('created', clutch)
   } catch (e) {
     message.value = errorText(e)
   } finally {
+    if (message.value) {
+      if (row) {
+        delete pending.edits[id]
+        pending.persist(false)
+      } else pending.removeCreate(clientId)
+      pending.touch()
+    }
     saving.value = false
   }
 }
@@ -266,6 +284,7 @@ function reveal(e: FocusEvent) {
 <template>
   <div
     :class="docked ? 'flex h-full min-h-0 flex-col bg-surface' : 'fixed inset-x-0 z-40 flex flex-col bg-surface'"
+    :inert="saving"
     :style="overlayStyle"
     :role="docked ? 'region' : 'dialog'"
     :aria-label="$t('Nuevo clutch')"
@@ -284,7 +303,7 @@ function reveal(e: FocusEvent) {
             :model-value="number"
             class="field-input h-12 text-lg font-semibold"
             :options="numberChoices"
-            inputmode="numeric"
+            inputmode="text"
             enterkeyhint="next"
             :aria-describedby="numberHintId"
             @update:model-value="setNumber"
@@ -416,7 +435,7 @@ function reveal(e: FocusEvent) {
       </p>
       <button class="btn-primary h-12 w-full text-base" :disabled="!!blocker || saving" @click="create">
         <Loader2 v-if="saving" :size="18" class="animate-spin" />
-        {{ saving ? $t('Guardando…') : $t('Añadir clutch {clutch}', { clutch: number.trim() }) }}
+        {{ saving ? $t('Guardando…') : message ? $t('Reintentar') : $t('Añadir clutch {clutch}', { clutch: number.trim() }) }}
       </button>
     </footer>
   </div>

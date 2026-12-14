@@ -61,7 +61,7 @@ export default {
   id: 'tubes',
   title: tpl('Tubos con un dígito de más o de menos'),
   describe: tpl(
-    'Tubos FluidX con un dígito menos (o más) que los demás de su prefijo, como FS3886683 por FS63886683. Se pone (o quita) el dígito donde el tubo queda junto a los tubos de la misma gradilla que ya están en el libro; las filas seguidas escritas el mismo día se corrigen juntas. Probable si una sola lectura toca la serie; si no, revisar la etiqueta.',
+    'Tubos FluidX con un dígito menos (o más) que los demás de su prefijo, como FS3886683 por FS63886683. Se pone (o quita) el dígito donde el tubo queda junto a los tubos del mismo rack que ya están en el libro; las filas seguidas escritas el mismo día se corrigen juntas. Probable si una sola lectura toca la serie; si no, revisar la etiqueta.',
   ),
   suggest(ctx) {
     // Tubes as typed (formulas copy them from another sheet): the usual length per prefix and the numbers in use.

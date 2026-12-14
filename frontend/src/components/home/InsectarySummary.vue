@@ -39,7 +39,7 @@ const deathsChart = computed(() => {
           {{ $t('{n} silvestres', { n: team.insectary.aliveWild }) }}
         </p>
       </div>
-      <div class="stat" :title="$t('Puestas en los últimos {n} días que aún no emergen', { n: team.insectary.clutchDays })">
+      <div class="stat" :title="$t('Clutches puestos en los últimos {n} días que aún no emergen', { n: team.insectary.clutchDays })">
         <p class="stat-label">{{ $t('Clutches en curso') }}</p>
         <p class="stat-value">{{ format(team.insectary.clutches) }}</p>
       </div>

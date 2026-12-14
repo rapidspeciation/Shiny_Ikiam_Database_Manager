@@ -144,7 +144,7 @@ const display = (field: Column, text?: (value: unknown) => string) => (cell: Cel
     error ||
     invalid ||
     (field === 'insectaryId' && !off ? t('El ID escrito en las alas (se sugiere el siguiente libre)') : '') ||
-    (field === 'cam' && off ? t('Escribe o pega un CAM para pasarla a Collected_Preserved') : '')
+    (field === 'cam' && off ? t('Escribe o pega un CAM ID para marcarla como preservada') : '')
   return off ? '' : text ? text(cell.getValue()) : String(cell.getValue() ?? '')
 }
 

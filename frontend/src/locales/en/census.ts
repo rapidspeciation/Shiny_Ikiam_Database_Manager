@@ -91,8 +91,8 @@ export default {
   'Revisar antes de terminar': 'Review before finishing',
   '{n} sin ver: desaparecida': '{n} not seen: disappeared',
   '{n} sin ver: desaparecidas': '{n} not seen: disappeared',
-  'Death_date {date}, Death_cause {cause}; sin CAM ni tubo: CAM y tubos NA, tejidos y medios NOT_COLLECTED (como en Muertes).':
-    'Death_date {date}, Death_cause {cause}; without a CAM or tube: CAM and tubes NA, tissues and media NOT_COLLECTED (as in Deaths).',
+  'Fecha de muerte {date}, causa {cause}; sin CAM ID ni tubo: se marcan los tubos como sin muestra (NA / NOT_COLLECTED, como en Muertes).':
+    'Death date {date}, cause {cause}; without a CAM ID or tube: tube fields are marked as no sample (NA / NOT_COLLECTED, as in Deaths).',
   'Si una está en otra jaula, «No contar».': 'If one is in another cage, «Leave out».',
   'Ninguna: todas vistas o no contadas.': 'None: all seen or left out.',
   'No contar': 'Leave out',
@@ -179,6 +179,6 @@ export default {
   'muerta {what} · resaltar': 'dead {what} · highlight',
   'Se deshacen sus desapariciones aún no guardadas en Google Sheets y el censo vuelve a estar abierto. ¿Seguir?':
     'Its disappearances not yet saved to Google Sheets are undone and the census is open again. Continue?',
-  '{ids} tiene un clip de ala (cruces o feromonas). Su Research_purpose:': '{ids} has a wing clip (crosses or pheromones). Its Research_purpose:',
-  '{ids} tienen un clip de ala (cruces o feromonas). Su Research_purpose:': '{ids} have a wing clip (crosses or pheromones). Their Research_purpose:',
+  '{ids} tiene un wing clip (cruces o feromonas). Su propósito (Research_purpose):': '{ids} has a wing clip (crosses or pheromones). Its research purpose (Research_purpose):',
+  '{ids} tienen un wing clip (cruces o feromonas). Su propósito (Research_purpose):': '{ids} have a wing clip (crosses or pheromones). Their research purpose (Research_purpose):',
 } as Record<string, string>

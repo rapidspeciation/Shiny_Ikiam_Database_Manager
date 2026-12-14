@@ -131,7 +131,8 @@ const revision = ref('')
 /** The chats and titles the list came with, as the server sums them up (it answers "unchanged" while they hold). */
 const stamp = ref('')
 const connected = ref(false)
-const applying = ref<string | null>(null)
+const applying = ref(new Set<string>())
+const failures = ref<Record<string, { key: string; requestId: string; message: string }>>({})
 /** Proposals that just arrived, outlined for a few seconds. */
 const arrived = ref(new Set<string>())
 const showReviewed = ref(false)
@@ -162,7 +163,7 @@ function byRows(a: Proposal, b: Proposal) {
   const [x, y] = [where(a), where(b)]
   return x.sheet.localeCompare(y.sheet) || x.row - y.row || String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? ''))
 }
-const open = (p: Proposal) => p.status === 'pending' || p.status === 'partial' || p.status === 'applying' || p.status === 'queued' || p.status === 'shown'
+const open = (p: Proposal) => p.status === 'pending' || p.status === 'partial' || p.status === 'needs_review' || p.status === 'applying' || p.status === 'queued' || p.status === 'shown'
 const mine = computed(() => (props.only ? proposals.value.filter(p => p.id === props.only) : proposals.value))
 /** The proposals to review (a table shown is only to read), in the sheet's order: see byRows. */
 const pending = computed(() => mine.value.filter(p => open(p) && !isTable(p)).sort(byRows))
@@ -388,20 +389,26 @@ watch(
 watch([proposals, connected], () => void bring())
 
 async function apply(proposal: Proposal, indexes: number[], at: number | undefined, doubtful?: 'confirm' | 'skip', sheets?: string[]) {
-  applying.value = proposal.id
+  if (applying.value.has(proposal.id)) return
+  applying.value.add(proposal.id)
+  const key = JSON.stringify([indexes, at, doubtful, sheets])
+  const prior = failures.value[proposal.id]
+  const id = prior?.key === key ? prior.requestId : requestId()
+  delete failures.value[proposal.id]
   try {
     const out = await api<{ status: Proposal['status']; applied: number[]; keptFromSheet?: unknown[]; left?: string[] }>(
       `chat/proposals/${proposal.id}/apply`,
       {
         method: 'POST',
-        body: { requestId: requestId(), indexes, revision: at, ...(doubtful ? { doubtful } : {}), ...(sheets ? { sheets } : {}) },
+        body: { requestId: id, indexes, revision: at, ...(doubtful ? { doubtful } : {}), ...(sheets ? { sheets } : {}) },
       },
     )
     proposal.status = out.status
     // One sheet's rows written, the others still pending: the list brings it again with its rows marked.
     proposal.applied = out.status === 'pending' ? null : out.applied
     proposal.digest = undefined
-    await Promise.all(Object.keys(tables.tables).map(sheet => tables.load(sheet, true)))
+    // A failed refresh after a successful write must never offer a second write.
+    await Promise.allSettled(Object.keys(tables.tables).map(sheet => tables.load(sheet, true)))
     // Google is not answering: the save waits in the app and is written on its own (server/outbox.mjs).
     if (out.status === 'queued')
       return notify(tn(out.applied.length, 'Google Sheets no responde: {n} fila espera y se escribirá sola', 'Google Sheets no responde: {n} filas esperan y se escribirán solas'))
@@ -429,7 +436,11 @@ async function apply(proposal: Proposal, indexes: number[], at: number | undefin
     else {
       proposal.digest = undefined
       if (status) proposal.status = status
-      else if (code !== 'proposal_changed') proposal.status = 'needs_review'
+      // A transport failure says nothing about the server state. Keep the card
+      // pending and reuse the request ID if the person retries the same selection.
+      if ((!status || status === 'pending') && code !== 'proposal_changed' && code !== 'proposal_used') {
+        failures.value[proposal.id] = { key, requestId: id, message: errorText(e) }
+      }
       notify(
         code === 'BATCH_CONFLICT' && status === 'pending'
           ? `${errorText(e)} · ${t('Las celdas que cambiaron en la hoja salen en violeta.')}`
@@ -438,7 +449,7 @@ async function apply(proposal: Proposal, indexes: number[], at: number | undefin
       )
     }
   } finally {
-    applying.value = null
+    applying.value.delete(proposal.id)
   }
 }
 /** A reading of the photo folders began to be written: the list brings its progress from here on. */
@@ -562,8 +573,8 @@ const origin = (p: Proposal) =>
         :aria-label="$t('Propuestas de qué chat')"
         :title="
           tracked?.how === 'recent'
-            ? $t('T3 no dice qué chat está abierto: se muestra el último con actividad. Elige otro aquí.')
-            : $t('Las propuestas del chat abierto en T3; elige otro chat o todos aquí.')
+            ? $t('El Asistente no indica qué chat está abierto: se muestra el último con actividad. Elige otro aquí.')
+            : $t('Las propuestas del chat abierto en el Asistente; elige otro chat o todos aquí.')
         "
         @change="choose(($event.target as HTMLSelectElement).value)"
       >
@@ -647,7 +658,8 @@ const origin = (p: Proposal) =>
           <ProposalGrid
             v-else
             :proposal="p"
-            :busy="applying === p.id"
+            :busy="applying.has(p.id)"
+            :failed="failures[p.id]?.message"
             @apply="(indexes, at, doubtful, sheets) => apply(p, indexes, at, doubtful, sheets)"
             @discard="discard(p)"
             @replace="replace"
@@ -690,7 +702,8 @@ const origin = (p: Proposal) =>
       <PhotoReview
         v-if="reviewing && reviewed$"
         :proposal="reviewed$"
-        :busy="applying === reviewed$.id"
+        :busy="applying.has(reviewed$.id)"
+        :failed="failures[reviewed$.id]?.message"
         :photo="reviewing.photo"
         @update:photo="n => reviewing && (reviewing = { ...reviewing, photo: n })"
         @close="endReview"

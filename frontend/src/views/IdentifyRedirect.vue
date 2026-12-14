@@ -3,7 +3,9 @@
 // replacing its own history entry so the browser's back button returns to the tab before.
 import { identifyPage } from '../tabs'
 
-location.replace(identifyPage())
+const target = new URL(identifyPage())
+if (location.search) target.search = location.search
+location.replace(target.href)
 </script>
 
 <template>

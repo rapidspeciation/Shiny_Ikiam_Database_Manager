@@ -369,3 +369,25 @@ test("waiting entries that net to the sheet's value are cleaned when listed; oth
     store.close();
   }
 });
+
+test('a clutch count and its history are staged, retried and undone together', async () => {
+  const { store } = await fixture();
+  try {
+    const id = clutchId(store, 990);
+    const step = { requestId: randomUUID(), events: [{ stage: 'larva', kind: 'hatched', count: 3, term: 3 }] };
+    const edit = { id, values: { 'NUMBER OF LARVAE': '=3' }, expected: { 'NUMBER OF LARVAE': null }, clutchSteps: [step] };
+    const body = { requestId: randomUUID(), purpose: 'clutches', edits: [edit] };
+    const events = () => store.db.prepare('SELECT * FROM clutch_events WHERE record_id=?').all(id);
+    await assert.rejects(stage(store, ana, { ...body, edits: [{ ...edit, clutchSteps: [step, { requestId: randomUUID() }] }] }));
+    assert.equal(events().length, 0);
+    assert.equal(store.staged.list().items.length, 0);
+    const out = await stage(store, ana, body);
+    await stage(store, ana, body);
+    assert.equal(events().length, 1);
+    assert.equal(events()[0].staged_entry, out.entryId);
+    await store.staged.remove({ entryId: out.entryId }, ana);
+    assert.equal(events().length, 0);
+  } finally {
+    store.close();
+  }
+});

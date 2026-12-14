@@ -37,7 +37,7 @@ function onLoad(event: Event) {
       <img :src="src" :alt="alt" loading="lazy" decoding="async" class="absolute max-w-none" :style="crop.image" @load="onLoad" @error="failed = true" />
     </div>
   </div>
-  <div v-else-if="crop" class="relative overflow-hidden rounded bg-stone-200" :style="crop.frame">
+  <div v-else-if="crop" class="relative overflow-hidden rounded bg-stone-200" :style="{ ...crop.frame, '--crop-aspect': crop.frame.aspectRatio }">
     <img
       :src="src"
       :alt="alt"

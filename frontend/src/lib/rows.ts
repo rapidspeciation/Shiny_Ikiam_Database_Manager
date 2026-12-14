@@ -25,6 +25,7 @@ export function rowsById(rows: TableRow[], field: string, ids: string[]): TableR
  */
 export function fillIfBlank(module: string, row: TableRow, label: string, field: string, value: CellValue, overwrite = false) {
   const pending = usePending()
+  if (pending.tubeRows.has(row.id)) return false
   if (row.formulas.includes(field) && !typedWhereFormulaFails(module, field)) return false
   if (!overwrite && !isBlank(pending.value(row, field))) return false
   if (pending.value(row, field) === value) return false

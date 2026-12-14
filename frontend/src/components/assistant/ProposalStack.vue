@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpecimenLine from '../SpecimenLine.vue'
 import { computed, ref } from 'vue'
 import { ChevronRight, CircleHelp, Columns3, SquarePen, Table2 } from 'lucide-vue-next'
 import { readingValue } from '../../lib/cells'
@@ -75,6 +76,7 @@ const tagOf = (f: StackField) => TAG[f.state] || (f.inferred ? 'deducida' : '')
     >
       <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <strong class="text-base leading-tight" :class="{ 'stack-dead': r.dead }">{{ r.label || '—' }}</strong>
+          <SpecimenLine :id="r.key" :label="r.label" />
         <span v-if="r.refused" class="stack-chip is-refused">{{ $t('no se escribe') }}</span>
         <span v-else-if="r.create" class="stack-chip is-new">{{ $t('fila nueva') }}</span>
         <span v-if="r.dead" class="stack-chip is-dead">{{ $t('muerta en la hoja') }}</span>

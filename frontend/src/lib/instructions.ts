@@ -3,6 +3,7 @@
  * is told, as GET api/instructions gives it (server/instructions.mjs).
  */
 import { dayFirst } from './dates'
+import { appHref } from './appRoot'
 
 export interface Commit {
   commit: string
@@ -56,7 +57,7 @@ export interface InstructionsPage {
 export const commitTime = (iso: string) => `${dayFirst(iso.slice(0, 10))} ${iso.slice(11, 16)}`.trim()
 
 /** The page's address for an entry. */
-export const entryHref = (id: string) => `#/instrucciones?archivo=${encodeURIComponent(id)}`
+export const entryHref = (id: string) => appHref(`/instrucciones?archivo=${encodeURIComponent(id)}`)
 
 /**
  * A relative link in a file (reference/notes.md, ../SKILL.md, clutches.md#counts)

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onActivated, onBeforeUnmount, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onActivated, onBeforeUnmount, onDeactivated, onMounted, onUnmounted, provide, ref, watch } from 'vue'
 import { Check, Cloud, CloudUpload, Copy, ExternalLink, MessageSquarePlus, PanelRightClose, PanelRightOpen, Sparkles } from 'lucide-vue-next'
 const PhotoLinksPanel = defineAsyncComponent(() => import('../components/PhotoLinksPanel.vue'))
 import SexCheckPanel from '../components/SexCheckPanel.vue'
@@ -33,10 +33,11 @@ defineOptions({ name: 'RenameView' })
  * The bar above the frame shows the way from the camera's files to the sheets, a step at a time,
  * with what to do now; once the photos are ready to upload it says where they go on Drive (the
  * folders of the nearest IDs' photos), and «Ya las subí» reads those folders in the other part.
- * «Photo_links y sitios» (PhotoLinksPanel): Photo_links brought up to date with Drive and the public
+ * «Curación y sincronización» (PhotoLinksPanel): Photo_links brought up to date with Drive and the public
  * sites updated, with the app's own buttons, as the sheet's menu did: no assistant needed.
  */
 /** The part shown, kept for the next visit. */
+provide('photoReviewChat', true)
 const section = ref<'rename' | 'links'>(localStorage.getItem('fotos:section') === 'links' ? 'links' : 'rename')
 watch(section, now => localStorage.setItem('fotos:section', now))
 /** The folders «Ya las subí» has the Photo_links part read. */
@@ -87,7 +88,7 @@ const hint = computed(() => {
     case 'upload':
       return t('Renombradas. Súbelas a Drive con Drive para escritorio:')
     default:
-      return t('En «Photo_links y sitios»: aplica lo que se leyó de Drive y luego actualiza la Wings Gallery.')
+      return t('En «Curación y sincronización», aplica la lectura de Drive y actualiza la Wings Gallery.')
   }
 })
 /** Where the files go on Drive, asked once the batch has nothing waiting. */
@@ -109,7 +110,7 @@ function place() {
   renameHost.slot = onScreen && section.value === 'rename' ? (slot.value ?? null) : null
   if (onScreen) t3Host.slot = chat.value ? (chatSlot.value ?? null) : null
 }
-/** A proposal's link clicked in the chat: its card in «Photo_links y sitios», beside the chat. */
+/** A proposal's link clicked in the chat: its card in «Curación y sincronización», beside the chat. */
 const linked = ref<{ id: string; at: number } | null>(null)
 function onLink(proposal: string) {
   section.value = 'links'
@@ -236,7 +237,7 @@ function resize(event: PointerEvent) {
         <!-- The tab's two parts. -->
         <div class="flex shrink-0 rounded-md border border-stone-300 p-0.5 text-xs" role="tablist" data-sections>
           <button
-            v-for="[key, label] in [['rename', $t('Renombrar')], ['links', $t('Photo_links y sitios')]] as const"
+            v-for="[key, label] in [['rename', $t('Renombrar')], ['links', $t('Curación y sincronización')]] as const"
             :key="key"
             role="tab"
             class="rounded px-2 py-0.5"
@@ -318,7 +319,7 @@ function resize(event: PointerEvent) {
             v-if="section === 'rename' && earlier"
             class="btn-ghost"
             :disabled="asking"
-            :title="$t('Empezar un chat nuevo para revisar esta carpeta (el anterior, del {date}, queda en T3)', { date: earlierDate })"
+            :title="$t('Empezar un chat nuevo para revisar esta carpeta (el anterior, del {date}, queda en el Asistente)', { date: earlierDate })"
             data-review-fresh
             @click="review(true)"
           >
@@ -394,7 +395,7 @@ function resize(event: PointerEvent) {
           </div>
           <!-- T3's place: its frame (T3Host) sits over it. -->
           <div v-if="t3Host.url" ref="chatSlot" class="min-h-0 flex-1" />
-          <p v-else class="p-4 text-sm text-stone-600">{{ $t('T3 Code no está configurado en este servidor.') }}</p>
+          <p v-else class="p-4 text-sm text-stone-600">{{ $t('El Asistente no está configurado en este servidor.') }}</p>
         </div>
       </template>
     </div>

@@ -1,16 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createApp, h, nextTick } from 'vue'
+import { createApp, h, nextTick, reactive } from 'vue'
 import { t, tn } from '../../lib/i18n'
 import type { Proposal } from '../../lib/proposals'
 import { cardChoices, curationChips, curationChange, type CurationEntry } from '../../lib/photoCuration'
 
 // The photo archive review card: cases always open with their evidence, the sure ones ticked, one «Aplicar».
 
+const ask = vi.hoisted(() => vi.fn(async () => ({ chat: 'review' })))
+vi.mock('../../lib/askClaude', () => ({ askClaude: ask }))
+let appliedEntries: CurationEntry[] | undefined
 const posts: { path: string; body: unknown }[] = []
 vi.mock('../../lib/api', () => ({
   api: async (path: string, options: { body?: unknown } = {}) => {
     posts.push({ path, body: options.body })
-    return { status: 'partial', written: 1, kept: 1, planned: 1, entries: undefined }
+    return { status: 'partial', written: 1, kept: 1, planned: 1, entries: appliedEntries }
   },
 }))
 vi.mock('../assistant/PhotoViewer.vue', async () => {
@@ -35,17 +38,19 @@ const sex: CurationEntry = { id: 'ai_sex:CAM3', kind: 'aisex', cam: 'CAM3', tier
 let unmount = () => {}
 afterEach(() => {
   unmount()
+  appliedEntries = undefined
   posts.length = 0
   cardChoices.clear()
   document.body.innerHTML = ''
 })
 
-async function mount(entries: CurationEntry[]) {
+async function mount(entries: CurationEntry[], withChat = false) {
   const { default: PhotoCurationCard } = await import('../assistant/PhotoCurationCard.vue')
   const host = document.createElement('div')
   document.body.append(host)
-  const proposal = { id: 'card-1', kind: 'photo_curation', reason: '', fields: [], types: {}, status: 'pending', changes: [], applied: null, sync: { type: 'curation', title: '', entries, totalInSection: 90, offset: 0, filters: { kind: 'camid' } } } as unknown as Proposal
+  const proposal = reactive({ id: 'card-1', kind: 'photo_curation', reason: '', fields: [], types: {}, status: 'pending', changes: [], applied: null, sync: { type: 'curation', title: '', entries, totalInSection: 90, offset: 0, filters: { kind: 'camid' } } }) as unknown as Proposal
   const app = createApp({ render: () => h(PhotoCurationCard, { proposal }) })
+  if (withChat) app.provide('photoReviewChat', true)
   app.config.globalProperties.$t = t
   app.config.globalProperties.$tn = tn
   app.mount(host)
@@ -119,6 +124,19 @@ describe('PhotoCurationCard', () => {
     expect(host.querySelector(`[data-entry="${camid.id}"] img[alt^="Línea del ID"]`)).not.toBeNull()
   })
 
+  it('moves the open guide to the next visible case after a partial save', async () => {
+    const { host } = await mount([camid, sex])
+    host.querySelector<HTMLElement>(`[data-entry="${camid.id}"]`)!.click()
+    host.querySelector<HTMLButtonElement>('[data-toggle-tips]')!.click()
+    checkbox(host, camid.id).click()
+    await nextTick()
+    expect(host.querySelector('[data-case-help]')!.textContent).toContain('CAM2')
+    appliedEntries = [{ ...camid, decision: 'queued' }, sex]
+    host.querySelector<HTMLButtonElement>('[data-apply-curation]')!.click()
+    await vi.waitFor(() => expect(host.querySelector('[data-case-help]')!.textContent).toContain('CAM3'))
+    expect(host.querySelector(`[data-entry="${camid.id}"]`)).toBeNull()
+  })
+
   it('keys move, tick and mark a wrong reading; one «Aplicar» sends what was chosen', async () => {
     const { host } = await mount([turn, camid, sex])
     const list = host.querySelector<HTMLElement>('[data-rows]')!
@@ -138,12 +156,51 @@ describe('PhotoCurationCard', () => {
 
   it('what was ticked stays when the card is drawn again', async () => {
     const first = await mount([turn, camid, sex])
+    expect(checkbox(first.host, camid.id).checked).toBe(false)
+    first.host.querySelector<HTMLButtonElement>('[data-group="clear"] button:first-child')!.click()
+    await nextTick()
+    expect(checkbox(first.host, camid.id).checked).toBe(false)
+    checkbox(first.host, camid.id).click()
     checkbox(first.host, turn.id).click()
     await nextTick()
     unmount()
     const again = await mount([turn, camid, sex])
     expect(checkbox(again.host, turn.id).checked).toBe(false)
     expect(checkbox(again.host, camid.id).checked).toBe(true)
+  })
+
+  it('keeps advice inside Photos and avoids cues for unrelated congeners', async () => {
+    const { host } = await mount([{ ...camid, cam: 'CAM001234', evidence: { database: 'Mechanitis polymnia', target: 'Greta oto' } }])
+    host.querySelector<HTMLButtonElement>('[data-toggle-tips]')!.click()
+    await nextTick()
+    expect(host.querySelector('[data-second-opinion]')).toBeNull()
+    expect(host.querySelector('[data-case-help]')!.textContent).not.toMatch(/messenoides|andromica/)
+  })
+
+  it('keeps list navigation after clicking buttons without stealing native Space', async () => {
+    const { host } = await mount([turn, camid, sex])
+    const btn = host.querySelector<HTMLButtonElement>('[data-group="clear"] button:first-child')!
+    btn.focus()
+    btn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    btn.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }))
+    await nextTick()
+    expect(host.querySelector('[data-toggle-tips]')?.textContent).toContain('CAM2')
+    expect(checkbox(host, camid.id).checked).toBe(false)
+  })
+
+  it('requests one advisory review only on demand, without submitting a verdict', async () => {
+    const { host } = await mount([{...camid, evidence: {...camid.evidence, target: 'Tithorea harmonia'}}, {...sex, cam:'CAM000003'}], true)
+    host.querySelector<HTMLButtonElement>('[data-toggle-tips]')!.click()
+    await nextTick()
+    expect(host.querySelector('[data-case-help]')!.textContent).toContain('T. harmonia')
+    expect(ask).not.toHaveBeenCalled()
+    host.querySelector<HTMLElement>(`[data-entry="${sex.id}"]`)!.click()
+    await nextTick()
+    expect(host.querySelector('[data-case-help]')!.textContent).not.toContain('T. harmonia')
+    host.querySelector<HTMLButtonElement>('[data-second-opinion]')!.click()
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledWith(expect.stringContaining('CAM000003'), expect.stringContaining('CAM000003')))
+    expect(posts).toHaveLength(0)
+    expect(checkbox(host, sex.id).checked).toBe(false)
   })
 
   it('the group buttons tick and untick all of a group', async () => {
@@ -221,7 +278,7 @@ describe('the envelope beside the database', () => {
     }
     expect(recordLines(reared).filter(l => l.envelope).map(l => [l.label, l.database, l.differ])).toEqual([
       ['Muerte', '02/03/2024', false],
-      ['Corte de ala', '10/01/2024', false],
+      ['Wing clip', '10/01/2024', false],
     ])
   })
 })

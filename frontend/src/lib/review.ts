@@ -4,6 +4,7 @@
  * texts), kept apart from the components so they are tested without a browser.
  */
 import { intlLocale, tx, type Msg } from './i18n'
+import { appHref } from './appRoot'
 
 export type Box = [number, number, number, number]
 export interface Photos {
@@ -236,7 +237,7 @@ export const stamp = (at: string | null | undefined, withTime = true) =>
     : '—'
 /** The row in Tablas (its sheet, found by its label), as a link that can open in a new tab. */
 export const tablesLink = (sheet: string, label: string) =>
-  `#/tablas?${new URLSearchParams({ hoja: sheet, ...(label ? { buscar: label } : {}) })}`
+  appHref(`/tablas?${new URLSearchParams({ hoja: sheet, ...(label ? { buscar: label } : {}) })}`)
 
 // Revisión → Sugerencias (server/suggestions/): read-only corrections with how sure they are.
 export type Certainty = 'certain' | 'likely' | 'check'

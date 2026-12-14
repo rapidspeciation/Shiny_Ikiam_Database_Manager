@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { specimen } from '../../lib/specimens'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { TabulatorFull as Tabulator } from 'tabulator-tables'
 import type { CellComponent, ColumnDefinition, RowComponent } from 'tabulator-tables'
@@ -366,8 +367,16 @@ function labelFormatter(cell: CellComponent) {
   if (death) el.title = death.text
   else el.removeAttribute('title')
   const chip = change ? repeatChip(change) : null
-  if (!chip) return document.createTextNode(row.__label)
   const box = document.createElement('span')
+  box.append(row.__label)
+  const identity = specimen(change?.recordId, row.__label)
+  if (identity) {
+    const line = document.createElement('span')
+    line.className = 'block text-xs font-normal whitespace-normal [overflow-wrap:anywhere]'
+    line.textContent = identity
+    box.append(line)
+  }
+  if (!chip) return box
   const mark = document.createElement('span')
   mark.className = 'repeat-chip'
   mark.textContent = chip.text
@@ -380,7 +389,7 @@ function labelFormatter(cell: CellComponent) {
       focusCell(target, '__label')
     })
   }
-  box.append(row.__label, ' ', mark)
+  box.append(' ', mark)
   return box
 }
 /** The page's line; a row with none, in a page's table, says it is not on the photo. */
@@ -708,6 +717,8 @@ function columns(): ColumnDefinition[] {
     frozen: true,
     headerSort: false,
     cssClass: 'proposal-label',
+    variableHeight: true,
+    width: wide ? 195 : 128,
     formatter: labelFormatter as never,
     // Room for a repeat's chip («repeat of A0E (row 13263)»).
     ...(repeatRows() ? { width: Math.min(240, 7.2 * Math.max(4, ...props.changes.map(c => c.label.length)) + 150) } : {}),
@@ -1644,6 +1655,9 @@ watch(
   ],
   sync,
 )
+watch(() => props.changes.map(c => specimen(c.recordId, c.label)), () => {
+  if (built) table?.getRows('visible').forEach(row => row.reformat())
+})
 </script>
 
 <template>

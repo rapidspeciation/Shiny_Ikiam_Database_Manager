@@ -316,7 +316,7 @@ export default {
   '{field} «{value}»: {how}; las filas de alrededor tienen {near} ({others} lecturas más)':
     '{field} «{value}»: {how}; the rows around have {near} ({others} more readings)',
   'Tubos con un dígito de más o de menos': 'Tubes with a digit too many or too few',
-  'Tubos FluidX con un dígito menos (o más) que los demás de su prefijo, como FS3886683 por FS63886683. Se pone (o quita) el dígito donde el tubo queda junto a los tubos de la misma gradilla que ya están en el libro; las filas seguidas escritas el mismo día se corrigen juntas. Probable si una sola lectura toca la serie; si no, revisar la etiqueta.':
+  'Tubos FluidX con un dígito menos (o más) que los demás de su prefijo, como FS3886683 por FS63886683. Se pone (o quita) el dígito donde el tubo queda junto a los tubos del mismo rack que ya están en el libro; las filas seguidas escritas el mismo día se corrigen juntas. Probable si una sola lectura toca la serie; si no, revisar la etiqueta.':
     'FluidX tubes with one digit fewer (or more) than the others of their prefix, such as FS3886683 for FS63886683. The digit is put back (or taken out) where the tube lands next to tubes of the same rack already in the workbook; consecutive rows typed the same day are corrected together. Likely when a single reading touches the run; otherwise check the label.',
   '{tube} tiene {n} dígitos (los {prefix} tienen {length}); {fixed} queda a {gap} de tubos ya usados':
     '{tube} has {n} digits ({prefix} tubes have {length}); {fixed} is {gap} away from tubes in use',

@@ -82,13 +82,13 @@ describe('RowList', () => {
     await nextTick()
     expect(host.querySelector('[data-more]')).toBeNull()
   })
-  it('a species holding the searched text shows whole (never cut where the match is)', () => {
+  it('species names wrap in full, including names without a search match', () => {
     const long = item(1, { species: 'Hypothyris euclea intermedia forma occidentalis' })
     const { host } = mount({ items: [long, item(2)], mark: 'occidentalis' })
     const [matched, other] = [...host.querySelectorAll('.row-species')]
     expect(matched.classList.contains('is-whole')).toBe(true)
     expect(matched.querySelector('mark')!.textContent).toBe('occidentalis')
-    expect(other.classList.contains('is-whole')).toBe(false)
+    expect(other.classList.contains('is-whole')).toBe(true)
   })
   it('a row with edits not saved yet says so on its line', () => {
     locale.value = 'es'

@@ -23,7 +23,7 @@ export default {
   '(escríbelo en las alas)': '(write it on the wings)',
   'Los siguientes libres; cámbialos si la etiqueta dice otro.': 'The next free ones; change them if the label says otherwise.',
   'Peso (g)': 'Weight (g)',
-  'Hora de captura': 'Time caught',
+  'Hora de captura': 'Capture time',
   'Añade en la nota cuánto tiempo llevaba muerta (p. ej. Preserved dead ~2h).':
     'Add to the note how long it had been dead (e.g. Preserved dead ~2h).',
   'Nota, en inglés (p. ej. Sexed by genitalia)': 'Note, in English (e.g. Sexed by genitalia)',
@@ -64,9 +64,9 @@ export default {
   'no quedan Insectary IDs libres; crea más filas preasignadas en Insectary_data':
     'no free Insectary IDs left; make more pre-made rows in Insectary_data',
   'no es un peso en gramos (p. ej. 0.152)': 'is not a weight in grams (e.g. 0.152)',
-  'no es Alive ni Dead': 'is neither Alive nor Dead',
-  'falta el CAM_ID': 'CAM_ID missing',
-  'falta el Tube_1_id': 'Tube_1_id missing',
-  'falta el Preservation_medium': 'Preservation_medium missing',
+  'debe ser viva o muerta (Alive / Dead)': 'must be alive or dead (Alive / Dead)',
+  'falta el CAM ID': 'CAM ID missing',
+  'falta el ID de tubo': 'tube ID missing',
+  'falta el medio de preservación': 'preservation medium missing',
   'fila {n}: {problem}': 'row {n}: {problem}',
 }

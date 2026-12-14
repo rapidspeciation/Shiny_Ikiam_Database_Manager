@@ -1,4 +1,5 @@
-import { computed, reactive, type Ref, type WritableComputedRef } from 'vue'
+import { fieldScope } from '../lib/fieldDraft'
+import { computed, type Ref, type WritableComputedRef } from 'vue'
 import { todayIso } from '../lib/dates'
 import { CROSS_PURPOSE, type DeathChoice } from '../lib/deaths'
 import { addCards, cardsForIds, keepDefaults, readDefaults, type DeathCard, type KeptDefaults } from '../lib/deathsCart'
@@ -10,8 +11,7 @@ import { persistentRef } from '../lib/persist'
  * the panel's values for the next butterflies (date, cause, preserved, note),
  * «Seleccionadas» (each butterfly picked with its own values), the one the
  * panel shows, the medium, the Research_purpose of those with a sample, and
- * the CAM and tube typed for each. They live as long as the browser tab
- * (sessionStorage), the medium in this browser; the date chosen is kept that
+ * the CAM and tube typed for each. Cards and sample IDs stay on this device per account; the date chosen is kept that
  * day only, and starts at today on another.
  */
 export interface DeathsState {
@@ -130,10 +130,11 @@ export function migrateGroupKeys(session: Storage = sessionStorage) {
 
 /** A fresh state from the browser's storage (tests; the app uses the one shared state below). */
 export function createDeathsState(): DeathsState {
+  const scope = fieldScope()
   migrateDeathKeys()
   migrateGroupKeys()
   // The panel's values are kept as long as the tab; the date only the day it was chosen (then today's).
-  const kept = persistentRef<KeptDefaults>('deaths:defaults', { cause: '', preserved: false, note: '' })
+  const kept = persistentRef<KeptDefaults>('deaths:defaults' + scope, { cause: '', preserved: false, note: '' })
   const defaults = computed<DeathChoice>({
     get: () => readDefaults(kept.value, todayIso()),
     set: v => (kept.value = keepDefaults(v, todayIso())),
@@ -142,10 +143,12 @@ export function createDeathsState(): DeathsState {
   const oldFocus = read(sessionStorage, 'deaths:focus')
   if (oldFocus !== undefined) {
     if (typeof oldFocus === 'string' && oldFocus && read(sessionStorage, 'deaths:selection') === undefined)
-      write(sessionStorage, 'deaths:selection', [oldFocus])
+      write(sessionStorage, 'deaths:selection' + scope, [oldFocus])
     drop(sessionStorage, 'deaths:focus')
   }
-  const cards = persistentRef<DeathCard[]>('deaths:cards', [])
+  const cards = persistentRef<DeathCard[]>('deaths:cards' + scope, [], { lasting: true })
+  const samples = persistentRef<DeathsState['samples']>('deaths:samples' + scope, {}, { lasting: true })
+  const suggested = persistentRef<DeathsState['suggested']>('deaths:suggested' + scope, {}, { lasting: true })
   const field = <F extends keyof DeathChoice>(key: F) =>
     computed<DeathChoice[F]>({
       get: () => defaults.value[key],
@@ -154,12 +157,12 @@ export function createDeathsState(): DeathsState {
   return {
     defaults,
     cards,
-    selected: persistentRef<string[]>('deaths:selection', []),
-    several: persistentRef('deaths:several-pick', false),
-    medium: persistentRef('deaths:medium', 'Flash frozen', { lasting: true }),
-    purpose: persistentRef('deaths:purpose', CROSS_PURPOSE),
-    samples: reactive({}),
-    suggested: reactive({}),
+    selected: persistentRef<string[]>('deaths:selection' + scope, []),
+    several: persistentRef('deaths:several-pick' + scope, false),
+    medium: persistentRef('deaths:medium' + scope, 'Flash frozen', { lasting: true }),
+    purpose: persistentRef('deaths:purpose' + scope, CROSS_PURPOSE),
+    samples: samples.value,
+    suggested: suggested.value,
     picked: computed({
       get: () => cards.value.map(c => c.id),
       set: ids => (cards.value = cardsForIds(cards.value, ids, defaults.value)),
@@ -171,7 +174,12 @@ export function createDeathsState(): DeathsState {
 }
 
 let shared: DeathsState | null = null
+let owner = ''
 /** The one state both Muertes modes read and write. */
 export function useDeathsState(): DeathsState {
+  if (owner !== fieldScope()) {
+    owner = fieldScope()
+    shared = null
+  }
   return (shared ??= createDeathsState())
 }

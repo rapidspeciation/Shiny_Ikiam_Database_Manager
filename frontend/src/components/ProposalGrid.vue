@@ -122,6 +122,7 @@ export type { Proposal, ProposalChange } from '../lib/proposals'
 const props = defineProps<{
   proposal: Proposal
   busy?: boolean
+  failed?: string
   /** Shown beside its photo (PhotoReview): its thumbnails pick the photo there. */
   reviewing?: boolean
 }>()
@@ -1241,6 +1242,7 @@ const statusText = computed(
       tabindex="-1"
     >
       <template v-if="pending">
+        <p v-if="failed" role="alert" class="w-full text-sm text-red-800">{{ failed }}</p>
         <!-- A rack deposit the app cannot write: the changes downloaded and pasted by hand, then «Aplicado a mano». -->
         <RackChanges
           v-if="byHand && deposit"
@@ -1260,7 +1262,7 @@ const statusText = computed(
           @click="applyRows(null)"
         >
           <Check :size="15" />
-          {{ perSheet.size ? $tn(chosen.length, 'Aplicar todo ({n} fila)', 'Aplicar todo ({n} filas)') : $tn(chosen.length, 'Aplicar {n} fila', 'Aplicar {n} filas') }}
+          {{ failed && !perSheet.size ? $t('Reintentar') : perSheet.size ? $tn(chosen.length, 'Aplicar todo ({n} fila)', 'Aplicar todo ({n} filas)') : $tn(chosen.length, 'Aplicar {n} fila', 'Aplicar {n} filas') }}
         </button>
         <button
           class="btn max-sm:min-h-12 max-sm:px-4"

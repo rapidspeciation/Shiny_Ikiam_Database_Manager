@@ -3,6 +3,7 @@ import ChoiceField from '../ChoiceField.vue'
 import { computed, onMounted, ref } from 'vue'
 import { Download, ExternalLink, MapPinned, RefreshCw } from 'lucide-vue-next'
 import { api } from '../../lib/api'
+import { appHref } from '../../lib/appRoot'
 import { formatSerial, isoToSerial } from '../../lib/dates'
 import { t, tm, type Msg } from '../../lib/i18n'
 import { formatMinutes } from '../../lib/monitoring'
@@ -108,12 +109,15 @@ interface Data {
 }
 
 const data = ref<Data | null>(null)
+const loadError = ref(false)
 const loading = ref(false)
 async function load() {
+  loadError.value = false
   loading.value = true
   try {
     data.value = await api<Data>('monitoring/wikiloc-data')
   } catch (e) {
+    loadError.value = true
     notify(errorText(e), 'error')
   } finally {
     loading.value = false
@@ -149,7 +153,7 @@ function cell(field: string, value: string | number | null) {
   return String(value)
 }
 const reasonOf = (x: { reason: string; reasonMsg?: Msg }) => (x.reasonMsg ? tm(x.reasonMsg) : x.reason)
-const mapLink = (iso: string) => `#/monitoreo?vista=mapa&fechas=${iso}`
+const mapLink = (iso: string) => appHref(`/monitoreo?vista=mapa&fechas=${iso}`)
 
 // ------------------------------------------------------------ filters
 const certainty = ref<Certainty | ''>('')
@@ -237,7 +241,11 @@ const megabytes = (bytes: number) => Math.round(bytes / 1e6)
     </div>
 
     <div class="space-y-6 p-3 sm:p-4">
-      <p v-if="loading && !data" class="hint">{{ $t('Comparando los puntos de Wikiloc con la hoja…') }}</p>
+      <div v-if="loadError" role="alert" class="flex flex-wrap items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3">
+        {{ $t('No se pudieron cargar los datos.') }}
+        <button class="btn min-h-11" @click="load">{{ $t('Reintentar') }}</button>
+      </div>
+      <p v-if="loading && !data"  class="hint">{{ $t('Comparando los puntos de Wikiloc con la hoja…') }}</p>
 
       <template v-if="data">
         <!-- What the app holds -->

@@ -68,7 +68,7 @@ export default {
   '{n} arreglos aceptados listos para aplicar': '{n} accepted fixes ready to apply',
   '{n} tarea en Drive': '{n} task in Drive',
   '{n} tareas en Drive': '{n} tasks in Drive',
-  'Pídele en T3: «aplica las correcciones acordadas»': 'Ask in T3: «apply the agreed corrections»',
+  'Pídele al Asistente: «aplica las correcciones acordadas»': 'Ask the Assistant: «apply the agreed corrections»',
   'Una propuesta con todos, para confirmar en Asistente': 'One proposal with all of them, to confirm in Assistant',
   'Preparar propuesta aquí': 'Prepare proposal here',
   'Solo el lote «{label}»': 'Only the batch «{label}»',
@@ -84,13 +84,13 @@ export default {
   'Aceptar tarea': 'Accept task',
   'Es un problema': 'It is a problem',
   'Escribe el valor correcto': 'Enter the correct value',
-  'Abrir la fila en Tablas': 'Open the row in Tables',
+  'Abrir la fila en Buscador': 'Open the row in Search',
   '{sheet} fila {row}': '{sheet} row {row}',
   'Ver la foto completa': 'See the whole photo',
   'Sobre en {name}': 'Envelope in {name}',
   Sobre: 'Envelope',
-  'Girar el recorte 180°': 'Turn the crop 180°',
-  girar: 'turn',
+  'Girar el recorte 180°': 'Rotate the crop 180°',
+  girar: 'rotate',
   '{name}: ver completa': '{name}: see whole',
   'Fotos de {cam}, para comparar': 'Photos of {cam}, to compare',
   Fila: 'Row',
@@ -169,8 +169,8 @@ export default {
   // AlertsPanel
   'Nada que avisar.': 'Nothing to report.',
   'Rangos de CAM': 'CAM ranges',
-  'Los CAM_ID salen de los rangos de la hoja Lists. «Quedan» cuenta los CAM por encima del más alto usado en cualquier hoja; los huecos más abajo se cuentan aparte porque casi siempre se saltaron. Se avisa cuando un rango usado en el último año tiene menos de {left} o menos del {share} % libre: hay que pedir a PAS o AA un rango nuevo.':
-    'CAM_IDs come from the ranges of the Lists sheet. «Left» counts the CAMs above the highest used in any sheet; gaps further down are counted apart because they were almost always skipped. A range used in the last year with fewer than {left} or less than {share} % free is an alert: ask PAS or AA for a new range.',
+  'Los CAM IDs salen de los rangos de la hoja Lists. «Quedan» cuenta los CAM IDs por encima del más alto usado en cualquier hoja; los huecos más abajo se cuentan aparte porque casi siempre se saltaron. Se avisa cuando un rango usado en el último año tiene menos de {left} o menos del {share} % libre: hay que pedir a PAS o AA un rango nuevo.':
+    'CAM IDs come from the ranges of the Lists sheet. «Left» counts the CAM IDs above the highest used in any sheet; gaps further down are counted apart because they were almost always skipped. A range used in the last year with fewer than {left} or less than {share} % free is an alert: ask PAS or AA for a new range.',
   Rango: 'Range',
   Tamaño: 'Size',
   Usados: 'Used',
@@ -181,8 +181,8 @@ export default {
   'Último uso': 'Last used',
   '{n} rangos anteriores, ya completos, no se muestran.': '{n} earlier ranges, already full, are not shown.',
   'Regla de los {n} preservados': 'The {n}-preserved rule',
-  'Cuando una especie de Ithomiini tiene {n} individuos preservados (Collected_Preserved) de {places}, se deja de preservar: desde entonces se marca y libera. Se cuenta por especie (género y epíteto, sin subespecie), con cualquier Purpose y todo el histórico. Las preservadas después de llegar a {n} se listan como información, no como error.':
-    'When an Ithomiini species has {n} preserved individuals (Collected_Preserved) from {places}, preserving stops: from then on it is marked and released. Counted per species (genus and epithet, without subspecies), any Purpose, all time. Those preserved after reaching {n} are listed as information, not as errors.',
+  'Cuando una especie de Ithomiini tiene {n} individuos preservados de {places}, se deja de preservar: desde entonces se marca y libera. Se cuenta por especie (género y epíteto, sin subespecie), con cualquier propósito y todo el histórico. Las preservadas después de llegar a {n} se listan como información, no como error.':
+    'When an Ithomiini species has {n} preserved individuals from {places}, preserving stops: from then on it is marked and released. Counted per species (genus and epithet, without subspecies), any purpose, all time. Those preserved after reaching {n} are listed as information, not as errors.',
   'Llegaron a {n}: marcar y liberar': 'Reached {n}: mark and release',
   'Llegó a {n}': 'Reached {n}',
   'Preservadas después': 'Preserved after',
@@ -196,9 +196,9 @@ export default {
   'Sesión de censo cancelada': 'Census session cancelled',
   'Ver propuestas': 'See proposals',
   'Preguntar al equipo': 'Ask the team',
-  'Mariposas del insectario preservadas (según Death_cause, Preserved_Dead_Alive, un tubo WHOLE_ORGANISM o Preservation_medium) sin CAM_ID o Tube_1_id, o con Killed_Preserved y NA en ellas. Pregunta al equipo por ellas. Desaparecen al rellenar las celdas.':
-    'Insectary butterflies preserved (by Death_cause, Preserved_Dead_Alive, a WHOLE_ORGANISM tube or Preservation_medium) without CAM_ID or Tube_1_id, or with Killed_Preserved and NA in them. Ask the team about them. Each goes once its cells are filled.',
-  'Killed_Preserved con NA': 'Killed_Preserved with NA',
+  'Mariposas del insectario preservadas (por causa de muerte, estado al preservar, tubo de cuerpo entero o medio de preservación) sin CAM ID ni ID de tubo, o sacrificadas con NA en esas celdas. Pregunta al equipo por ellas; desaparecen al rellenarlas.':
+    'Preserved insectary butterflies (by death cause, preservation state, whole-body tube or preservation medium) missing a CAM ID or tube ID, or sacrificed with NA in those cells. Ask the team about them; each disappears once filled.',
+  'Sacrificada sin muestra (NA)': 'Sacrificed with NA',
   'sin {fields}': 'no {fields}',
   'pregunta al equipo': 'ask the team',
   // PhotoViewer, CropImage

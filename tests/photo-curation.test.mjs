@@ -160,12 +160,13 @@ test('show_photo_fixes: the sure ones ticked, exact ID box, partial choices and 
     update: (id, card, status) => updates.push({ id, card, status }),
   });
   const out = curation.run({ tier: 'clear' }, kim, { threadId: 't1' });
-  assert.deepEqual([out.shown, out.ticked, out.card], [5, 5, 'card-1']);
+  assert.deepEqual([out.shown, out.ticked, out.card], [5, 4, 'card-1']);
   const { card } = cards[0];
   assert.equal(card.type, 'curation');
   const sex = card.entries.find(e => e.kind === 'sex');
   assert.equal(sex.photos.envelope.name.startsWith('CAM000105'), true);
   assert.ok(sex.photos.files.length >= 2);
+  assert.equal(card.entries.find(e => e.kind === 'camid').checked, false);
   assert.ok(card.entries.find(e => e.kind === 'camid').idLines.every(l => l.read === 'CAM000111'));
   assert.ok(card.entries.find(e => e.kind === 'camid').idLines.every(l => l.box?.length === 4));
   // Chosen entries: the AI's value and note; a kind with nothing now is said.

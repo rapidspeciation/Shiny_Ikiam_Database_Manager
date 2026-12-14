@@ -144,16 +144,13 @@ function idShapeOutliers(sheets) {
 
 /** The state of the local copy: changes whenever any row is written, synced or removed. */
 export function recordsStamp(store) {
-  // Read again only when something was written (store.copyVersion): asked for every proposal of a list.
+  // Two edits can share a timestamp, and the clock can move backwards.
+  // SQLite advances this same counter for the app and its reader workers.
   const version = store.copyVersion?.();
-  const kept = stamps.get(store);
-  if (version !== undefined && kept?.version === version) return kept.stamp;
+  if (version !== undefined) return version;
   const state = store.db.prepare('SELECT count(*) n, max(updated_at) u FROM records').get();
-  const stamp = `${state.n}:${state.u}`;
-  if (version !== undefined) stamps.set(store, { version, stamp });
-  return stamp;
+  return `${state.n}:${state.u}`;
 }
-const stamps = new WeakMap();
 
 /** Loads every recorded row once, in sheet order; placeholders (pre-made rows) are kept apart. */
 function load(store) {

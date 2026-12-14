@@ -42,7 +42,7 @@ export default {
   'Volver al siguiente libre': 'Back to the next free one',
   'CAM desde {cam}': 'CAM from {cam}',
   'varios medios': 'several media',
-  'varias gradillas': 'several racks',
+  'varios racks': 'several racks',
   'varios CAM': 'several CAMs',
   'varios propósitos': 'several purposes',
   'para todas': 'for all',
@@ -50,10 +50,10 @@ export default {
   'para {n} seleccionadas': 'for {n} selected',
   'Lo que elijas aquí va solo a las tarjetas seleccionadas.': 'What you choose here goes to the selected cards only.',
   'Con propósito propio: {ids}': 'With their own purpose: {ids}',
-  'Con gradilla propia: {ids}': 'With their own rack: {ids}',
+  'Con rack propio: {ids}': 'With their own rack: {ids}',
   'Con CAM propio: {ids}': 'With their own CAM: {ids}',
-  'Un CAM o tubo escrito en una tarjeta hace que las siguientes sigan desde él. Marca tarjetas para darles su propio medio, gradilla o CAM.':
-    'A CAM or tube typed on a card makes the next cards go on from it. Tick cards to give them their own medium, rack or CAM.',
+  'Un CAM ID o tubo escrito en una tarjeta hace que las siguientes sigan desde él. Selecciona tarjetas para darles su propio medio, rack o CAM ID.':
+    'A CAM ID or tube typed on a card makes the next cards go on from it. Select cards to give them their own medium, rack or CAM ID.',
   // The day and the clutch
   'El día es posterior a hoy': 'The day is after today',
   'El día es anterior a la puesta del clutch ({date})': 'The day is before the clutch was laid ({date})',
@@ -87,13 +87,13 @@ export default {
   'Cargando los clutches…': 'Loading the clutches…',
   // The clutches' rows
   'Al guardar, en Insectary_stocks': 'On saving, in Insectary_stocks',
-  'NUMBER OF ADULTS ya cambió hoy (Clutches): desmarca si ya se contaron estos adultos.':
-    'NUMBER OF ADULTS already changed today (Clutches): untick if these adults were counted there.',
+  'El conteo de adultos (NUMBER OF ADULTS) ya cambió hoy en Clutches: deselecciona si ya se contaron.':
+    'Adult count (NUMBER OF ADULTS) already changed today in Clutches: unselect if these adults were already counted.',
   'Sin cambiar (no se puede restar): {fields}': 'Left as is (cannot subtract): {fields}',
   '{clutch}: no está en Insectary_stocks': '{clutch}: not in Insectary_stocks',
   '{clutch}: nada que cambiar': '{clutch}: nothing to change',
-  'Los adultos del día se suman a NUMBER OF ADULTS como en Clutches; Number of Adults in Insectary_data se cuenta solo.':
-    "The day's adults are added to NUMBER OF ADULTS as in Clutches; Number of Adults in Insectary_data counts itself.",
+  'Los adultos del día se suman al conteo de adultos (NUMBER OF ADULTS) como en Clutches; el total de adultos en Insectary_data se calcula solo.':
+    "The day's adults are added to the adult count (NUMBER OF ADULTS) as in Clutches; total adults in Insectary_data updates automatically.",
   // The latest, the save
   'Últimos emergidos registrados': 'Latest emerged recorded',
   'No hay emergidos registrados.': 'No emerged butterflies recorded.',
@@ -159,7 +159,7 @@ export default {
   'Escribe un Insectary ID': 'Type an Insectary ID',
   // «+ Preservados…»: eggs, larvae and pupae preserved from the clutch
   'Preservados…': 'Preserved…',
-  'Huevo, larva o pupa preservado (Sex NOT_COLLECTED, LIFESTAGE)': 'Egg, larva or pupa preserved (Sex NOT_COLLECTED, LIFESTAGE)',
+  'Huevo, larva o pupa preservado (sin sexo, con estadio)': 'Egg, larva or pupa preserved (unsexed, with life stage)',
   'Preservados del clutch': 'Preserved from the clutch',
   'Para todas las de este clutch': 'For all of them from this clutch',
   'Nota (opcional, en inglés)': 'Note (optional, in English)',

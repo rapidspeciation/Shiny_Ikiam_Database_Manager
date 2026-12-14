@@ -106,3 +106,12 @@ describe('RowDrawer: a locked empty field', () => {
     }
   })
 })
+
+it('offers the Tubos batch instead of accepting an edit that cannot be saved', async () => {
+  const host = await mount()
+  const pending = usePending()
+  pending.tubeBatch = { rows: ['r1'], ids: ['P7E'], labels: [], typed: {}, own: {} }
+  await nextTick()
+  expect(host.querySelector('a[href="/tubos"]')).not.toBeNull()
+  expect(host.querySelectorAll('label input, label select, label textarea')).toHaveLength(0)
+})

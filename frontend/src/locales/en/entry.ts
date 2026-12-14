@@ -21,18 +21,19 @@ export default {
   'Tu usuario no tiene permiso de edición.': 'Your user does not have edit permission.',
   'Error inesperado': 'Unexpected error',
   'Sin conexión con el servidor': 'No connection to the server',
-  'no es un CAM_ID (CAM + número, p. ej. CAM079895)': 'not a CAM_ID (CAM + number, e.g. CAM079895)',
-  'no es un Tube_1_id (2 letras y 7 a 9 cifras, p. ej. FS90415305)':
-    'not a Tube_1_id (2 letters and 7 to 9 digits, e.g. FS90415305)',
-  'no es un Insectary_ID (p. ej. N9D); para CAM y tubo usa CAM_ID y Tube_1_id':
-    'not an Insectary_ID (e.g. N9D); for CAM and tube use CAM_ID and Tube_1_id',
+  'no es un CAM ID (CAM + número, p. ej. CAM079895)': 'not a CAM ID (CAM + number, e.g. CAM079895)',
+  'no es un ID de tubo (2 letras y 7 a 9 cifras, p. ej. FS90415305)':
+    'not a tube ID (2 letters and 7 to 9 digits, e.g. FS90415305)',
+  'no es un Insectary ID (p. ej. N9D); para CAM ID y tubo usa sus columnas (CAM_ID, Tube_1_id)':
+    'not an Insectary ID (e.g. N9D); for CAM ID and tube use their columns (CAM_ID, Tube_1_id)',
   'no es una hora (hh:mm)': 'not a time (hh:mm)',
-  'no es un Sex (female, male, female ?, male ?, NOT_COLLECTED)': 'not a Sex (female, male, female ?, male ?, NOT_COLLECTED)',
-  'no es un Release_Collect': 'not a Release_Collect',
-  'Insectary_ID es solo para Collected_Sent2Insectary: cambia primero Release_Collect':
-    'Insectary_ID is only for Collected_Sent2Insectary: change Release_Collect first',
-  '{column} es solo para Collected_Preserved: cambia primero Release_Collect':
-    '{column} is only for Collected_Preserved: change Release_Collect first',
+  'no es un sexo válido (female, male, female ?, male ? o sin dato / NOT_COLLECTED)':
+    'not a valid sex (female, male, female ?, male ?, or unrecorded / NOT_COLLECTED)',
+  'no es un destino válido (Release_Collect)': 'not a valid fate (Release_Collect)',
+  'Insectary ID es solo para mariposas enviadas al insectario: cambia primero el destino (Release_Collect)':
+    'Insectary ID is only for butterflies sent to the insectary: change fate (Release_Collect) first',
+  '{column} es solo para mariposas preservadas: cambia primero el destino (Release_Collect)':
+    '{column} is only for preserved butterflies: change fate (Release_Collect) first',
   '(sin especie)': '(no species)',
   'Fecha no válida en {field}: usa 14-Aug-25 o 2025-08-14, entre 1990 y 2099':
     'Invalid date in {field}: use 14-Aug-25 or 2025-08-14, between 1990 and 2099',
@@ -221,7 +222,7 @@ export default {
   'Copiado a {n} filas': 'Copied to {n} rows',
   '{problem}: se guarda igual; corrígelo si es un error': '{problem}: saved anyway; fix it if it is a mistake',
   'El ID escrito en las alas (se sugiere el siguiente libre)': 'The ID written on the wings (the next free one is suggested)',
-  'Escribe o pega un CAM para pasarla a Collected_Preserved': 'Type or paste a CAM to change it to Collected_Preserved',
+  'Escribe o pega un CAM ID para marcarla como preservada': 'Type or paste a CAM ID to mark it as preserved',
   Insectario: 'Insectary',
   Campo: 'Field',
   Cruces: 'Crosses',
@@ -303,15 +304,15 @@ export default {
   'Elige la fecha': 'Choose the date',
   'Causa por defecto': 'Default cause',
   'p. ej. {example}': 'e.g. {example}',
-  'Para causas distintas de Killed_Preserved y filas sin CAM ni tubo: CAM, tubos, Preservation_date, Location_body y Preserved_Dead_Alive en NA; tejidos y medios en NOT_COLLECTED. Sin marcar, solo fecha y causa: el CAM y el tubo van en Tubos o en las tarjetas.':
-    'For causes other than Killed_Preserved and rows without a CAM or tube: CAM, tubes, Preservation_date, Location_body and Preserved_Dead_Alive set to NA; tissues and media set to NOT_COLLECTED. Unticked, only the date and cause: the CAM and tube go in Tubos or in the cards.',
+  'Para muertes no sacrificadas y filas sin CAM ID ni tubo: deja vacíos los campos de muestra (NA / NOT_COLLECTED). Sin seleccionar, solo escribe fecha y causa: el CAM ID y el tubo se completan en Tubos o en las tarjetas.':
+    'For non-sacrificed deaths and rows without a CAM ID or tube: marks sample fields as no sample (NA / NOT_COLLECTED). Unselected, writes only date and cause: enter the CAM ID and tube in Tubes or in the cards.',
   'Sin preservar: sin CAM ni tubos': 'Not preserved: no CAM or tubes',
-  '{ids} tiene un clip de ala (cruces o feromonas): su cuerpo se suele preservar.':
+  '{ids} tiene un wing clip (cruces o feromonas): su cuerpo se suele preservar.':
     '{ids} has a wing clip (crosses or pheromones): its body is usually preserved.',
-  '{ids} tienen un clip de ala (cruces o feromonas): su cuerpo se suele preservar.':
+  '{ids} tienen un wing clip (cruces o feromonas): su cuerpo se suele preservar.':
     '{ids} have a wing clip (crosses or pheromones): their bodies are usually preserved.',
-  'Con clip de ala: ¿hay cuerpo para preservar?': 'Wing-clipped: is there a body to preserve?',
-  'Se escribe en las que tienen muestra (cuerpo o clip de ala) y aún no tienen propósito: {ids}':
+  'Con wing clip: ¿hay cuerpo para preservar?': 'Wing-clipped: is there a body to preserve?',
+  'Se escribe en las que tienen muestra (cuerpo o wing clip) y aún no tienen propósito: {ids}':
     'Written for those with a sample (a body or a wing clip) and no purpose yet: {ids}',
   'Escribe la fecha y la causa en las celdas vacías de los {n} IDs elegidos':
     'Writes the date and cause in the empty cells of the {n} chosen IDs',
@@ -362,10 +363,10 @@ export default {
   '{id} ya murió el {date} (hace {n} días)': '{id} already died on {date} ({n} days ago)',
   'Elige al menos un ID': 'Choose at least one ID',
   'Tejido: {tissue} ({n} de {total} filas son muertes)': 'Tissue: {tissue} ({n} of {total} rows are deaths)',
-  'Tejido: WING CLIP (mariposas vivas)': 'Tissue: WING CLIP (live butterflies)',
+  'Tejido: Wing clip (mariposas vivas)': 'Tissue: Wing clip (live butterflies)',
   'Insectario y cruces': 'Insectary and crosses',
   'Colectas y monitoreo': 'Collecting and monitoring',
-  '(fecha del corte)': '(clip date)',
+  '(fecha del wing clip)': '(wing clip date)',
   '{value} ya está en {sheet} fila {row} ({label}), sin guardar todavía':
     '{value} is already in {sheet} row {row} ({label}), not saved yet',
   'CAM ID inicial': 'First CAM ID',
@@ -373,7 +374,7 @@ export default {
   '{problem}. No se asignó nada; el siguiente libre es {next}.': '{problem}. Nothing was assigned; the next free one is {next}.',
   '{problem}. No se asignó nada.': '{problem}. Nothing was assigned.',
   'Carga primero las filas': 'Load the rows first',
-  'Escribe la fecha del corte de ala': 'Enter the wing clip date',
+  'Escribe la fecha del wing clip': 'Enter the wing clip date',
   'Escribe la fecha de preservación': 'Enter the preservation date',
   '{n} celdas completadas; revisa y guarda': '{n} cells filled; review and save',
   'No había celdas vacías que completar': 'There were no empty cells to fill',
@@ -384,11 +385,11 @@ export default {
   'o escribe el tubo': 'or type the tube',
   'Tejido por defecto': 'Default tissue',
   'Medio por defecto': 'Default medium',
-  'Fecha del corte de ala': 'Wing clip date',
+  'Fecha del wing clip': 'Wing clip date',
   'Obligatoria: va en la nota': 'Required: it goes in the note',
   'Iniciales (nota)': 'Initials (note)',
-  'Si el tejido es WHOLE_ORGANISM: tubos siguientes NA, tejido y medio NOT_COLLECTED':
-    'If the tissue is WHOLE_ORGANISM: following tubes NA, tissue and medium NOT_COLLECTED',
+  'Para cuerpo entero (WHOLE_ORGANISM): cerrar tubos sin usar como sin muestra (NA / NOT_COLLECTED)':
+    'For whole body (WHOLE_ORGANISM): close unused tubes as no sample (NA / NOT_COLLECTED)',
   'Asignar IDs': 'Assign IDs',
   'Imprimir etiquetas': 'Print labels',
   'No se asignó nada.': 'Nothing was assigned.',
@@ -404,13 +405,13 @@ export default {
   'Se añadieron {n} fila: la lista tiene {total}': 'Added {n} row: the list has {total}',
   'Se añadieron {n} filas: la lista tiene {total}': 'Added {n} rows: the list has {total}',
   'Se quitaron {n} filas vacías: quedan {left}': 'Removed {n} empty rows: {left} left',
-  'pasa a Collected_Preserved por el CAM {cam} (queda libre {id})':
-    'changes to Collected_Preserved because of CAM {cam} ({id} is free again)',
-  'pasa a Collected_Preserved por el CAM {cam}': 'changes to Collected_Preserved because of CAM {cam}',
+  'pasa a preservada por el CAM ID {cam} (queda libre {id})':
+    'changed to preserved because of CAM ID {cam} ({id} is free again)',
+  'pasa a preservada por el CAM ID {cam}': 'changed to preserved because of CAM ID {cam}',
   '«{value}» en {column}, fila {row}: {problem}': '“{value}” in {column}, row {row}: {problem}',
   'Pegadas {n} filas ({added} nuevas): la lista tiene {total}': 'Pasted {n} rows ({added} new): the list has {total}',
   'Pegadas {n} filas: la lista tiene {total}': 'Pasted {n} rows: the list has {total}',
-  'filas {rows} pasan a Collected_Preserved por su CAM': 'rows {rows} change to Collected_Preserved because of their CAM',
+  'filas {rows} pasan a preservadas por su CAM ID': 'rows {rows} changed to preserved because of their CAM ID',
   'no se pegaron {n} valor que no encaja (¿columnas corridas?): {values}':
     '{n} value that does not fit was not pasted (columns shifted?): {values}',
   'no se pegaron {n} valores que no encajan (¿columnas corridas?): {values}':
@@ -435,7 +436,7 @@ export default {
   'fila {n}: no quedan Insectary IDs libres; crea más filas preasignadas en Insectary_data':
     'row {n}: no free Insectary IDs left; create more pre-made rows in Insectary_data',
   'fila {n}: {column} {problem}': 'row {n}: {column} {problem}',
-  'fila {n}: falta CAM_ID, Tube_1_id o Preservation_medium': 'row {n}: CAM_ID, Tube_1_id or Preservation_medium missing',
+  'fila {n}: falta CAM ID, ID de tubo o medio de preservación': 'row {n}: CAM ID, tube ID or preservation medium missing',
   nuevo: 'new',
   'Revisa los errores marcados en la tabla': 'Check the errors marked in the table',
   'Colecta guardada: {n} mariposas': 'Collection saved: {n} butterflies',
@@ -449,7 +450,7 @@ export default {
   'Añadir {n} fila': 'Add {n} row',
   'Añadir {n} filas': 'Add {n} rows',
   'Wild_indv_CAMid de Lists: quedan {n} sin usar': 'Wild_indv_CAMid from Lists: {n} unused left',
-  'Próximo CAM_ID': 'Next CAM_ID',
+  'Próximo CAM ID': 'Next CAM ID',
   'quedan {n}': '{n} left',
   'Tubo de la colecta ({medium})': 'Collection tube ({medium})',
   'Próximo tubo': 'Next tube',
@@ -469,17 +470,15 @@ export default {
   'Como en una hoja de cálculo: selecciona celdas y arrastra el cuadrito de la esquina hacia abajo para copiarlas (Insectary_ID, CAM_ID y Tube_1_id siguen la serie: O6D → O7D, CAM079895 → CAM079896) · pega celdas de Excel o Sheets (llena hacia abajo y a la derecha, y añade filas si faltan) · Ctrl+D copia la primera fila de la selección · escribe sobre una celda para reemplazarla, doble clic para editarla.':
     'Like a spreadsheet: select cells and drag the corner square down to copy them (Insectary_ID, CAM_ID and Tube_1_id continue the series: O6D → O7D, CAM079895 → CAM079896) · paste cells from Excel or Sheets (fills down and right, and adds rows if needed) · Ctrl+D copies the first row of the selection · type over a cell to replace it, double-click to edit it.',
   'Marca filas (o «hasta aquí» para marcar varias seguidas) y aplica especie, sexo o destino a todas a la vez · en computador también se puede pegar desde Excel, Ctrl+D copia la fila de arriba y Enter baja.':
-    'Tick rows (or “up to here” to tick several in a row) and apply species, sex or fate to all at once · on a computer you can also paste from Excel, Ctrl+D copies the row above and Enter moves down.',
-  Marcar: 'Tick',
-  'Marcar fila {n}': 'Tick row {n}',
+    'Select rows (or “up to here” to select several in a row) and apply species, sex or fate to all at once · on a computer you can also paste from Excel, Ctrl+D copies the row above and Enter moves down.',
+  'Marcar fila {n}': 'Select row {n}',
   'Copiar fila {n}': 'Copy row {n}',
-  'Copiar esta fila (para aplicarla a las filas que marques)': 'Copy this row (to apply it to the rows you tick)',
+  'Copiar esta fila (para aplicarla a las filas que marques)': 'Copy this row (to apply it to the rows you select)',
   'hasta aquí': 'up to here',
   Quitar: 'Remove',
-  '{n} fila marcada: aplicar lo que llenes': '{n} row ticked: apply what you fill in',
-  '{n} filas marcadas: aplicar lo que llenes': '{n} rows ticked: apply what you fill in',
+  '{n} fila marcada: aplicar lo que llenes': '{n} row selected: apply what you fill in',
+  '{n} filas marcadas: aplicar lo que llenes': '{n} rows selected: apply what you fill in',
   Aplicar: 'Apply',
-  Desmarcar: 'Untick',
   '(y {n} más)': '(and {n} more)',
   'Ya no quedan filas preasignadas al final de Insectary_data: {ids} son filas vacías anteriores. Comprueba que ningún ID esté ya escrito en otra mariposa, o crea más filas preasignadas en Insectary_data.':
     'No pre-made rows left at the end of Insectary_data: {ids} are earlier empty rows. Check that no ID is already written on another butterfly, or create more pre-made rows in Insectary_data.',

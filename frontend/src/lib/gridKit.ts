@@ -1054,10 +1054,6 @@ function keepEditorVisible() {
 
 /** While the phone's keyboard is open the app header steps aside (CSS), leaving the space to the grid. */
 function followKeyboard() {
-  const view = window.visualViewport
-  if (!view) return
-  const open = view.height < window.innerHeight * 0.8
-  if (document.body.classList.contains('keyboard-open') !== open) document.body.classList.toggle('keyboard-open', open)
   // After the header has gone (or come back), place the edited cell.
   requestAnimationFrame(() => requestAnimationFrame(keepEditorVisible))
 }

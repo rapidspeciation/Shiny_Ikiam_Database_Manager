@@ -50,6 +50,7 @@ export interface Settings {
   /** The team's workbook; null in the offline lab copy (LOCAL_MODE), which has no sheet. */
   sheetUrl: string | null
   localMode?: boolean
+  research?: boolean
   basePath: string
   /** Emergidos and Clutches keep their changes in the app until «Guardar en Google Sheets»; false: saved straight to the sheet (no Censo tab). */
   stagedSaving?: boolean

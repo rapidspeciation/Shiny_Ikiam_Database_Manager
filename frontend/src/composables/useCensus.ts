@@ -1,7 +1,8 @@
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { api, ApiError, requestId } from '../lib/api'
 import type { CensusDetail, CensusMark, CensusOverview, DeathEdit, Doubt, MarkKind } from '../lib/census'
 import { errorText, notify } from '../lib/notice'
+import { fieldScope } from '../lib/fieldDraft'
 import { persistentRef } from '../lib/persist'
 import { useLive } from '../stores/live'
 import { useSession } from '../stores/session'
@@ -19,33 +20,54 @@ export interface MarkResult {
  * marks, which follow the others' phones through /api/pulse. A tap shows its
  * mark at once and the server's answer replaces it.
  */
+interface MarkBody {
+  recordId?: string
+  insectaryId: string
+  species?: string | null
+  kind?: MarkKind
+  text?: string
+  note?: string
+}
+interface DraftMark { censusId: string; rid: string; body: MarkBody }
+
 function create() {
   const live = useLive()
   const session = useSession()
   const overview = ref<CensusOverview | null>(null)
   const detail = ref<CensusDetail | null>(null)
-  const currentId = persistentRef<string | null>('census:current', null, { lasting: true })
+  const currentId = persistentRef<string | null>('census:current' + fieldScope(), null, { lasting: true })
   const loading = ref(false)
-  /** This device's marks the server has not answered yet (kept over a reload of the census meanwhile). */
-  const sending = new Map<string, CensusMark>()
+  const detailError = ref(false)
+  const overviewError = ref(false)
+  const drafts = persistentRef<DraftMark[]>('census:marks' + fieldScope(), [], { lasting: true })
+  const waiting = computed(() => drafts.value.filter(d => d.censusId === currentId.value))
+  const busy = ref(false)
+  let revision = 0
+  const forget = (rid: string) => { drafts.value = drafts.value.filter(d => d.rid !== rid) }
 
   async function loadOverview() {
+    overviewError.value = false
     try {
       overview.value = await api<CensusOverview>('census')
     } catch (e) {
+      overviewError.value = true
       notify(errorText(e), 'error')
     }
   }
   async function loadDetail() {
     const id = currentId.value
     if (!id) return (detail.value = null)
+    const version = ++revision
+    detailError.value = false
     loading.value = !detail.value || detail.value.census.id !== id
     try {
       const out = await api<CensusDetail>(`census/${encodeURIComponent(id)}`)
-      if (currentId.value !== id) return
-      out.marks.push(...[...sending.values()].filter(m => !out.marks.some(o => o.recordId && o.recordId === m.recordId)))
+      if (currentId.value !== id || revision !== version) return
+      if (busy.value && detail.value?.census.id === id) return
       detail.value = out
     } catch (e) {
+      if (currentId.value !== id || revision !== version) return
+      detailError.value = true
       // Gone (another database, a wrong link): back to the list.
       if (e instanceof ApiError && e.status === 404) {
         currentId.value = null
@@ -74,17 +96,17 @@ function create() {
   }
 
   /** Marks a butterfly (seen, or left out with why) or an ID in no row; shown at once, the server's answer replaces it. */
-  async function mark(body: {
-    recordId?: string
-    insectaryId: string
-    species?: string | null
-    kind?: MarkKind
-    text?: string
-    note?: string
-  }): Promise<MarkResult | null> {
+  async function mark(body: MarkBody, retryId?: string): Promise<MarkResult | null> {
     const census = detail.value?.census
-    if (!census) return null
-    const rid = requestId()
+    if (!census || busy.value || !session.canEdit) return null
+    const previous = waiting.value.find(d => d.rid === retryId || (body.recordId
+      ? body.recordId === d.body.recordId
+      : !d.body.recordId && body.insectaryId === d.body.insectaryId))
+    if (previous && previous.rid !== retryId) return null
+    const rid = retryId ?? requestId()
+    if (!previous) drafts.value.push({ censusId: census.id, rid, body })
+    revision++
+    busy.value = true
     const now = new Date().toISOString()
     const temp: CensusMark = {
       id: `sending:${rid}`,
@@ -100,10 +122,8 @@ function create() {
       updatedAt: now,
       sending: true,
     }
-    sending.set(temp.id, temp)
     detail.value!.marks.push(temp)
     const drop = () => {
-      sending.delete(temp.id)
       if (detail.value) detail.value.marks = detail.value.marks.filter(m => m.id !== temp.id)
     }
     try {
@@ -112,6 +132,7 @@ function create() {
         body: { requestId: rid, recordId: body.recordId, kind: body.kind ?? 'seen', text: body.text, note: body.note },
       })
       drop()
+      forget(rid)
       if (detail.value?.census.id === census.id) {
         const marks = detail.value.marks.filter(
           m => m.id !== out.mark.id && !(out.mark.recordId && m.recordId === out.mark.recordId),
@@ -123,17 +144,22 @@ function create() {
       drop()
       notify(errorText(e), 'error')
       return null
+    } finally {
+      revision++
+      busy.value = false
+      if (!detail.value && currentId.value) void loadDetail()
     }
   }
   async function unmark(markId: string) {
     const census = detail.value?.census
-    if (!census || markId.startsWith('sending:')) return
+    if (!census || busy.value || markId.startsWith('sending:')) return
     const before = detail.value!.marks
     detail.value!.marks = before.filter(m => m.id !== markId)
     try {
       await api(`census/${encodeURIComponent(census.id)}/marks/${encodeURIComponent(markId)}`, { method: 'DELETE', body: {} })
     } catch (e) {
-      if (detail.value) detail.value.marks = before
+      if (detail.value?.census.id === census.id && !detail.value.marks.some(m => m.id === markId))
+        detail.value.marks.push(...before.filter(m => m.id === markId))
       notify(errorText(e), 'error')
     }
   }
@@ -146,6 +172,7 @@ function create() {
         body: { doubt, note },
       })
       if (detail.value) detail.value.marks = detail.value.marks.map(m => (m.id === out.mark.id ? out.mark : m))
+      return true
     } catch (e) {
       notify(errorText(e), 'error')
     }
@@ -154,7 +181,7 @@ function create() {
   let finishId: string | null = null
   async function finish(edits: DeathEdit[]) {
     const census = detail.value?.census
-    if (!census) return null
+    if (!census || busy.value || waiting.value.length) return null
     finishId ??= requestId()
     try {
       const out = await api<CensusDetail>(`census/${encodeURIComponent(census.id)}/finish`, {
@@ -211,6 +238,7 @@ function create() {
     detail,
     currentId,
     loading,
+    detailError, overviewError, waiting, busy, forget,
     loadOverview,
     loadDetail,
     open,
@@ -225,7 +253,12 @@ function create() {
   }
 }
 
+let owner = ''
 let shared: ReturnType<typeof create> | null = null
 export function useCensus() {
+  if (owner !== fieldScope()) {
+    owner = fieldScope()
+    shared = null
+  }
   return (shared ??= create())
 }

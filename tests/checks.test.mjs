@@ -212,6 +212,14 @@ test('review_issues pages and filters by sheet and kind, and is computed once pe
   store.close();
 });
 
+test('Revisión refreshes after an edit even when the latest row timestamp stays the same', async t => {
+  const store = await fixture();
+  t.after(() => store.close());
+  const { recordId } = checkData(store, { kind: 'list' }).issues[0];
+  store.db.prepare("UPDATE records SET values_json=json_set(values_json, '$.Sex', 'female ?') WHERE id=?").run(recordId);
+  assert.equal(checkData(store, { kind: 'list' }).total, 0);
+});
+
 test('the assistant follows review_issues with propose_changes, and the person applies the fix', async () => {
   const store = await fixture();
   const assistant = createAssistant({ store, config: {} });

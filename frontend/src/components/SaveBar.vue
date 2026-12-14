@@ -2,8 +2,10 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { Save, Eye, Undo2, AlertTriangle, CheckCircle2, Clock, Loader2, PencilLine } from 'lucide-vue-next'
 import ReviewDialog from './ReviewDialog.vue'
+import { useSession } from '../stores/session'
 import { usePending } from '../stores/pending'
 import { errorText, notify } from '../lib/notice'
+import { appHref } from '../lib/appRoot'
 import { t, tn } from '../lib/i18n'
 import { pendingPlaces } from '../lib/pendingPlaces'
 
@@ -13,7 +15,9 @@ import { pendingPlaces } from '../lib/pendingPlaces'
  * the "Subir cambios" step of the original app.
  */
 const pending = usePending()
+const session = useSession()
 const reviewing = ref(false)
+const failed = ref(false)
 /** Pending cells that are not being saved, and why (the save bar shows the first reason). */
 const issues = computed(() => Object.values(pending.issues))
 const errorCount = computed(() => issues.value.length)
@@ -29,11 +33,12 @@ const allPlaces = computed(() =>
   pendingPlaces(Object.values(pending.edits), pending.creates, Infinity).shown.map(placeText).join('\n'),
 )
 /** A walk's captures wait for Guardar (automatic saving leaves them). */
-const waitingRows = computed(() => pending.creates.filter(c => c.manual).length)
+const waitingRows = computed(() => pending.creates.filter(c => c.manual && c.purpose === 'monitoreo').length)
 
 async function save(reason = '') {
   try {
     const { saved, staged, queued } = await pending.save(reason)
+    failed.value = false
     const left = errorCount.value
     if (!left) reviewing.value = false
     const why = issues.value[0]
@@ -41,7 +46,8 @@ async function save(reason = '') {
       notify(
         tn(queued, 'Google Sheets no responde: {n} cambio espera y se escribirá solo', 'Google Sheets no responde: {n} cambios esperan y se escribirán solos'),
       )
-    if (staged && !saved && !left)
+    if (saved && session.settings?.localMode && !left) notify(t('Guardado en la copia de prueba'), 'success')
+    else if (staged && !saved && !left)
       notify(
         tn(staged, '{n} cambio guardado en la app; falta «Guardar en Google Sheets»', '{n} cambios guardados en la app; falta «Guardar en Google Sheets»'),
         'success',
@@ -61,6 +67,7 @@ async function save(reason = '') {
       reviewing.value = true
     }
   } catch (e) {
+    failed.value = true
     notify(errorText(e), 'error')
     reviewing.value = true
   }
@@ -101,14 +108,33 @@ function discard() {
 <template>
   <!-- In the colour of the unsaved cells, with a strong edge: unlike the workbook's warnings above it (grey). -->
   <div
-    v-if="pending.changeCount"
-    class="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-sm sm:px-4"
+    v-if="pending.tubeBatch && pending.rowCount === pending.tubeRows.size"
+    v-show="$route.path !== '/tubos'"
+    class="text-center text-sm"
+  >
+    <a class="inline-flex min-h-11 items-center text-brand-text underline" :href="appHref('/tubos')">{{ $t('Revisa el lote en Tubos.') }}</a>
+  </div>
+  <div
+    v-else-if="pending.changeCount"
+    class="px-2 py-1 text-sm sm:px-4 sm:py-2"
     :class="pending.autoSave && !errorCount ? 'border-t border-stone-200 bg-surface' : 'border-t-2 border-pending-edge bg-cell-pending'"
     data-save-bar
   >
+    <div class="flex w-full items-center gap-1 text-xs sm:hidden">
+      <strong class="min-w-0 flex-1 text-pending-text" role="status">
+        <template v-if="pending.saving">{{ $t('Guardando…') }}</template>
+        <template v-else-if="pending.queuedCount && !pending.savableCount">{{ $t('{n} en cola', { n: pending.queuedCount }) }}</template>
+        <template v-else>{{ !online ? $t('Sin conexión') + ' · ' : '' }}{{ $tn(pending.changeCount, '{n} sin guardar', '{n} sin guardar') }}</template>
+      </strong>
+      <button class="btn min-h-11" @click="reviewing = true">{{ $t('Revisar') }}</button>
+      <button class="btn-primary min-h-11" :disabled="pending.saving || !pending.savableCount" @click="save()">
+        {{ failed || pending.autoBlocked ? $t('Reintentar') : $t('Guardar') }} {{ pending.savableCount }}
+      </button>
+    </div>
+    <div class="hidden w-full flex-wrap items-center gap-2 sm:flex">
     <span v-if="pending.autoSave && pending.saving" class="flex items-center gap-1.5 font-medium text-stone-700">
       <Loader2 :size="15" class="animate-spin" />
-      {{ $tn(pending.changeCount, 'Guardando {n} cambio en Google Sheets…', 'Guardando {n} cambios en Google Sheets…') }}
+      {{ $tn(pending.changeCount, 'Guardando {n} cambio…', 'Guardando {n} cambios…') }}
     </span>
     <span v-else class="flex items-center gap-1.5 font-medium text-pending-text">
       <PencilLine :size="15" class="shrink-0" aria-hidden="true" />
@@ -183,10 +209,11 @@ function discard() {
       </label>
       <button class="btn" @click="discard"><Undo2 :size="15" /> {{ $t('Descartar') }}</button>
       <button class="btn" @click="reviewing = true"><Eye :size="15" /> {{ $t('Revisar') }}</button>
-      <button class="btn-primary" :disabled="pending.saving" @click="save()">
+      <button class="btn-primary" :disabled="pending.saving || !pending.savableCount" @click="save()">
         <Save :size="15" />
-        {{ pending.saving ? $t('Guardando…') : pending.autoSave ? $t('Guardar ya') : $t('Guardar en la hoja') }}
+        {{ pending.saving ? $t('Guardando…') : failed ? $t('Reintentar') : $t('Guardar') }}
       </button>
+    </div>
     </div>
   </div>
   <div
@@ -202,6 +229,7 @@ function discard() {
         'Guardado en la app ({n} cambios), visible para todo el equipo · aún no en Google Sheets',
       )
     }}</template>
+    <template v-else-if="session.settings?.localMode">{{ $t('Guardado en la copia de prueba') }}</template>
     <template v-else>{{
       $tn(
         pending.lastSaved!.count,

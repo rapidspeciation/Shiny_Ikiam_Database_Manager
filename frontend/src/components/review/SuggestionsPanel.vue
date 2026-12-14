@@ -277,7 +277,7 @@ function clearFilters() {
               <a
                 :href="tablesLink(item.sheet, item.label)"
                 class="shrink-0 text-brand-700 hover:underline"
-                :title="$t('Abrir la fila en Tablas')"
+                :title="$t('Abrir la fila en Buscador')"
                 >{{ $t('{sheet} fila {row}', { sheet: item.sheet, row: item.row }) }}</a
               >
               <strong class="shrink-0 font-mono text-xs">{{ item.label }}</strong>

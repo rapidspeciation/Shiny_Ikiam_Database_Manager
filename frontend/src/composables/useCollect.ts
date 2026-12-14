@@ -2,7 +2,7 @@ import { computed, ref, watch } from 'vue'
 import { useSheet } from './useSheet'
 import { api, requestId } from '../lib/api'
 import { isBlank } from '../lib/cells'
-import { isoToSerial, todayIso } from '../lib/dates'
+import { isoToSerial, serialFromIso, todayIso } from '../lib/dates'
 import { noteDay } from '../lib/clutches'
 import { ADULT } from '../lib/emerged'
 import { initialsOf } from '../lib/rows'
@@ -28,6 +28,7 @@ import {
   type Fate,
 } from '../lib/collect'
 import { parseBlock, parseCamTube, parseFate, parseSex, parseTime, stepId } from '../lib/paste'
+import { fieldScope } from '../lib/fieldDraft'
 import { persistentRef } from '../lib/persist'
 import type { CellValue } from '../lib/types'
 import { usePending } from '../stores/pending'
@@ -54,7 +55,9 @@ export function useCollect() {
   const { table, lists, options, createFormulas } = sheet
   tables.load('Insectary_data').catch(() => {})
 
-  const header = persistentRef('collect:header', {
+  const scope = fieldScope()
+  const drafts = persistentRef<Draft[]>('collect:drafts' + scope, [], { lasting: true })
+  const header = persistentRef('collect:header' + scope, {
     date: todayIso(),
     collector: '',
     identifier: '',
@@ -64,12 +67,23 @@ export function useCollect() {
     medium: 'Flash frozen',
     /** Who went out that day (the cards offer them as each butterfly's Collector). */
     team: [] as string[],
-  })
+  }, { lasting: true })
+  // Older lists belonged to the username, but the shared header did not. Ask for the date again.
+  const oldKey = 'ithomiini:collect:drafts:' + useSession().user?.username
+  if (!drafts.value.length && !localStorage.getItem('ithomiini:collect:drafts' + scope)) {
+    try {
+      const previous = JSON.parse(localStorage.getItem(oldKey) ?? '[]')
+      if (Array.isArray(previous) && previous.length) {
+        drafts.value = previous
+        header.value.date = ''
+      }
+    } catch { /* unreadable legacy draft */ }
+  }
+  if (!drafts.value.length) header.value.date = todayIso()
   header.value.team ??= []
   // A day of field entries must survive a closed tab: kept in this browser, per person, until saved or emptied.
   // It is usually dry on collecting days: Rainfall starts as DY_(dry) (it can still be changed, per row too).
   if (!header.value.rainfall) header.value.rainfall = 'DY_(dry)'
-  const drafts = persistentRef<Draft[]>(`collect:drafts:${useSession().user?.username}`, [], { lasting: true })
   // Lists kept from before Collector and Identifier were per row take the header's people.
   for (const d of drafts.value) {
     d.collector ??= header.value.collector
@@ -349,7 +363,7 @@ export function useCollect() {
   /** A butterfly with the header's place, people and weather, and the fate of the last one added. */
   function blankDraft(fate: Fate = addFate.value): Draft {
     return {
-      key: crypto.randomUUID(),
+      key: requestId(),
       location: header.value.location,
       species: '',
       subspecies: '',
@@ -386,7 +400,7 @@ export function useCollect() {
    */
   function duplicate(d: Draft): Draft {
     const at = drafts.value.indexOf(d)
-    const copy: Draft = { ...d, key: crypto.randomUUID(), notes: '', insectaryId: '', cam: '', tube: '', weight: '', deadAlive: '' }
+    const copy: Draft = { ...d, key: requestId(), notes: '', insectaryId: '', cam: '', tube: '', weight: '', deadAlive: '' }
     drafts.value.splice(at < 0 ? drafts.value.length : at + 1, 0, copy)
     const placed = drafts.value[at < 0 ? drafts.value.length - 1 : at + 1]
     setFate(placed, d.fate)
@@ -430,8 +444,8 @@ export function useCollect() {
       if (medium) d.medium = medium
       if (switched)
         return freed
-          ? t('pasa a Collected_Preserved por el CAM {cam} (queda libre {id})', { cam, id: freed })
-          : t('pasa a Collected_Preserved por el CAM {cam}', { cam })
+          ? t('pasa a preservada por el CAM ID {cam} (queda libre {id})', { cam, id: freed })
+          : t('pasa a preservada por el CAM ID {cam}', { cam })
     } else if (!applies(d, column)) return null
     else if (column === 'insectaryId') {
       // The ID written on the wings, if it is not the one suggested (checked in `problems`).
@@ -500,7 +514,7 @@ export function useCollect() {
         ? t('Pegadas {n} filas ({added} nuevas): la lista tiene {total}', { n: block.length, added, total })
         : t('Pegadas {n} filas: la lista tiene {total}', { n: block.length, total }),
     ]
-    if (switched.length) notes.push(t('filas {rows} pasan a Collected_Preserved por su CAM', { rows: switched.join(', ') }))
+    if (switched.length) notes.push(t('filas {rows} pasan a preservadas por su CAM ID', { rows: switched.join(', ') }))
     if (skipped.length)
       notes.push(
         tn(
@@ -605,13 +619,14 @@ export function useCollect() {
     }
     if (d.fate === 'preservada') {
       if (d.weight && parseWeight(d.weight) === null) out.push({ column: 'weight', text: t('no es un peso en gramos (p. ej. 0.152)') })
-      if (!d.cam) out.push({ column: 'cam', text: t('falta el CAM_ID') })
-      if (!d.tube) out.push({ column: 'tube', text: t('falta el Tube_1_id') })
-      if (!d.medium) out.push({ column: 'medium', text: t('falta el Preservation_medium') })
+      if (!d.cam) out.push({ column: 'cam', text: t('falta el CAM ID') })
+      if (!d.tube) out.push({ column: 'tube', text: t('falta el ID de tubo') })
+      if (!d.medium) out.push({ column: 'medium', text: t('falta el medio de preservación') })
     }
     return out
   }
   const problems = computed(() => [
+    ...(serialFromIso(header.value.date) === null ? [t('Elige la fecha de colecta')] : []),
     ...(emptyCount.value ? [t('{n} filas vacías', { n: emptyCount.value })] : []),
     ...drafts.value.flatMap((d, i) =>
       draftIssues(d).map(p => t('fila {n}: {problem}', { n: i + 1, problem: p.text })),
@@ -692,6 +707,7 @@ export function useCollect() {
 
   // --- Save (one save for the whole list), then Undo
   const saving = ref(false)
+  const failed = ref(false)
   /** The last save, to undo it: its Historial action, and the list as it was, to bring it back. */
   const lastSave = ref<null | { actionId: string; count: number; drafts: Draft[]; date: string }>(null)
   const undoing = ref(false)
@@ -700,39 +716,51 @@ export function useCollect() {
   }
   /** Saves the list (Collection_data, and Insectary_data for the live ones); true when everything was written. */
   async function save(): Promise<boolean> {
-    if (!drafts.value.length || saving.value) return false
+    if (!session.canEdit || !drafts.value.length || saving.value) return false
     if (problems.value.length) {
       notify(problems.value.slice(0, 3).join('; '), 'error')
       return false
     }
     saving.value = true
+    failed.value = false
     const added: string[] = []
     const kept = JSON.parse(JSON.stringify(drafts.value)) as Draft[]
-    for (const d of drafts.value) {
-      added.push(pending.addCreate(MODULE, d.insectaryId || d.cam || t('nuevo'), collectionRow(d)).clientId)
-      if (d.fate === 'insectario') added.push(pending.addCreate('Insectary_data', d.insectaryId, insectaryRow(d)).clientId)
-    }
-    pending.touch()
     try {
-      // An automatic save already running would leave these rows for later (and give no Undo).
-      await waitIdle()
-      const result = await pending.save(`Colecta ${header.value.date}`)
-      if (added.some(id => pending.creates.some(c => c.clientId === id))) {
-        // What was refused stays pending (red in the table below), not in the list: typed again it would go twice.
-        notify(t('Revisa los errores marcados en la tabla'), 'error')
-        drafts.value = []
-        return false
+      if (pending.saving) await waitIdle()
+      if (pending.saving) throw new Error(t('No se guardó la lista.'))
+      for (const d of kept) {
+        added.push(pending.addCreate(MODULE, d.insectaryId || d.cam || t('nuevo'), collectionRow(d), {
+          manual: true, clientId: d.key,
+        }).clientId)
+        if (d.fate === 'insectario')
+          added.push(pending.addCreate('Insectary_data', d.insectaryId, insectaryRow(d), {
+            manual: true, clientId: d.key + '-insectary',
+          }).clientId)
       }
-      notify(tn(kept.length, 'Colecta guardada: {n} mariposa', 'Colecta guardada: {n} mariposas'), 'success')
+      const result = await pending.save(`Colecta ${header.value.date}`, { ids: added, atomic: true })
+      if (result.queued) {
+        notify(t('En cola. El servidor enviará la colecta a Google Sheets.'))
+      } else if (!result.saved || added.some(id => pending.creates.some(c => c.clientId === id))) {
+        const reason = Object.entries(pending.issues).find(([key]) => added.some(id => key.startsWith(id + ':')))?.[1]
+        failed.value = true
+        notify(reason || t('No se guardó la lista.'), 'error')
+        return false
+      } else {
+        notify(tn(kept.length, 'Colecta guardada: {n} mariposa', 'Colecta guardada: {n} mariposas'), 'success')
+      }
       lastSave.value = result.actionId ? { actionId: result.actionId, count: kept.length, drafts: kept, date: header.value.date } : null
       drafts.value = []
       loadFreeIds()
       loadTubes()
       return true
     } catch (e) {
+      failed.value = true
       notify(errorText(e), 'error')
       return false
     } finally {
+      // The list is the draft. Never leave a second copy for the global Save button.
+      if (failed.value) for (const id of added) pending.removeCreate(id)
+      pending.touch()
       saving.value = false
     }
   }
@@ -802,6 +830,7 @@ export function useCollect() {
     draftIssues,
     problems,
     saving,
+    failed,
     save,
     lastSave,
     undoing,

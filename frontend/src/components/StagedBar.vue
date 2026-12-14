@@ -33,12 +33,10 @@ const sending = computed(() => live.sendingCount)
 const people = computed(() => [...new Set(live.items.filter(i => i.status === 'staged').map(i => i.actorName))])
 const refused = computed(() => live.items.filter(i => i.status === 'staged' && i.error).length)
 const summary = computed(() => stagedSummary(live.items))
-/** This device's changes of these tabs not kept in the app yet (typed a moment ago): they go first. */
-const unsent = computed(
-  () =>
-    Object.values(pending.edits).filter(e => e.purpose === 'emergidos' || e.purpose === 'clutches' || e.id.startsWith('staged:')).length +
-    pending.creates.filter(c => c.purpose === 'emergidos' || c.purpose === 'clutches').length,
-)
+const unsent = computed(() => [
+  ...Object.values(pending.edits).filter(e => e.purpose === 'emergidos' || e.purpose === 'clutches' || e.id.startsWith('staged:')).map(e => e.id),
+  ...pending.creates.filter(c => c.purpose === 'emergidos' || c.purpose === 'clutches').map(c => c.clientId),
+])
 const DATE = /date|_date$/i
 const shown = (field: string, value: string) => (DATE.test(field) && /^\d{5}(\.\d+)?$/.test(value) ? formatSerial(Number(value)) : value)
 
@@ -70,7 +68,12 @@ async function flush() {
   saving.value = true
   try {
     // What was typed a moment ago in these tabs is kept in the app first.
-    if (unsent.value && pending.changeCount) await pending.save('').catch(() => {})
+    if (unsent.value.length) {
+      await pending.save('', { ids: unsent.value, atomic: true })
+      // The confirmation must include the newly staged rows before they can be sent.
+      if (unsent.value.length) notify(t('Revisa los errores marcados en la tabla'), 'error')
+      return
+    }
     flushId ??= requestId()
     const out = await api<{ status: string; outbox?: { status: string; error?: { message: string } }; result?: { records?: never[] } }>(
       'staged/flush',
@@ -127,10 +130,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         }}
       </span>
       <div class="ml-auto flex items-center gap-2">
-        <button v-if="count" class="btn h-9" :aria-expanded="open" @click="open = !open">
+        <button v-if="count" class="btn min-h-11" :aria-expanded="open" @click="open = !open">
           <component :is="open ? ChevronUp : ChevronDown" :size="15" /> {{ open ? $t('Ocultar') : $t('Ver') }}
         </button>
-        <button v-if="count && session.canEdit" class="btn-primary h-9" :disabled="saving" @click="confirming = true">
+        <button v-if="count && session.canEdit" class="btn-primary min-h-11 whitespace-normal" :disabled="saving" @click="confirming = true">
           <CloudUpload :size="15" /> {{ $tn(count, 'Guardar en Google Sheets ({n} fila)', 'Guardar en Google Sheets ({n} filas)') }}
         </button>
       </div>
@@ -154,7 +157,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     </ul>
     <!-- What will be written, before writing it. -->
     <div v-if="confirming" class="fixed inset-0 z-40 grid place-items-center bg-black/40 p-2" @click.self="!saving && (confirming = false)">
-      <section class="flex max-h-[92vh] w-full max-w-2xl flex-col rounded-lg bg-surface text-stone-900 shadow-xl">
+      <section role="dialog" aria-modal="true" :aria-label="$t('Guardar en Google Sheets')" class="flex max-h-[92vh] w-full max-w-2xl flex-col rounded-lg bg-surface text-stone-900 shadow-xl">
         <header class="flex items-center border-b border-stone-200 px-4 py-3">
           <h2 class="flex-1 text-lg font-semibold">{{ $t('Guardar en Google Sheets') }}</h2>
           <button class="btn-ghost" :disabled="saving" @click="confirming = false"><X :size="20" /></button>

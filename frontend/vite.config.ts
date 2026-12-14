@@ -32,6 +32,14 @@ const precompress = {
     outDir = resolve(config.root, config.build.outDir)
   },
   async closeBundle() {
+    const worker = join(outDir, 'sw.js')
+    const assets = (await readdir(join(outDir, 'assets'))).filter(f => /\.(js|css)$/.test(f)).map(f => './assets/' + f)
+    const html = await readFile(join(outDir, 'index.html'), 'utf8')
+    const core = [...html.matchAll(/(?:src|href)="(\.\/assets\/[^"]+\.(?:js|css))"/g)].map(m => m[1])
+    if (!core.some(file => file.endsWith('.js'))) throw new Error('Missing offline entry script')
+    await writeFile(worker, (await readFile(worker, 'utf8')).replace('__BUILD__', buildId)
+      .replace('/*__CORE_ASSETS__*/', JSON.stringify(core).slice(1, -1))
+      .replace('/*__TAB_ASSETS__*/', JSON.stringify(assets).slice(1, -1)))
     const brotli = promisify(brotliCompress)
     const files = (await readdir(outDir, { recursive: true })).filter(f => /\.(js|css|html|svg|ttf|json|webmanifest)$/.test(f))
     await Promise.all(
@@ -77,7 +85,7 @@ function confirmarAssetsGate(enabled: boolean) {
 }
 
 // Lib tests that need a page (document, window or localStorage).
-const libWithPage = ['bestPhotos', 'camera', 'cellBar', 'clipboard', 'curatedPhotos', 'disabledReason', 'docReview', 'gridKeys', 'identifyHistory', 'identifyRefs', 'oldReader', 'packBundles', 'photoCountry', 'photoPacks', 'proposalColumns', 'theme'].map(
+const libWithPage = ['bestPhotos', 'camera', 'cellBar', 'cleanUrls', 'clipboard', 'curatedPhotos', 'disabledReason', 'docReview', 'gridKeys', 'identifyHistory', 'identifyRefs', 'oldReader', 'packBundles', 'photoCountry', 'photoPacks', 'proposalColumns', 'theme'].map(
   name => `src/lib/__tests__/${name}.test.ts`,
 )
 

@@ -167,6 +167,24 @@ describe('IdentifyView signed out, the server open to visitors', () => {
     expect(host.textContent).not.toContain('En cola')
   })
 
+  it('retries the same failed photo without another camera or picker action', async () => {
+    const { host, settle } = await mountSignedOut()
+    const input = host.querySelector<HTMLInputElement>('input[type=file][multiple]')!
+    input.dispatchEvent(new Event('change'))
+    await settle()
+    expect(queue.calls).toHaveLength(1)
+    queue.calls[0].answer(Promise.reject(new Error('Offline')))
+    await settle()
+    const retry = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Reintentar'))!
+    retry.click()
+    await settle()
+    expect(queue.calls).toHaveLength(2)
+    queue.calls[1].answer(answer)
+    await settle()
+    expect(host.querySelector('[data-testid=headline]')!.textContent).toContain('Oleria onega')
+    expect(host.textContent).not.toContain('Reintentar')
+  })
+
   it('leaving through the app while waiting gives the place up', async () => {
     const { host, settle, router } = await mountSignedOut()
     const input = host.querySelector<HTMLInputElement>('input[type=file][multiple]')!

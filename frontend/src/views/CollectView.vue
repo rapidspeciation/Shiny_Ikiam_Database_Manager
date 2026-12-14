@@ -15,6 +15,7 @@ import { formatSerial, isoToSerial, todayIso, weekdayOf } from '../lib/dates'
 import { notify } from '../lib/notice'
 import { FATES, type Fate } from '../lib/collect'
 import { orderColumns } from '../lib/rows'
+import { useSession } from '../stores/session'
 import { usePending } from '../stores/pending'
 import { useTables } from '../stores/tables'
 import { t, tn } from '../lib/i18n'
@@ -27,6 +28,7 @@ import { t, tn } from '../lib/i18n'
  * the same way: Collection_data, and Insectary_data for the live ones, in one
  * save with an Undo. The latest rows of Collection_data are below the table.
  */
+const session = useSession()
 const pending = usePending()
 const tables = useTables()
 const state = useCollect()
@@ -64,6 +66,7 @@ const {
   problems,
   saving,
   save,
+  failed,
   lastSave,
   undoing,
   undo,
@@ -169,8 +172,13 @@ const recent = computed(() => observed.value.slice(-recentCount.value))
 </script>
 
 <template>
-  <CollectCards v-if="mode === 'cards'" v-model:mode="mode" :state="state" />
-  <div v-else class="flex h-full flex-col overflow-y-auto">
+  <div v-if="!session.canEdit" class="p-4">
+    <p class="mb-2">{{ $t('Solo lectura') }}</p>
+    <button class="btn" @click="showHistory = true">{{ $t('Historial de Colecta') }}</button>
+    <TabHistory v-if="showHistory" :title="$t('Historial de Colecta')" purpose="colecta" @close="showHistory = false" />
+  </div>
+  <CollectCards v-else-if="mode === 'cards'" v-model:mode="mode" :state="state" />
+  <div v-else :inert="saving" class="flex h-full flex-col overflow-y-auto">
     <!-- Phones: the outing folds into one line, so the list is in sight; a tap opens it. -->
     <button
       v-if="touchScreen"
@@ -249,7 +257,7 @@ const recent = computed(() => observed.value.slice(-recentCount.value))
           class="rounded-md border border-brand-600 bg-brand-50 px-3 py-1"
           :title="$t('Wild_indv_CAMid de Lists: quedan {n} sin usar', { n: upcoming.camsLeft })"
         >
-          <p class="text-xs text-brand-700">{{ $t('Próximo CAM_ID') }}</p>
+          <p class="text-xs text-brand-700">{{ $t('Próximo CAM ID') }}</p>
           <p class="font-mono text-lg font-semibold text-brand-700">{{ upcoming.cam || '—' }}</p>
           <p v-if="upcoming.camsLeft < 50" class="text-xs text-amber-800">{{ $t('quedan {n}', { n: upcoming.camsLeft }) }}</p>
         </div>
@@ -349,7 +357,7 @@ const recent = computed(() => observed.value.slice(-recentCount.value))
         </span>
         <button v-if="emptyCount" class="btn" @click="removeEmpty"><Eraser :size="15" /> {{ $t('Quitar filas vacías') }}</button>
         <button class="btn-primary ml-auto" :disabled="saving || !!problems.length" @click="askSave">
-          <Save :size="15" /> {{ saving ? $t('Guardando…') : $t('Guardar colecta ({n})', { n: drafts.length }) }}
+          <Save :size="15" /> {{ saving ? $t('Guardando…') : failed ? $t('Reintentar') : $t('Guardar colecta ({n})', { n: drafts.length }) }}
         </button>
       </div>
       <p class="hint mt-1">

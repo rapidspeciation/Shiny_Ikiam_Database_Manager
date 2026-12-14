@@ -9,13 +9,15 @@ const route = useRoute()
 const router = useRouter()
 // Already signed in (e.g. an old "Iniciar sesión" link).
 onMounted(() => session.user && router.replace('/inicio'))
-const hashToken = new URLSearchParams(location.hash.split('?')[1] || '').get('token') || ''
-const setupMode = computed(() => session.setupRequired || !!hashToken)
+const initialToken = String(
+  route.query.token || new URLSearchParams(location.hash.split('?')[1] || '').get('token') || '',
+)
+const setupMode = computed(() => session.setupRequired || !!initialToken)
 
 const username = ref('')
 const displayName = ref('')
 const password = ref('')
-const token = ref(hashToken)
+const token = ref(initialToken)
 const error = ref('')
 const busy = ref(false)
 
@@ -30,7 +32,7 @@ async function submit() {
         displayName.value.trim() || username.value.trim(),
         password.value,
       )
-      history.replaceState(null, '', location.pathname + '#/tablas')
+      await router.replace('/tablas')
     } else {
       await session.login(username.value.trim(), password.value)
       // From the "Iniciar sesión" button: back to where the person was.

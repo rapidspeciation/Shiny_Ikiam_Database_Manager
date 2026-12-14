@@ -20,7 +20,7 @@ export function notify(text: string, kind: 'info' | 'error' | 'success' = 'info'
 export function errorText(e: unknown): string {
   const err = e as { code?: string; message?: string; details?: { items?: { message: string }[] } }
   const messages: Record<string, string> = {
-    OFFLINE: t('Sin conexión. Los cambios siguen guardados en este dispositivo.'),
+    OFFLINE: t('Sin conexión. No se pudo confirmar la operación. Vuelve a intentarlo.'),
     BATCH_CONFLICT: t('Algunos cambios necesitan revisión; no se guardó nada.'),
     WRITE_UNCERTAIN: t('No se pudo confirmar la escritura en Google Sheets. Revisa el Historial en unos minutos.'),
     WRITE_REJECTED: t('Google Sheets rechazó el cambio; no se guardó nada.'),

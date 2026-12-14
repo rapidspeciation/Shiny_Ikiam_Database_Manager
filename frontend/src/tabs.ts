@@ -29,7 +29,8 @@ export const tabs = [
   // The wing photos: named after the ID on their envelope on the person's computer, then listed in Photo_links and on the sites.
   { path: '/fotos', name: 'rename', label: 'Fotos', editors: true, component: () => import('./views/RenameView.vue') },
   { path: '/asistente', name: 'assistant', label: 'Asistente', component: () => import('./views/AssistantView.vue') },
-  // Not a daily task: last.
+  { path: '/sanger', name: 'sanger', label: 'Curación IA', research: true, component: () => import('./views/SangerView.vue') },
+  { path: '/secuenciacion', name: 'sequencing', label: 'Secuenciación', research: true, component: () => import('./views/SequencingView.vue') },
   { path: '/revision', name: 'review', label: 'Revisión', editors: true, component: () => import('./views/RevisionView.vue') },
 ]
 

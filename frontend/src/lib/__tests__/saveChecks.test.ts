@@ -62,6 +62,14 @@ describe('checks before saving', () => {
     })
   })
 
+  it('treats each tube slot as a separate holder, including two edits on one row', () => {
+    const sheets = { Insectary_data: { rows, columns, rules: { ...rules, unique: [...rules.unique, 'Tube_2_id'] } } }
+    const check = (values: TableRow['values']) => localProblems([{ module: 'Insectary_data', id: 'r1', isNew: false, values }], sheets)
+    expect(check({ Tube_2_id: 'FS90415320' })['r1:Tube_2_id']).toBeTruthy()
+    expect(Object.keys(check({ Tube_1_id: 'FS90415321', Tube_2_id: 'FS90415321' }))).toHaveLength(2)
+    expect(check({ Tube_1_id: 'NA', Tube_2_id: 'FS90415320' })).toEqual({})
+  })
+
   it('flags two unsaved rows given the same CAM (a fill-down), and moving a CAM away frees it', () => {
     const sheets = { Insectary_data: { rows, columns, rules } }
     const problems = localProblems(

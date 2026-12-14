@@ -193,7 +193,7 @@ const otherDay = computed(() => props.draft.date !== props.day)
 
     <!-- What emerged: the clutch's species (the sheet's formula) unless another one is chosen. -->
     <div class="flex min-w-0 items-center gap-2 px-3">
-      <span class="min-w-0 flex-1 truncate text-sm" :class="own ? 'font-medium text-violet-900' : species ? 'text-stone-700' : 'font-medium text-amber-900'">
+      <span class="min-w-0 flex-1 whitespace-normal [overflow-wrap:anywhere] text-sm" :class="own ? 'font-medium text-violet-900' : species ? 'text-stone-700' : 'font-medium text-amber-900'">
         {{ species || $t('Falta la especie') }}
       </span>
       <span v-if="otherDay" class="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">{{ dayFirst(draft.date) }}</span>

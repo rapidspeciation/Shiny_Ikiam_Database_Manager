@@ -63,7 +63,7 @@ const choice = (on: boolean) => (on ? 'border-brand bg-brand text-white' : 'bord
 const summary = computed(() =>
   [
     props.shown.medium ?? t('varios medios'),
-    props.shown.tube ? t('tubos desde {tube}', { tube: props.shown.tube }) : t('varias gradillas'),
+    props.shown.tube ? t('tubos desde {tube}', { tube: props.shown.tube }) : t('varios racks'),
     props.shown.cam ? t('CAM desde {cam}', { cam: props.shown.cam }) : t('varios CAM'),
     props.shown.purpose ?? t('varios propósitos'),
   ].join(' · '),
@@ -121,7 +121,7 @@ const ownText = (field: YoungField) => props.own[field].join(', ')
         <div class="flex items-start gap-2">
           <p class="min-w-0 flex-1">
             <span class="block">
-              {{ $t('Tubos desde') }} <strong class="font-mono">{{ shown.tube ?? $t('varias gradillas') }}</strong>
+              {{ $t('Tubos desde') }} <strong class="font-mono">{{ shown.tube ?? $t('varios racks') }}</strong>
               <span v-if="rackNow" class="text-stone-500"> · {{ tx(rackNow.label, rackNow.labelMsg).replace(`${rackNow.value} · `, "") }}</span>
               <span v-else-if="chosen.tube" class="text-stone-500"> · {{ $t('escrito') }}</span>
             </span>
@@ -132,11 +132,11 @@ const ownText = (field: YoungField) => props.own[field].join(', ')
           </p>
           <button class="btn h-11 shrink-0" :aria-expanded="editingRack" @click="editingRack = !editingRack">{{ editingRack ? $t('Cerrar') : $t('Cambiar') }}</button>
         </div>
-        <p v-if="own.tubeFrom.length" class="mt-1 text-xs text-violet-800">{{ $t('Con gradilla propia: {ids}', { ids: ownText('tubeFrom') }) }}</p>
+        <p v-if="own.tubeFrom.length" class="mt-1 text-xs text-violet-800">{{ $t('Con rack propio: {ids}', { ids: ownText('tubeFrom') }) }}</p>
         <p v-if="own.camFrom.length" class="mt-1 text-xs text-violet-800">{{ $t('Con CAM propio: {ids}', { ids: ownText('camFrom') }) }}</p>
         <div v-if="editingRack" class="mt-3 space-y-3">
           <div>
-            <span class="field-label">{{ $t('Gradilla en uso (siguiente tubo libre)') }}</span>
+            <span class="field-label">{{ $t('Rack en uso (siguiente tubo libre)') }}</span>
             <div class="space-y-1.5">
               <button
                 v-for="r in insectary"
@@ -174,7 +174,7 @@ const ownText = (field: YoungField) => props.own[field].join(', ')
               </label>
               <button class="btn h-11" :disabled="!typedTube" :title="typedTube ? undefined : $t('Escribe primero el número')" :data-why="typedTube ? undefined : $t('Escribe primero el número')">{{ $t('Usar') }}</button>
             </form>
-            <button v-if="chosen.tube" class="mt-2 min-h-10 text-sm underline" @click="emit('set', 'tubeFrom', '')">{{ $t('Que la app elija la gradilla') }}</button>
+            <button v-if="chosen.tube" class="mt-2 min-h-10 text-sm underline" @click="emit('set', 'tubeFrom', '')">{{ $t('Que la app elija el rack') }}</button>
           </div>
           <form class="flex items-end gap-2" @submit.prevent="useCam">
             <label class="min-w-0 flex-1">
@@ -196,7 +196,7 @@ const ownText = (field: YoungField) => props.own[field].join(', ')
           </p>
         </div>
       </div>
-      <p class="text-xs text-stone-600">{{ $t('Un CAM o tubo escrito en una tarjeta hace que las siguientes sigan desde él. Marca tarjetas para darles su propio medio, gradilla o CAM.') }}</p>
+      <p class="text-xs text-stone-600">{{ $t('Un CAM ID o tubo escrito en una tarjeta hace que las siguientes sigan desde él. Selecciona tarjetas para darles su propio medio, rack o CAM ID.') }}</p>
     </div>
   </div>
 </template>

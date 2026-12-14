@@ -6,7 +6,7 @@ import { api } from '../lib/api'
 import { errorText, notify } from '../lib/notice'
 import { intlLocale, t } from '../lib/i18n'
 import { siteRunLabel, type ReadingsStatus, type SiteStatus, type SitesAnswer } from '../lib/renameHost'
-import { KINDS, kindLabel, type CurationSummary } from '../lib/photoCuration'
+import { KINDS, kindLabel, isPhotoReviewId, requestPhotoOpinion, type CurationTier, type CurationSummary } from '../lib/photoCuration'
 import { useDismiss } from '../composables/useDismiss'
 
 const ProposalsLive = defineAsyncComponent(() => import('./assistant/ProposalsLive.vue'))
@@ -54,20 +54,74 @@ const archiveYear = ref('')
 /** The folders and years of the whole archive, for the lists (the counts of a narrowed summary would hide the others). */
 const archiveFolders = ref<{ name: string; n: number }[]>([])
 const archiveYears = ref<{ name: string | number; n: number }[]>([])
-const kindRows = computed(() => KINDS.filter(k => archive.value?.kinds[k]?.n).map(k => ({ kind: k, ...archive.value!.kinds[k] })))
-const archiveCount = computed(() => (archiveKind.value ? (archive.value?.kinds[archiveKind.value]?.n ?? 0) : (archive.value?.total ?? 0)))
+const manualCam = ref('')
+const validCam = computed(() => isPhotoReviewId(manualCam.value.trim().toUpperCase()))
+const asking = ref(false)
+async function askByNumber() {
+  if (asking.value || !validCam.value) return
+  asking.value = true
+  try {
+    await requestPhotoOpinion(manualCam.value.trim().toUpperCase(), t('Identificación, sexo y CAM ID'))
+  } catch (err) {
+    notify(errorText(err), 'error')
+  } finally {
+    asking.value = false
+  }
+}
+const archiveTier = ref<CurationTier | ''>('')
+const archiveLoading = ref(false)
+const countsFailed = ref(false)
+let archiveRequest = 0
+const counts = computed(() => {
+  const a = archive.value
+  return archiveKind.value ? a?.kinds[archiveKind.value] : {
+    n: a?.total, clear: a?.tiers.clear, reason: a?.tiers.reason, look: a?.tiers.look,
+  }
+})
+const archiveCount = computed(() => filteredCounts.value?.[archiveTier.value || 'n'] ?? 0)
+const queues = computed(() => [
+  { kind: 'species,gallery', label: t('Identificación'), tip: t('Especie del sobre o del modelo') },
+  { kind: 'sex,aisex', label: t('Sexo'), tip: t('Sexo del sobre o del modelo') },
+  { kind: 'camid', label: t('CAM ID'), tip: t('Nombre del archivo y texto del sobre') },
+  { kind: 'side,turn', label: t('Vistas y orientación'), tip: t('Dorsal, ventral y rotación') },
+].map(group => ({
+  ...group, n: group.kind.split(',').reduce((n,k) => n + (archive.value?.kinds[k]?.n ?? 0), 0),
+})))
+const queue = ref('')
+const kindRows = computed(() => KINDS.filter(k =>
+  (!queue.value || queue.value.split(',').includes(k)) && (archive.value?.kinds[k]?.n || k === archiveKind.value),
+))
+function chooseQueue(kind: string) {
+  queue.value = kind
+  archiveKind.value = ''
+  archiveTier.value = ''
+}
+const filteredCounts = computed(() => {
+  if (archiveKind.value || !queue.value) return counts.value
+  const row = { n: 0, clear: 0, reason: 0, look: 0 }
+  for (const k of kindRows.value) {
+    for (const key of ['n', 'clear', 'reason', 'look'] as const) row[key] += archive.value?.kinds[k]?.[key] ?? 0
+  }
+  return row
+})
 async function loadArchive() {
+  const request = ++archiveRequest
+  archiveLoading.value = true
   archiveError.value = ''
   try {
     const query = new URLSearchParams(Object.entries({ folder: archiveFolder.value, year: archiveYear.value }).filter(([, v]) => v))
     const out = await api<CurationSummary>(`photo-curation/summary${query.size ? `?${query}` : ''}`)
+    if (request !== archiveRequest) return
+    countsFailed.value = false
     archive.value = out
     if (!query.size) {
       archiveFolders.value = out.folders.filter(f => !/^\d+ more$/.test(f.name) && f.name !== 'not in Photo_links')
       archiveYears.value = out.years.filter(y => y.name !== 'unknown')
     }
   } catch (e) {
-    archiveError.value = errorText(e)
+    if (request === archiveRequest) { countsFailed.value = true; archiveError.value = errorText(e) }
+  } finally {
+    if (request === archiveRequest) archiveLoading.value = false
   }
 }
 watch([archiveFolder, archiveYear], () => void loadArchive())
@@ -77,7 +131,7 @@ async function reviewArchive() {
   try {
     const out = await api<{ proposalId: string }>('photo-curation/show', {
       method: 'POST',
-      body: { kind: archiveKind.value, folder: archiveFolder.value, year: archiveYear.value, limit: 40 },
+      body: { kind: archiveKind.value || queue.value, tier: archiveTier.value, folder: archiveFolder.value, year: archiveYear.value, limit: 40 },
     })
     if (out.proposalId) showCard(out.proposalId, 'curation')
   } catch (e) {
@@ -107,6 +161,7 @@ function showCard(id: string, kind: Recent['kind']) {
   cardKind.value = kind
   card.value = id
   localStorage.setItem(CARD_KEY, id)
+  if (id && kind === 'curation') void nextTick(() => result.value?.scrollIntoView?.({ block: 'nearest' }))
   upToDate.value = ''
   recentOpen.value = false
 }
@@ -298,11 +353,13 @@ onMounted(() => {
   void loadArchive()
   void dropUsedCard()
   window.addEventListener('photos:card', cardMade)
+  window.addEventListener('curation:applied', loadArchive)
   window.addEventListener('curation:open', onCurationOpen)
 })
 onBeforeUnmount(() => {
   if (timer) clearTimeout(timer)
   window.removeEventListener('photos:card', cardMade)
+  window.removeEventListener('curation:applied', loadArchive)
   window.removeEventListener('curation:open', onCurationOpen)
 })
 </script>
@@ -313,34 +370,37 @@ onBeforeUnmount(() => {
       <!-- The photo archive against the database: a section to review in the workspace. -->
       <section class="space-y-2" data-archive-summary>
         <h2 class="flex items-center gap-1.5 font-medium text-stone-800"><ScanSearch :size="15" class="text-emerald-700" /> {{ $t('Revisión del archivo de fotos') }}</h2>
-        <p v-if="archive" class="text-xs text-stone-600">
-          {{ $tn(archive.total, '{n} caso', '{n} casos') }} ·
-          <span class="text-emerald-800">{{ $t('{n} seguros', { n: archive.tiers.clear ?? 0 }) }}</span> ·
-          <span class="text-sky-800">{{ $t('{n} a pensar', { n: archive.tiers.reason ?? 0 }) }}</span> ·
-          <span class="text-amber-800">{{ $t('{n} mirar', { n: archive.tiers.look ?? 0 }) }}</span>
-        </p>
         <p v-if="archive?.sandboxDrive" class="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-950" data-lab-drive>{{ $t('Lab: los cambios de archivos son simulados. Los cambios en la base se guardan en la copia de prueba.') }}</p>
-        <div v-if="archive" class="overflow-hidden rounded border border-stone-200 text-xs" role="listbox" :aria-label="$t('Tipo de problema')" data-kinds>
-          <p class="flex items-center gap-2 bg-stone-50 px-2 py-0.5 text-xs text-stone-500" aria-hidden="true">
-            <span class="flex-1" /><span class="w-12 text-right">{{ $t('seguro') }}</span><span class="w-12 text-right">{{ $t('pensar') }}</span><span class="w-12 text-right">{{ $t('mirar') }}</span>
-          </p>
-          <button
-            v-for="k in [{ kind: '', n: archive.total, clear: archive.tiers.clear ?? 0, reason: archive.tiers.reason ?? 0, look: archive.tiers.look ?? 0 }, ...kindRows]"
-            :key="k.kind"
-            type="button"
-            role="option"
-            :aria-selected="archiveKind === k.kind"
-            class="flex w-full items-center gap-2 border-t border-stone-100 px-2 py-1 text-left first:border-t-0"
-            :class="archiveKind === k.kind ? 'bg-emerald-50 font-medium text-stone-900' : 'text-stone-700 hover:bg-stone-50'"
-            :data-kind="k.kind || 'all'"
-            @click="archiveKind = k.kind"
-          >
-            <span class="min-w-0 flex-1 truncate">{{ k.kind ? kindLabel(k.kind) : $t('Todos los problemas') }}</span>
-            <span class="w-12 text-right text-emerald-800 tabular-nums" :title="$t('Seguros')">{{ k.clear }}</span>
-            <span class="w-12 text-right text-sky-800 tabular-nums" :title="$t('A pensar')">{{ k.reason }}</span>
-            <span class="w-12 text-right text-amber-800 tabular-nums" :title="$t('Mirar la foto')">{{ k.look }}</span>
-          </button>
-        </div>
+        <p v-if="archiveLoading" role="status" class="text-xs text-stone-600">{{ $t('Contando casos…') }}</p>
+        <p v-if="countsFailed && archive" data-stale-counts role="status" class="text-xs text-amber-900">{{ $t('Los recuentos son de la última consulta correcta. Vuelve a intentarlo o quita los filtros.') }}</p>
+        <fieldset v-if="archive" :disabled="archiveBusy" class="min-w-0 space-y-3">
+          <div class="grid grid-cols-2 gap-1.5">
+            <button v-for="g in queues" :key="g.kind" type="button" :aria-pressed="queue === g.kind" :data-queue="g.kind"
+              class="rounded-lg border px-2.5 py-2 text-left text-xs transition-colors"
+              :class="queue === g.kind ? 'border-emerald-700 bg-emerald-50 text-emerald-950' : 'border-stone-200 bg-surface text-stone-700 hover:border-emerald-500'"
+              @click="chooseQueue(queue === g.kind ? '' : g.kind)">
+              <span class="block text-lg font-semibold tabular-nums">{{ g.n }}</span>
+              <strong class="block font-medium">{{ g.label }}</strong>
+              <span class="mt-1 block text-stone-600">{{ g.tip }}</span>
+            </button>
+          </div>
+          <div class="flex items-center justify-between text-xs">
+            <span>{{ $tn(archive.total, '{n} caso en estas carpetas y años', '{n} casos en estas carpetas y años') }}</span>
+            <button type="button" data-reset-archive class="text-emerald-800 underline" @click="chooseQueue(''); archiveFolder = ''; archiveYear = ''">{{ $t('Quitar filtros') }}</button>
+          </div>
+          <div class="flex flex-wrap gap-1" role="group" :aria-label="$t('Tipo de problema')" data-kinds>
+            <button v-for="k in ['', ...kindRows]" :key="k" :data-kind="k || 'all'" type="button" :aria-pressed="archiveKind === k"
+              class="rounded-md border px-2 py-1.5 text-xs" :class="archiveKind === k ? 'border-emerald-700 bg-emerald-50 text-emerald-950' : 'border-stone-200 text-stone-700'"
+              @click="archiveKind = k">{{ k ? kindLabel(k) + ' · ' + (archive.kinds[k]?.n ?? 0) : $t('Todos los tipos') }}</button>
+          </div>
+          <label class="block text-xs font-medium text-stone-700">{{ $t('Evidencia') }}
+            <select v-model="archiveTier" data-tier class="mt-1 w-full rounded border border-control bg-surface p-2 text-sm">
+              <option value="">{{ $t('Todos los casos') }} · {{ filteredCounts?.n ?? 0 }}</option>
+              <option value="reason">{{ $t('Requiere revisión') }} · {{ filteredCounts?.reason ?? 0 }}</option>
+              <option value="look">{{ $t('Mirar la foto') }} · {{ filteredCounts?.look ?? 0 }}</option>
+              <option value="clear">{{ $t('Con respaldo') }} · {{ filteredCounts?.clear ?? 0 }}</option>
+            </select>
+          </label>
         <div v-if="archive" class="grid grid-cols-2 gap-1.5">
           <select v-model="archiveFolder" class="min-w-0 rounded border border-control bg-surface px-1.5 py-1 text-xs" :aria-label="$t('Carpeta')">
             <option value="">{{ $t('Todas las carpetas') }}</option>
@@ -351,12 +411,22 @@ onBeforeUnmount(() => {
             <option v-for="y in archiveYears" :key="y.name" :value="String(y.name)">{{ y.name }} · {{ y.n }}</option>
           </select>
         </div>
-        <button v-if="archive" type="button" class="btn-primary w-full justify-center bg-fill-emerald hover:bg-fill-emerald-strong" :disabled="archiveBusy || !archiveCount" :title="archiveCount ? undefined : $t('No hay casos con estos filtros')" :data-why="archiveCount ? undefined : $t('No hay casos con estos filtros')" data-review-archive @click="reviewArchive">
+        </fieldset>
+        <button v-if="archive" type="button" class="btn-primary w-full justify-center bg-fill-emerald hover:bg-fill-emerald-strong" :disabled="archiveBusy || archiveLoading || countsFailed || !archiveCount" :title="archiveCount ? undefined : $t('No hay casos con estos filtros')" :data-why="archiveCount ? undefined : $t('No hay casos con estos filtros')" data-review-archive @click="reviewArchive">
           <Loader2 v-if="archiveBusy" :size="15" class="animate-spin" />
           {{ $tn(archiveCount, 'Revisar {n} caso', 'Revisar {n} casos') }}
         </button>
         <p v-if="archiveError" role="alert" class="text-xs text-red-800">{{ archiveError }} <button type="button" class="underline" @click="loadArchive">{{ $t('Reintentar') }}</button></p>
       </section>
+      <details class="border-t border-stone-200 pt-3">
+        <summary class="cursor-pointer font-medium text-emerald-900">{{ $t('Segunda opinión por CAM ID') }}</summary>
+        <form class="mt-2 space-y-2 text-xs" @submit.prevent="askByNumber">
+          <p>{{ $t('Para casos dudosos, incluso si no aparecen en la lista. Abre un chat con Claude para revisar fotos y datos sin pedir cambios.') }}</p>
+          <input v-model="manualCam" :aria-label="$t('CAM ID')" placeholder="CAM000123" class="w-full rounded border border-control bg-surface p-2 font-mono text-sm" autocomplete="off" />
+          <p v-if="manualCam && !validCam" class="text-amber-900">{{ $t('Usa CAM y 5 a 7 cifras, o M y 4 a 5 cifras.') }}</p>
+          <button class="btn-primary w-full justify-center bg-fill-emerald" :disabled="!validCam || asking" type="submit">{{ $t('Pedir opinión a Claude') }}</button>
+        </form>
+      </details>
       <!-- Photo_links: which folders to read. -->
       <details class="fold border-t border-stone-200 pt-3" :open="folds.read" data-read @toggle="fold('read', $event)">
         <summary class="flex cursor-pointer items-center gap-1.5 font-medium text-stone-800"><ChevronDown :size="14" class="chev text-stone-400" /><FolderSearch :size="15" class="text-emerald-700" /> Photo_links · {{ $t('Leer Drive') }}</summary>
@@ -498,7 +568,10 @@ onBeforeUnmount(() => {
       </div>
       <ProposalsLive v-if="card" :key="card" layout="page" :only="card" class="min-h-0 flex-1" @count="onCount" />
       <p v-else-if="!upToDate" class="m-auto max-w-sm p-6 text-center text-sm text-stone-500">
-        {{ $t('Elige una sección del archivo para revisarla, o pulsa «Leer Drive»: aquí verás lo que cambiaría antes de aplicarlo.') }}
+        <ScanSearch :size="30" class="mx-auto mb-3 text-emerald-700" />
+        <strong class="block text-base text-stone-900">{{ $t('Elige qué revisar') }}</strong>
+        <span class="mt-2 block">{{ $t('Compara el registro, el sobre y las predicciones. Abrir una lista no modifica los datos ni los archivos.') }}</span>
+        <span class="mt-3 block">{{ $t('Para sincronizar las fotos, abre Leer Drive.') }}</span>
       </p>
     </div>
   </div>

@@ -17,6 +17,7 @@ import { knownSpecies, siblingSpecies, stockOrigin, isHybrid, ADULT, CROSS_PURPO
 import { notify } from '../lib/notice'
 import { orderColumns } from '../lib/rows'
 import type { CellValue } from '../lib/types'
+import { useSession } from '../stores/session'
 import { usePending } from '../stores/pending'
 import { t } from '../lib/i18n'
 
@@ -32,6 +33,8 @@ import { t } from '../lib/i18n'
  */
 const MODULE = 'Insectary_data'
 const module = ref(MODULE)
+const session = useSession()
+const expanded = ref(false)
 const pending = usePending()
 // Everyone's Emergidos and Clutches entries kept in the app show on top of the sheet (lib/staged.ts).
 const { table, ready, stocks, options, creates, createFormulas, clutches, listColumn, marks } = useSheet(module, ref(true), { staged: true })
@@ -72,7 +75,16 @@ const species = computed(() => {
 const siblings = computed(() =>
   siblingSpecies(species.value, (table.value?.rows || []).map(r => String(r.values.SPECIES ?? ''))),
 )
-const gridOptions = computed(() => ({ ...options.value, SPECIES: siblings.value }))
+const speciesOptions = computed(() => [...new Set([...(options.value.SPECIES ?? []),
+  ...(table.value?.rows ?? []).map(r => knownSpecies(r.values.SPECIES)).filter(Boolean)])])
+const gridOptions = computed(() => ({ ...options.value, SPECIES: speciesOptions.value }))
+const rowOptions = {
+  SPECIES: (row: Record<string, CellValue>) => {
+    const match = stocks.value?.rows.find(r => String(r.values['CLUTCH NUMBER']) === String(row['CLUTCH NUMBER']))
+    const first = siblingSpecies(knownSpecies(match?.values.SPECIES ?? null), speciesOptions.value)
+    return [...new Set([...first, ...speciesOptions.value])]
+  },
+}
 
 /** Same rules as the Shiny app's apply_row_core_defaults, without the formula columns (the sheet fills those). */
 function defaultsFor(speciesName: string): Record<string, CellValue> {
@@ -112,10 +124,11 @@ function prepare(sexes: (string | null)[]) {
       // An entry date: an adult (team rule, 5 Oct 2026).
       ...(introDate.value ? { LIFESTAGE: ADULT } : {}),
       ...defaultsFor(species.value),
-    }),
+    }, { manual: true }),
   )
   startId.value = freeIds.value.find(id => !ids.includes(id)) || ''
   females.value = males.value = unknown.value = 0
+  expanded.value = false
   pending.touch()
   notify(
     t('{n} filas nuevas ({first}–{last}); revisa la subespecie si alguna es distinta', {
@@ -189,7 +202,15 @@ const recent = computed(() => {
     :staged-marks="marks"
   />
   <div v-else class="flex h-full flex-col">
-    <div class="toolbar">
+    <div class="flex shrink-0 items-center justify-between gap-2 border-b border-stone-200 bg-surface p-1">
+      <button v-if="session.canEdit" class="btn min-h-11 sm:hidden" :aria-expanded="expanded" @click="expanded = !expanded">
+        {{ expanded ? $t('Cerrar') : $t('Ver opciones') }}
+      </button>
+      <span v-else class="text-sm">{{ $t('Solo lectura') }}</span>
+      <EntryModeToggle v-model="mode" class="ml-auto" />
+    </div>
+    <div class="max-h-[45%] shrink-0 overflow-y-auto" :class="{ 'max-sm:hidden': !expanded }">
+    <div v-if="session.canEdit" class="toolbar">
       <label class="min-w-40">
         <span class="field-label">CLUTCH NUMBER</span>
         <ChoiceField
@@ -238,7 +259,6 @@ const recent = computed(() => {
         <button class="btn" @click="prepare([null])"><Plus :size="15" /> {{ $t('Añadir una') }}</button>
       </div>
       <TabHistoryButton class="ml-auto self-end" purpose="emergidos" :title="$t('Historial de Emergidos')" />
-      <EntryModeToggle v-model="mode" class="self-end" />
     </div>
     <!-- Cards not saved yet hold their IDs; they are saved from the cards (with the clutch's count). -->
     <p v-if="state.drafts.value.length" class="mx-4 mt-2 flex flex-wrap items-center gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
@@ -251,6 +271,7 @@ const recent = computed(() => {
     </p>
     <InsectaryIdsWarning class="mx-4 mt-2" :revision="table?.revision" @extended="loadFreeIds" />
     <p class="hint px-4 py-1">
+      <strong>{{ $t('Usa Tarjetas para actualizar el conteo del clutch al guardar.') }}</strong>
       <template v-if="clutch"
         >{{ $t('Especie del clutch:') }} <strong>{{ species || $t('no encontrada') }}</strong
         >. {{ $t('Si una mariposa emergió de otra subespecie, cámbiala en su fila')
@@ -286,6 +307,7 @@ const recent = computed(() => {
       }}
       <button class="hit-target underline" @click="recentCount += 15">{{ $t('ver más') }}</button>
     </p>
+    </div>
     <div class="min-h-0 flex-1">
       <p v-if="!ready" class="p-6 text-stone-500">{{ $t('Cargando {sheet}…', { sheet: 'Insectary_data' }) }}</p>
       <SheetGrid
@@ -295,6 +317,7 @@ const recent = computed(() => {
         :creates="creates"
         :columns="columns"
         :options="gridOptions"
+        :row-options="rowOptions"
         :frozen="['Insectary_ID']"
         :locked-fields="['Collection_location']"
         :create-formulas="createFormulas.filter(f => f !== 'Insectary_ID' && f !== 'SPECIES')"

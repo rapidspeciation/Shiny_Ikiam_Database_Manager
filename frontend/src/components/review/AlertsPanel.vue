@@ -5,6 +5,7 @@ import { tablesLink, type Alert, type AlertsData } from '../../lib/review'
 import { dayText, unbroken } from '../../lib/dates'
 import { t, tx } from '../../lib/i18n'
 import { api } from '../../lib/api'
+import { appHref } from '../../lib/appRoot'
 import { errorText, notify } from '../../lib/notice'
 import { useSession } from '../../stores/session'
 
@@ -43,9 +44,10 @@ const samples = computed(() => props.data?.missingSamples ?? [])
  * Censo tab, pending census proposals their chat's Cambios propuestos (the others point to this view).
  */
 function alertLink(link?: string): { href: string; label: string } | null {
-  if (link?.startsWith('#/tablas')) return { href: link, label: 'Abrir fila' }
-  if (link?.startsWith('#/censo')) return { href: link, label: 'Abrir Censo' }
-  if (link?.startsWith('#/propuestas')) return { href: link, label: 'Ver propuestas' }
+  const clean = link?.replace(/^#/, '')
+  if (clean?.startsWith('/tablas')) return { href: appHref(clean), label: 'Abrir fila' }
+  if (clean?.startsWith('/censo')) return { href: appHref(clean), label: 'Abrir Censo' }
+  if (clean?.startsWith('/propuestas')) return { href: appHref(clean), label: 'Ver propuestas' }
   return null
 }
 const percentLeft = (left: number, size: number) => `${Math.round((100 * left) / size)} %`
@@ -104,7 +106,7 @@ const dayLabel = (date: string | null | undefined) => unbroken(dayText(date))
           <p class="hint mb-2">
             {{
               $t(
-                'Mariposas del insectario preservadas (según Death_cause, Preserved_Dead_Alive, un tubo WHOLE_ORGANISM o Preservation_medium) sin CAM_ID o Tube_1_id, o con Killed_Preserved y NA en ellas. Pregunta al equipo por ellas. Desaparecen al rellenar las celdas.',
+                'Mariposas del insectario preservadas (por causa de muerte, estado al preservar, tubo de cuerpo entero o medio de preservación) sin CAM ID ni ID de tubo, o sacrificadas con NA en esas celdas. Pregunta al equipo por ellas; desaparecen al rellenarlas.',
               )
             }}
           </p>
@@ -114,7 +116,7 @@ const dayLabel = (date: string | null | undefined) => unbroken(dayText(date))
               <span class="italic">{{ s.species || '—' }}</span>
               <span class="text-xs text-stone-500">{{ dayLabel(s.date) }}</span>
               <span class="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900">{{
-                s.kind === 'preserved_na' ? $t('Killed_Preserved con NA') : $t('sin {fields}', { fields: s.missing.join(', ') })
+                s.kind === 'preserved_na' ? $t('Sacrificada sin muestra (NA)') : $t('sin {fields}', { fields: s.missing.join(', ') })
               }}</span>
               <a :href="tablesLink(s.sheet, s.id)" class="btn ml-auto px-2 py-0.5 text-xs"><ExternalLink :size="13" /> {{ $t('Abrir fila') }}</a>
             </li>
@@ -126,7 +128,7 @@ const dayLabel = (date: string | null | undefined) => unbroken(dayText(date))
           <p class="hint mb-2">
             {{
               $t(
-                'Los CAM_ID salen de los rangos de la hoja Lists. «Quedan» cuenta los CAM por encima del más alto usado en cualquier hoja; los huecos más abajo se cuentan aparte porque casi siempre se saltaron. Se avisa cuando un rango usado en el último año tiene menos de {left} o menos del {share} % libre: hay que pedir a PAS o AA un rango nuevo.',
+                'Los CAM IDs salen de los rangos de la hoja Lists. «Quedan» cuenta los CAM IDs por encima del más alto usado en cualquier hoja; los huecos más abajo se cuentan aparte porque casi siempre se saltaron. Se avisa cuando un rango usado en el último año tiene menos de {left} o menos del {share} % libre: hay que pedir a PAS o AA un rango nuevo.',
                 { left: data.thresholds.camLeft, share: Math.round(data.thresholds.camShare * 100) },
               )
             }}
@@ -184,7 +186,7 @@ const dayLabel = (date: string | null | undefined) => unbroken(dayText(date))
           <p class="hint mb-2">
             {{
               $t(
-                'Cuando una especie de Ithomiini tiene {n} individuos preservados (Collected_Preserved) de {places}, se deja de preservar: desde entonces se marca y libera. Se cuenta por especie (género y epíteto, sin subespecie), con cualquier Purpose y todo el histórico. Las preservadas después de llegar a {n} se listan como información, no como error.',
+                'Cuando una especie de Ithomiini tiene {n} individuos preservados de {places}, se deja de preservar: desde entonces se marca y libera. Se cuenta por especie (género y epíteto, sin subespecie), con cualquier propósito y todo el histórico. Las preservadas después de llegar a {n} se listan como información, no como error.',
                 { n: rule.limit, places: rule.locations.join(', ') },
               )
             }}

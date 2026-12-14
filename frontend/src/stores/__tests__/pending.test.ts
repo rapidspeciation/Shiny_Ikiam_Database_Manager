@@ -390,3 +390,73 @@ describe('a save on its way, or of unclear outcome', () => {
     expect(b.edits).toEqual(a.edits)
   })
 })
+
+describe('field save boundaries', () => {
+  it('resumes a restored draft after the drawer and review both close', async () => {
+    vi.useFakeTimers()
+    useSession().user = { username: 'ana', role: 'editor' } as never
+    const pending = usePending()
+    pending.setCell('Insectary_data', rows[1], 'N3D', 'Sex', 'female')
+    pending.stopTimers()
+    pending.restore()
+    pending.holdAutoSave(true)
+    pending.holdAutoSave(true)
+    await vi.advanceTimersByTimeAsync(3000)
+    pending.holdAutoSave(false)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(sent()).toHaveLength(0)
+    pending.holdAutoSave(false)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(sent()).toHaveLength(1)
+    vi.useRealTimers()
+  })
+
+  it('keeps paired invalid fields together and saves only selected IDs', async () => {
+    const pending = usePending()
+    pending.setAutoSave(false)
+    pending.setCell('Insectary_data', rows[1], 'N3D', 'CAM_ID', 'CAM078274')
+    pending.setCell('Insectary_data', rows[1], 'N3D', 'Death_date', 46292)
+    pending.setCell('Insectary_data', rows[2], 'N4D', 'Death_cause', 'Unknown')
+    await pending.save('', { ids: ['r2'], atomic: true })
+    expect(sent()).toHaveLength(0)
+    expect(pending.savableCount).toBe(2)
+    await pending.save('', { ids: ['r3'], atomic: true })
+    expect(sent()[0].partial).toBe(false)
+    expect(sent()[0].edits).toHaveLength(1)
+    expect(pending.changeCount).toBe(2)
+  })
+})
+
+it('keeps a frozen tube batch out of the shared save after reload and retries all cells together', async () => {
+  const pending = usePending()
+  pending.setAutoSave(false)
+  location.hash = '#/tubos'
+  pending.setCell('Insectary_data', rows[1], 'N3D', 'CAM_ID', 'CAM067899')
+  pending.setCell('Insectary_data', rows[1], 'N3D', 'Tube_1_id', 'FS90415325')
+  pending.tubeBatch = { rows: ['r2'], ids: ['N3D'], labels: [], typed: {}, own: {} }
+  pending.persist(false)
+  pending.clear()
+  location.hash = '#/tablas'
+  pending.restore()
+  pending.setCell('Insectary_data', rows[1], 'N3D', 'Tube_1_id', null)
+  expect(pending.savableCount).toBe(0)
+  expect(pending.edits.r2.values.Tube_1_id).toBe('FS90415325')
+  pending.setCell('Insectary_data', rows[2], 'N4D', 'Sex', 'male')
+  expect(pending.savableCount).toBe(1)
+  await pending.save('')
+  expect(sent()[0].edits).toEqual([{ id: 'r3', values: { Sex: 'male' }, expected: { Sex: null } }])
+  await pending.save('', { ids: ['r2'], atomic: true })
+  expect(sent()).toHaveLength(1)
+  // Another editor assigned this tube while this phone was disconnected.
+  const other = row('other', 13387, { Insectary_ID: 'N5D', Tube_1_id: 'FS90415325' })
+  useTables().tables.Insectary_data.rows = [...rows, other]
+  await pending.save('')
+  await pending.save('', { tubes: true, atomic: true })
+  expect(sent()).toHaveLength(1)
+  expect(pending.changeCount).toBe(2)
+  useTables().tables.Insectary_data.rows = rows
+  await pending.save('', { tubes: true, atomic: true })
+  expect(sent()[1].partial).toBe(false)
+  expect(sent()[1].edits).toEqual([{ id: 'r2', values: { CAM_ID: 'CAM067899', Tube_1_id: 'FS90415325' }, expected: { CAM_ID: null, Tube_1_id: null } }])
+  expect(pending.tubeBatch).toBeNull()
+})

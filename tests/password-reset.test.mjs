@@ -57,7 +57,7 @@ async function start({ mail } = {}) {
   const signIn = (username, password, ip) => call('/auth/login', { method: 'POST', body: { username, password }, ip });
   return { app, store, sent, call, as, anaId: ana.body.user.id, signIn };
 }
-const tokenOf = message => /#\/restablecer\?t=([\w-]+)/.exec(message.text)[1];
+const tokenOf = message => /\/restablecer\?t=([\w-]+)/.exec(message.text)[1];
 
 test('sign in with the username or the email, in any case and with spaces around', async () => {
   const { app, signIn } = await start();
@@ -101,7 +101,7 @@ test('asking for a reset link answers the same whether or not the account exists
     assert.match(sent[0].subject, /Reset your Ithomiini database password/);
     assert.ok(sent[0].text.indexOf('Your username is ana') < sent[0].text.indexOf('Tu usuario es ana'));
     const token = tokenOf(sent[0]);
-    assert.ok(sent[0].html.includes(`https://app.example.org/ithomiini/#/restablecer?t=${token}`));
+    assert.ok(sent[0].html.includes(`https://app.example.org/ithomiini/restablecer?t=${token}`));
     // Only the hash of the token is kept.
     const rows = store.db.prepare('SELECT * FROM password_resets').all();
     assert.equal(rows.length, 1);
@@ -211,7 +211,7 @@ test('an administrator makes a reset link: emailed when there is an address, and
     assert.equal(out.status, 201);
     assert.equal(out.body.sent, true);
     assert.equal(out.body.email, 'Ana.Perez@Example.org');
-    assert.match(out.body.link, /^https:\/\/app\.example\.org\/ithomiini\/#\/restablecer\?t=[\w-]+$/);
+    assert.match(out.body.link, /^https:\/\/app\.example\.org\/ithomiini\/restablecer\?t=[\w-]+$/);
     assert.equal(sent.length, 1);
     assert.match(sent[0].text, /La Jefa made you a link/);
     assert.equal(tokenOf(sent[0]), out.body.link.split('t=')[1]);
@@ -250,7 +250,8 @@ test('a failed email still gives the administrator the link', async () => {
   try {
     const out = await call(`/admin/users/${anaId}/reset-link`, { method: 'POST', ...as, body: {} });
     assert.deepEqual([out.body.sent, out.body.sendError], [false, 'invalid_grant']);
-    assert.match(out.body.link, /#\/restablecer\?t=/);
+    assert.match(out.body.link, /\/restablecer\?t=/);
+    assert.doesNotMatch(out.body.link, /#\//);
   } finally {
     await app.close();
   }

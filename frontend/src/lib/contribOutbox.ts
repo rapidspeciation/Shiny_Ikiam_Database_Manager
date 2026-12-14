@@ -1,3 +1,4 @@
+import { requestId } from './api'
 /**
  * The phone's outbox for photos sent to train the AI (DESIGN.md §3, server/contributions.mjs). An item is kept on
  * the phone from Enviar until the server has it, and sent with the id made once at Enviar, so a retry never makes a
@@ -159,7 +160,7 @@ export function createOutbox({
   send,
   now = Date.now,
   rand = Math.random,
-  uuid = () => crypto.randomUUID(),
+  uuid = requestId,
   lock,
 }: {
   store: OutboxStore

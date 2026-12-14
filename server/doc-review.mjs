@@ -549,7 +549,7 @@ export const DOC_TOOL_NAMES = new Set(DOC_TOOLS.map(t => t.function.name));
 /** The first message of an «Pedir a Claude» chat. */
 export const ASK_TEXT = (n, url) =>
   [
-    `Hay ${n === 1 ? '1 comentario abierto' : `${n} comentarios abiertos`} en las instrucciones${url ? ` (${url}/#/instrucciones)` : ''}.`,
+    `Hay ${n === 1 ? '1 comentario abierto' : `${n} comentarios abiertos`} en las instrucciones${url ? ` (${url}/instrucciones)` : ''}.`,
     'Léelos con `doc_threads` y sigue el paso 3 de la habilidad `edit-instructions`.',
     'Para cada hilo: `propose_doc_change`, o `reply_doc_thread` con la respuesta o por qué no hace falta cambio. Respuestas cortas.',
   ].join(' ');

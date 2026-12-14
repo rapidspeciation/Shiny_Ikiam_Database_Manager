@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, inject, nextTick, ref, watch } from 'vue'
 import { ArrowRight, Check, ChevronLeft, ChevronRight, ExternalLink, Loader2, RotateCcw, RotateCw, ScanSearch, X } from 'lucide-vue-next'
 import { api } from '../../lib/api'
 import { errorText, notify } from '../../lib/notice'
@@ -8,6 +8,8 @@ import { photoUrl } from '../../lib/review'
 import type { Proposal } from '../../lib/proposals'
 import {
   TIERS,
+  requestPhotoOpinion,
+  isPhotoReviewId,
   camidCompare,
   sideKeep,
   sidePhotos,
@@ -36,7 +38,7 @@ import CurationCompare from './CurationCompare.vue'
  * crops that matter (the line the OCR read the ID from, the envelope, the wings, from the 1600 px copy),
  * the change in bold, and the evidence as chips — green where a source supports the change, amber where
  * it argues against it. The selected case's photos are in the viewer beside the list (wheel zoom, drag,
- * the ID line outlined). The sure ones come ticked; «Lectura mala» keeps the database's value and records
+ * the ID line outlined). Supported changes except CAM renames come ticked; «Lectura mala» keeps the database's value and records
  * the reading as wrong (it is not raised again). One «Aplicar» writes the database fixes ticked and starts
  * the Drive renames and turns at once (their own card follows them). Keys: ↑/↓ a case, Space tick,
  * X «Lectura mala», F the next photo.
@@ -63,7 +65,7 @@ const wrong = ref(new Set<string>())
 const values = ref<Record<string, string>>({})
 function reset() {
   const kept = cardChoices.get(props.proposal.id)
-  ticked.value = kept?.ticked ?? new Set(entries.value.filter(e => undecided(e) && e.fix && e.checked).map(e => e.id))
+  ticked.value = kept?.ticked ?? new Set(entries.value.filter(e => undecided(e) && e.fix && e.checked && e.kind !== 'camid').map(e => e.id))
   wrong.value = kept?.wrong ?? new Set()
   values.value = kept?.values ?? {}
 }
@@ -90,7 +92,7 @@ function markWrong(e: CurationEntry, on = !wrong.value.has(e.id)) {
 }
 function tickAll(tier: CurationTier, on: boolean) {
   const next = new Set(ticked.value)
-  for (const e of entries.value) if (e.tier === tier && can(e) && e.fix && !wrong.value.has(e.id)) on ? next.add(e.id) : next.delete(e.id)
+  for (const e of entries.value) if (e.tier === tier && (!on || e.kind !== 'camid') && can(e) && e.fix && !wrong.value.has(e.id)) on ? next.add(e.id) : next.delete(e.id)
   ticked.value = next
 }
 const toDrive = computed(() => [...ticked.value].filter(id => { const e = entries.value.find(x => x.id === id); return e?.fix?.drive?.length || e?.kind === 'turn' || e?.kind === 'side' }).length)
@@ -99,8 +101,40 @@ const total = computed(() => ticked.value.size + wrong.value.size)
 
 // ------------------------------------------------------------ the case selected, and its photos in the viewer
 const current = ref<string | null>(null)
-const selected = computed(() => entries.value.find(e => e.id === current.value) ?? ordered.value[0] ?? null)
+const selected = computed(() => ordered.value.find(e => e.id === current.value) ?? ordered.value[0] ?? null)
 // A CAM ID case: the photo beside both CAMs' rows in one table.
+// Advice is requested for one record. No proposal text, notes or images in the prompt.
+const tipsOpen = ref(false)
+const chatAvailable = inject('photoReviewChat', false)
+const asking = ref(false)
+async function secondOpinion(e: CurationEntry) {
+  if (!chatAvailable || asking.value || !can(e)) return
+  asking.value = true
+  try {
+    await requestPhotoOpinion(e.cam, kindLabel(e.kind))
+  } catch (err) {
+    notify(errorText(err), 'error')
+  } finally {
+    asking.value = false
+  }
+}
+// Cues from the bilingual comparisons. A source label is not a diagnosis.
+const guides = computed(() => {
+  const e = selected.value
+  if (!e || !['camid','species','gallery'].includes(e.kind)) return []
+  const names = [e.evidence.database, e.evidence.target, e.evidence.model, e.evidence.envelope, e.fix?.to]
+    .flat().filter((name): name is string => typeof name === 'string')
+    .map(name => name.trim().toLowerCase().split(/[ _]+/).slice(0, 2).join(' '))
+  const cues = []
+  if (names.includes('mechanitis messenoides') || names.includes('mechanitis mazaeus')) cues.push(t('Mechanitis messenoides / mazaeus · Anota la banda amarilla o naranja como forma. En el reverso, tres o más puntos blancos en el borde del ala posterior favorecen a M. mazaeus. Comprueba también Melinaea.'))
+  if (names.includes('greta andromica')) cues.push(t('Greta andromica · Compara una banda continua con manchas separadas por zonas transparentes. En el oeste de Ecuador y en Loja, deja la subespecie abierta.'))
+  if (names.some(name => name.split(' ')[0] === 'tithorea')) {
+    cues.push(t('Tithorea · En vista dorsal, una mancha que ocupa todo el ancho del extremo de la celda central del ala anterior y una base rayada sugieren harmonia. Una mancha redonda junto al borde anterior y una base negra sugieren tarricina. Si falta un rasgo, conserva el género.'))
+    if (names.includes('tithorea tarricina')) cues.push(t('T. tarricina · Una estría naranja en la base del ala anterior sugiere duenna. Solo una base negra totalmente visible sugiere pinthias. El reverso no basta. No separes hecalesina de parola por la cantidad de naranja.'))
+    if (names.includes('tithorea harmonia')) cues.push(t('T. harmonia · En el dorso del ala posterior, busca un centro casi liso en helicaon o una fila de manchas negras separadas en hippothous. Si forman una banda continua, considera salvadoris.'))
+  }
+  return cues
+})
 const compare = computed(() => (selected.value ? camidCompare(selected.value, selected.value.sheet ?? undefined) : null))
 const photo = ref(0)
 /** A photo's place by its view (the end of its name): d before v, the rest after. */
@@ -144,7 +178,7 @@ function move(by: 1 | -1) {
 }
 function onKey(event: KeyboardEvent) {
   const tag = (event.target as HTMLElement).tagName
-  if (['INPUT', 'SELECT', 'TEXTAREA'].includes(tag) || event.ctrlKey || event.metaKey || event.altKey) return
+  if (['INPUT', 'SELECT', 'TEXTAREA'].includes(tag) || (tag === 'BUTTON' && [' ', 'Enter'].includes(event.key)) || event.ctrlKey || event.metaKey || event.altKey) return
   const e = selected.value
   if (event.key === 'ArrowDown' || event.key === 'j') move(1)
   else if (event.key === 'ArrowUp' || event.key === 'k') move(-1)
@@ -227,6 +261,7 @@ async function apply() {
     const settled = new Set(entries.value.filter(e => !undecided(e)).map(e => e.id))
     ticked.value = new Set([...ticked.value].filter(id => !settled.has(id)))
     wrong.value = new Set([...wrong.value].filter(id => !settled.has(id)))
+    window.dispatchEvent(new Event('curation:applied'))
     emit('started')
     const r = card.value.result ?? {}
     notify(
@@ -270,15 +305,34 @@ const problems = computed(() => [...(card.value.result?.skipped ?? []), ...(card
       </span>
     </header>
 
+    <div v-if="selected" class="shrink-0 border-b border-stone-200 bg-surface text-xs" data-case-help>
+      <div class="flex items-center justify-between gap-2 bg-emerald-50 px-3 py-1">
+        <button type="button" class="flex min-h-9 items-center gap-1 text-left font-medium text-emerald-950" :aria-expanded="tipsOpen" data-toggle-tips @click="tipsOpen = !tipsOpen">
+          <ChevronRight :size="15" class="shrink-0" :class="{ 'rotate-90': tipsOpen }" />
+          {{ selected.cam }} · {{ guides.length ? $t('Guía de identificación') : $t('Cómo revisar') }}
+        </button>
+        <button v-if="chatAvailable && can(selected) && isPhotoReviewId(selected.cam)"
+          type="button" class="min-h-9 shrink-0 rounded-md border border-emerald-700 bg-surface px-2 font-medium text-emerald-900 hover:bg-emerald-100"
+          data-second-opinion :disabled="asking" :title="$t('Abre un chat con el CAM y pide revisar las fotos sin hacer cambios.')" @click="secondOpinion(selected)">
+          {{ asking ? $t('Abriendo el chat…') : $t('Pedir opinión a Claude') }}
+        </button>
+      </div>
+      <div v-if="tipsOpen" :key="selected.id" tabindex="0" class="tips max-h-28 space-y-2 overflow-y-auto px-3 py-2 leading-relaxed text-stone-700">
+        <p v-if="selected.kind === 'camid'">{{ $t('Lee el número en ambas fotos y comprueba las notas de los dos CAM. Si el destino ya tiene fotos o el número es dudoso, deja el cambio pendiente.') }}</p>
+        <p v-else-if="selected.kind === 'sex' || selected.kind === 'aisex'">{{ $t('Compara el símbolo del sobre con ambas vistas. Si las androconias están ocultas, su ausencia aparente no demuestra que sea hembra.') }}</p>
+        <p v-else>{{ $t('Revisa ambas vistas y la escritura original. El OCR y el modelo pueden coincidir por error.') }}</p>
+        <p v-for="cue in guides" :key="cue" class="border-l-2 border-emerald-600 pl-2">{{ cue }}</p>
+      </div>
+    </div>
     <div class="curation-body grid min-h-0 flex-1">
       <!-- The cases, by group; the selected one outlined. -->
       <div ref="listEl" class="min-h-0 overflow-y-auto outline-none" tabindex="0" data-rows @keydown="onKey">
         <template v-for="g in groups" :key="g.tier">
           <div class="sticky top-0 z-10 flex flex-wrap items-baseline gap-x-2 border-b border-stone-200 bg-stone-100 px-3 py-1.5 text-xs" :data-group="g.tier">
             <strong class="font-medium text-stone-800">{{ tierLabel(g.tier) }} · {{ g.rows.length }}</strong>
-            <span class="text-stone-500">{{ tierHint(g.tier) }}</span>
-            <span v-if="open && g.rows.some(e => e.fix && undecided(e))" class="ml-auto flex gap-2">
-              <button type="button" class="text-emerald-800 hover:underline" @click="tickAll(g.tier, true)">{{ $t('Marcar todos') }}</button>
+            <span class="text-stone-500">{{ g.tier === 'clear' && !g.rows.some(e => e.kind === 'camid') ? $t('Revisa las preselecciones.') : tierHint(g.tier) }}</span>
+            <span v-if="open && g.rows.some(e => e.kind !== 'camid' && e.fix && undecided(e))" class="ml-auto flex gap-2">
+              <button type="button" class="text-emerald-800 hover:underline" @click="tickAll(g.tier, true)">{{ g.rows.some(e => e.kind === 'camid') ? $t('Seleccionar salvo CAM ID') : $t('Seleccionar todos') }}</button>
               <button type="button" class="text-emerald-800 hover:underline" @click="tickAll(g.tier, false)">{{ $t('Ninguno') }}</button>
             </span>
           </div>
@@ -340,6 +394,7 @@ const problems = computed(() => [...(card.value.result?.skipped ?? []), ...(card
                 }}
               </p>
               <p v-if="e.problem && undecided(e)" class="mt-1 text-xs text-red-800">{{ $t('No se hizo en Drive: {why}', { why: e.problem }) }}</p>
+              <p v-if="e.kind === 'camid' && can(e) && e.fix" class="mt-1 text-xs text-amber-900">{{ $t('Comprueba el sobre antes de marcar este cambio de nombre.') }}</p>
               <!-- A turn: a quarter more either way, when the one proposed is not right. -->
               <p v-if="e.kind === 'turn' && can(e)" class="mt-1 flex items-center gap-1 text-xs text-stone-600" @click.stop>
                 {{ $t('Girar:') }}
@@ -435,10 +490,10 @@ const problems = computed(() => [...(card.value.result?.skipped ?? []), ...(card
         <template v-if="total">
           {{ [toDrive ? $tn(toDrive, '{n} en Drive (empieza al aplicar)', '{n} en Drive (empiezan al aplicar)') : '', toDatabase ? $tn(toDatabase, '{n} en la base de datos', '{n} en la base de datos') : '', wrong.size ? $tn(wrong.size, '{n} lectura mala', '{n} lecturas malas') : ''].filter(Boolean).join(' · ') }}
         </template>
-        <template v-else>{{ $t('Marca los cambios a hacer') }}</template>
+        <template v-else>{{ $t('Selecciona los cambios a hacer') }}</template>
       </span>
       <span class="hidden text-stone-500 lg:inline">
-        <kbd>↑</kbd><kbd>↓</kbd> {{ $t('caso') }} · <kbd>{{ $t('Espacio') }}</kbd> {{ $t('marcar') }} · <kbd>X</kbd> {{ $t('lectura mala') }} · <kbd>F</kbd> {{ $t('otra foto') }}
+        <kbd>↑</kbd><kbd>↓</kbd> {{ $t('caso') }} · <kbd>{{ $t('Espacio') }}</kbd> {{ $t('seleccionar') }} · <kbd>X</kbd> {{ $t('lectura mala') }} · <kbd>F</kbd> {{ $t('otra foto') }}
       </span>
       <p v-if="error" role="alert" class="text-red-800">{{ error }}</p>
       <button type="button" class="btn-primary ml-auto bg-fill-emerald hover:bg-fill-emerald-strong" :disabled="!total || busy" data-apply-curation @click="apply">
@@ -455,7 +510,7 @@ const problems = computed(() => [...(card.value.result?.skipped ?? []), ...(card
 }
 .curation-body {
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 16rem minmax(0, 1fr);
+  grid-template-rows: min(16rem, 48%) minmax(0, 1fr);
 }
 .curation-body .viewer {
   order: -1;
@@ -463,6 +518,24 @@ const problems = computed(() => [...(card.value.result?.skipped ?? []), ...(card
 }
 .row {
   grid-template-columns: auto auto minmax(0, 1fr) auto;
+}
+@container (max-width: 520px) {
+  .tips { max-height: 5rem; }
+  .row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: .5rem;
+  }
+  .row > div:first-of-type {
+    grid-column: 2 / -1;
+    overflow-x: auto;
+  }
+  .row > div:nth-of-type(2) {
+    grid-column: 1 / -1;
+    overflow-wrap: anywhere;
+  }
+  .row > div:last-child {
+    grid-column: 1 / -1;
+  }
 }
 @container (min-width: 960px) {
   .curation-body {

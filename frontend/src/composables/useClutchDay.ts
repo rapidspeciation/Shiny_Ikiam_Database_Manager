@@ -159,7 +159,7 @@ export function useClutchDay() {
   // Someone's entries kept in the app came or went (or were written): the day's list has them.
   watch(
     () => live.items.filter(i => i.sheet === MODULE).map(i => `${i.id}:${i.status}:${i.updatedAt}`).join(),
-    () => void loadDay(),
+    () => { void loadDay(); void loadState() },
   )
   let timer: ReturnType<typeof setInterval> | undefined
   /** The tab is on screen (tabs stay alive in the background: no asking then). */

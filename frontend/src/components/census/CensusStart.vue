@@ -71,7 +71,7 @@ const choice = (on: boolean) =>
             @click="census.open(c.id)"
           >
             <span class="min-w-0 flex-1">
-              <span class="block truncate text-base font-semibold">{{ c.species }}</span>
+              <span class="block break-words text-base font-semibold">{{ c.species }}</span>
               <span class="block text-sm text-stone-600">
                 {{ dayOf(c.day) }} · {{ $t('empezó {who}', { who: c.createdByName }) }}
               </span>
@@ -153,7 +153,7 @@ const choice = (on: boolean) =>
           <button class="flex w-full items-center gap-3 px-3 py-2.5 text-left active:bg-stone-50" @click="census.open(c.id)">
             <span class="w-24 shrink-0 text-sm font-medium text-stone-700">{{ dayOf(c.day) }}</span>
             <span class="min-w-0 flex-1">
-              <span class="block truncate text-sm font-medium italic">{{ c.species }}</span>
+              <span class="block break-words text-sm font-medium italic">{{ c.species }}</span>
               <CensusCounts :census="c" class="text-xs" />
               <span class="block truncate text-xs text-stone-500">{{
                 [c.createdByName, ...c.people].filter((p, i, all) => all.indexOf(p) === i).join(', ')

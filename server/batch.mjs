@@ -1211,12 +1211,15 @@ class Plan {
       }
     if (!proposed.length) return;
     const owners = uniqueIdIndex(this.store);
-    const inBatch = new Map();
+    const inBatch = new Set();
     for (const p of proposed) {
       const scope = TUBE_FIELD.test(p.field) ? 'tube' : `${p.target.sheet}:${p.field}`;
       const key = `${scope}\u0000${p.value}`;
       const ownId = p.target.record?.id || p.target.recordId;
-      const holders = (owners.get(key) || []).filter(h => h.id !== ownId && !(scope === 'tube' && this.isTwin(p.target, h)));
+      // A tube belongs to a particular slot, even on the same specimen.
+      const holders = (owners.get(key) || []).filter(
+        h => (h.id !== ownId || h.field !== p.field) && !(scope === 'tube' && this.isTwin(p.target, h)),
+      );
       // A value being moved away from its current holder in this same batch is free.
       const stillHeld = holders.filter(
         h =>
@@ -1243,12 +1246,12 @@ class Plan {
             value: p.value,
           },
         );
-      if (inBatch.has(key) && inBatch.get(key) !== ownId)
+      if (inBatch.has(key))
         this.conflict(p.target, 'DUPLICATE_ID', msg('{value} está dos veces en este guardado', { value: p.value }), {
           field: p.field,
           value: p.value,
         });
-      inBatch.set(key, ownId);
+      inBatch.add(key);
     }
   }
 

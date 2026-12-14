@@ -19,7 +19,7 @@ const RowsTable = defineAsyncComponent(() => import('./RowsTable.vue'))
  * A table of rows the assistant shows (show_rows) read from notebook photos
  * comes the same way, still only to read.
  */
-const props = defineProps<{ proposal: Proposal; busy?: boolean; photo: number }>()
+const props = defineProps<{ proposal: Proposal; busy?: boolean; failed?: string; photo: number }>()
 const emit = defineEmits<{
   close: []
   'update:photo': [n: number]
@@ -135,6 +135,7 @@ onBeforeUnmount(() => {
           v-else
           :proposal="proposal"
           :busy="busy"
+          :failed="failed"
           reviewing
           @apply="(indexes, at, doubtful, sheets) => emit('apply', indexes, at, doubtful, sheets)"
           @discard="emit('discard')"

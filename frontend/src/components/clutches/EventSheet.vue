@@ -206,7 +206,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           <div v-if="losing" class="rounded-lg border border-red-200 bg-red-50/40 p-2.5" role="group" :aria-label="$t('De este número')">
             <template v-if="!lossKind">
               <p class="text-sm font-medium">{{ $t('¿Qué pasó?') }} <span class="text-xs font-normal text-stone-500">{{ $t('primero la causa, luego cuántas') }}</span></p>
-              <div class="mt-1.5 grid grid-cols-3 gap-1.5">
+              <div class="mt-1.5 grid grid-cols-1 gap-1.5 sm:grid-cols-3">
                 <button v-for="k in (['died', 'disappeared', 'preserved'] as const)" :key="k" type="button" class="btn h-12 justify-center px-1" :class="k === 'preserved' ? 'border-sky-500 text-sky-900' : 'border-red-300 text-red-800'" @click="pick(k)">
                   {{ lossWord(k) }}
                 </button>

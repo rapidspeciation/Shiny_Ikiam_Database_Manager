@@ -126,7 +126,7 @@ export function modelText(a: SexAnswer): string {
   // never «100 %»: a model's call is not a certainty
   const p = (a.model.p ?? 0) >= 0.995 ? '>99' : String(Math.round((a.model.p ?? 0) * 100))
   if (a.model.unreliable) return t('{sign} {p} % · no fiable en esta especie', { sign: sexSign(a.model.sex), p })
-  return a.model.supported ? t('{sign} {p} % · Supported', { sign: sexSign(a.model.sex), p }) : t('{sign} {p} % · inseguro', { sign: sexSign(a.model.sex), p })
+  return a.model.supported ? t('{sign} {p} % · respaldado', { sign: sexSign(a.model.sex), p }) : t('{sign} {p} % · inseguro', { sign: sexSign(a.model.sex), p })
 }
 export function envelopeText(a: SexAnswer): string {
   if (!a.envelope) return t('sin signo')
@@ -174,27 +174,27 @@ export function flagText(a: SexAnswer): string {
   switch (a.flag) {
     case 'disagree':
       return r.has('envelope_agrees_with_model')
-        ? t('El modelo (Supported) y el sobre dicen {m}, la base dice {db}: probablemente la base está mal.', { m, db })
+        ? t('El modelo (alta confianza) y el sobre dicen {m}, la base dice {db}: probablemente la base está mal.', { m, db })
         : r.has('envelope_agrees_with_database')
-          ? t('El modelo (Supported) dice {m}, la base y el sobre dicen {db}: mira las alas.', { m, db })
-          : t('El modelo (Supported) dice {m}, la base dice {db}: mira las alas o el sobre.', { m, db })
+          ? t('El modelo (alta confianza) dice {m}, la base y el sobre dicen {db}: mira las alas.', { m, db })
+          : t('El modelo (alta confianza) dice {m}, la base dice {db}: mira las alas o el sobre.', { m, db })
     case 'check':
       if (r.has('database_rows_differ')) return t('Las filas de la base no tienen el mismo sexo.')
       if (r.has('envelope_vs_model_and_database'))
-        return t('El sobre dice {e}; el modelo (Supported) y la base dicen {db}. Mira el sobre: o está mal escrito, o el lector inventó el signo.', {
+        return t('El sobre dice {e}; el modelo (alta confianza) y la base dicen {db}. Mira el sobre: o está mal escrito, o el lector inventó el signo.', {
           e: sexSign(a.envelope?.sex),
           db,
         })
       if (r.has('envelope_vs_database')) return t('El sobre dice {e}, la base dice {db}; el modelo no está seguro. El lector a veces inventa ♂/♀: mira el sobre.', { e: sexSign(a.envelope?.sex), db })
-      if (r.has('model_vs_envelope')) return t('La base no tiene sexo; el modelo (Supported) dice {m} y el sobre {e}.', { m, e: sexSign(a.envelope?.sex) })
+      if (r.has('model_vs_envelope')) return t('La base no tiene sexo; el modelo (alta confianza) dice {m} y el sobre {e}.', { m, e: sexSign(a.envelope?.sex) })
       return r.has('only_envelope')
         ? t('La base no tiene sexo; el sobre dice {e} (el modelo no está seguro).', { e: sexSign(a.suggest) })
-        : t('La base no tiene sexo; el modelo (Supported) dice {m}.', { m: sexSign(a.suggest) })
+        : t('La base no tiene sexo; el modelo (alta confianza) dice {m}.', { m: sexSign(a.suggest) })
     case 'agree':
-      return t('El modelo (Supported) y la base coinciden.')
+      return t('El modelo (alta confianza) y la base coinciden.')
     case 'uncertain':
       if (r.has('model_unreliable_species')) return t('El modelo no es fiable para esta especie: no se marca como error.')
-      return a.model.sex ? t('El modelo no está seguro (no es una llamada Supported): no se marca como error.') : t('El modelo no pudo leer las alas de estas fotos.')
+      return a.model.sex ? t('El modelo no está seguro (predicción sin respaldo): no se marca como error.') : t('El modelo no pudo leer las alas de estas fotos.')
     default:
       return t('Nada que comparar.')
   }

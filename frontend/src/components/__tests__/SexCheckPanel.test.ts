@@ -118,7 +118,7 @@ describe('the sex check of the Fotos tab', () => {
     // Only the one to look at is listed; the agreement is counted.
     const rows = [...host.querySelectorAll('[data-sex-flag]')]
     expect(rows.map(r => r.getAttribute('data-cam'))).toEqual(['CAM077001'])
-    expect(rows[0].textContent).toContain(t('El modelo (Supported) y el sobre dicen {m}, la base dice {db}: probablemente la base está mal.', { m: '♂', db: '♀' }))
+    expect(rows[0].textContent).toContain(t('El modelo (alta confianza) y el sobre dicen {m}, la base dice {db}: probablemente la base está mal.', { m: '♂', db: '♀' }))
     expect(host.querySelector('[data-sex-count="disagree"]')?.textContent).toBe(t('{n} no coinciden', { n: 1 }))
     expect(host.textContent).toContain(t('{n} coinciden', { n: 1 }))
     expect(host.querySelector('[data-sex-run]')?.textContent).toContain(t('Comprobar de nuevo'))
@@ -153,7 +153,7 @@ describe('the sex check of the Fotos tab', () => {
       t('El sobre dice {read} ({db}): ¿fotos con el CAM equivocado?', { read: 'CAM073451', db: t('en la base: {species} {sign}', { species: 'Mechanitis lysimnia', sign: '♀' }) }),
     )
     expect(rows[1].textContent).toContain(
-      t('El sobre dice {e}; el modelo (Supported) y la base dicen {db}. Mira el sobre: o está mal escrito, o el lector inventó el signo.', { e: '♀', db: '♂' }),
+      t('El sobre dice {e}; el modelo (alta confianza) y la base dicen {db}. Mira el sobre: o está mal escrito, o el lector inventó el signo.', { e: '♀', db: '♂' }),
     )
     expect(host.querySelector('[data-sex-count="cam"]')?.textContent).toBe(t('{n} con otro CAM en el sobre', { n: 1 }))
     expect(host.querySelector('[data-sex-count="check"]')?.textContent).toBe(t('{n} a revisar', { n: 1 }))
@@ -193,7 +193,7 @@ describe('the sex check of the Fotos tab', () => {
     const { flagText, modelText } = await import('../../lib/sexCheck')
     const a = answer('CAM077009', 'uncertain', { reasons: ['model_not_supported'], model: { sex: 'female', p: 0.78, supported: false, status: 'below_confidence' } }) as never
     expect(modelText(a)).toBe(t('{sign} {p} % · inseguro', { sign: '♀', p: 78 }))
-    expect(flagText(a)).toBe(t('El modelo no está seguro (no es una llamada Supported): no se marca como error.'))
+    expect(flagText(a)).toBe(t('El modelo no está seguro (predicción sin respaldo): no se marca como error.'))
   })
 
   it('says a species the model is not trusted on as such', async () => {

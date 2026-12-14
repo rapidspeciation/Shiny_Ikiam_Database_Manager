@@ -1,7 +1,11 @@
 // Keeps the app usable without coverage in the field: the app files and the
 // last copy of each sheet are served from cache when the network is down.
 // Edits are never queued here; they stay in the page's pending changes until saved.
-const CACHE = 'ithomiini-v6'
+const CACHE = 'ithomiini-files-__BUILD__'
+const DATA = 'ithomiini-data-v1'
+// Vite injects the hashed scripts and styles, including lazy tabs.
+const CORE = [/*__CORE_ASSETS__*/]
+const ASSETS = [/*__TAB_ASSETS__*/]
 // What was shared to the installed app (a GPX file or a Wikiloc link), kept
 // until the Importar screen picks it up.
 const INBOX = 'ithomiini-share'
@@ -10,10 +14,17 @@ const INBOX = 'ithomiini-share'
 // for the field (iNaturalist's, /api/identify/ref-photo). Kept on sign-out and across app versions: nothing personal,
 // up to 700 MB to download.
 const OFFLINE_ID = 'ithomiini-prueba-offline'
-const READS = /\/api\/(auth\/session|bootstrap|table|ids|monitoring\/tracks|clutches\/(state|day))(\?|$)/
+const READS = /\/api\/(auth\/session|bootstrap|table|specimens|ids|monitoring\/tracks|clutches\/(state|day))(\?|$)/
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['./', './index.html', './theme-boot.js'])))
+  event.waitUntil(caches.open(CACHE).then(async cache => {
+    // An update must be runnable before it replaces the previous working cache.
+    await cache.addAll(['./', './index.html', './theme-boot.js', ...CORE])
+    // An interrupted tab download must not throw away the shell or the other tabs.
+    const files = ['./identificar/', ...ASSETS.filter(path => !CORE.includes(path))]
+    const results = await Promise.allSettled(files.map(path => cache.add(path)))
+    await Promise.allSettled(files.filter((_, i) => results[i].status === 'rejected').map(path => cache.add(path)))
+  }))
   self.skipWaiting()
 })
 
@@ -21,7 +32,7 @@ self.addEventListener('activate', event => {
   event.waitUntil(
     caches
       .keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== INBOX && k !== OFFLINE_ID).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => k.startsWith('ithomiini-') && k !== DATA && k !== CACHE && k !== INBOX && k !== OFFLINE_ID).map(k => caches.delete(k))))
       .then(() => self.clients.claim()),
   )
 })
@@ -32,29 +43,36 @@ self.addEventListener('message', event => {
   if (event.data === 'clear')
     event.waitUntil(
       Promise.all([
-        caches.delete(CACHE),
+        caches.delete(DATA),
         caches.delete(INBOX),
         caches.open(OFFLINE_ID).then(c => c.delete(new URL('prueba-offline/models/frozen-stock.json', self.registration.scope).href)),
       ]),
     )
 })
 
-async function networkFirst(request) {
-  const cache = await caches.open(CACHE)
+async function networkFirst(request, name = CACHE) {
+  const cache = await caches.open(name)
   try {
     const response = await fetch(request)
-    if (response.ok) cache.put(request, response.clone())
+    // The current shell must keep pointing at this worker’s hashed scripts until the next install succeeds.
+    if (response.ok && (name === DATA || request.mode !== 'navigate')) cache.put(request, response.clone())
     return response
   } catch {
     const cached = await cache.match(request)
     if (cached) return cached
+    if (request.mode === 'navigate' && name === CACHE) {
+      const shell =
+        (await cache.match(new URL('./', self.registration.scope).href)) ||
+        (await cache.match(new URL('./index.html', self.registration.scope).href))
+      if (shell) return shell
+    }
     throw new Error('offline')
   }
 }
 
 async function cacheFirst(request) {
   const cache = await caches.open(CACHE)
-  // The offline test page keeps its own scripts in its cache (the app's is emptied on sign-out).
+  // The offline test page keeps its own scripts in its cache.
   const cached = (await cache.match(request)) || (await (await caches.open(OFFLINE_ID)).match(request))
   if (cached) return cached
   const response = await fetch(request)
@@ -79,7 +97,7 @@ async function receiveShare(request) {
   }
   const inbox = await caches.open(INBOX)
   await inbox.put('./shared', new Response(JSON.stringify(shared), { headers: { 'content-type': 'application/json' } }))
-  return Response.redirect('./#/monitoreo?vista=importar&compartido=1', 303)
+  return Response.redirect(new URL('monitoreo?vista=importar&compartido=1', self.registration.scope).href, 303)
 }
 
 /** The offline test page: its runtime (ort/; onnxruntime-web pinned, a new version needs OFFLINE_ID renamed) from the cache first, the rest from the network first. */
@@ -98,6 +116,8 @@ async function offlineId(request, url) {
   } catch {
     const cached = await cache.match(request, { ignoreSearch: request.mode === 'navigate' })
     if (cached) return cached
+    const page = await (await caches.open(CACHE)).match(request, { ignoreSearch: true })
+    if (page) return page
     throw new Error('offline')
   }
 }
@@ -131,9 +151,12 @@ self.addEventListener('fetch', event => {
     event.respondWith(refPhoto(request))
     return
   }
-  if (READS.test(url.pathname + url.search)) event.respondWith(networkFirst(request))
+  const inScope = url.href.startsWith(self.registration.scope)
+  const rel = inScope ? url.href.slice(self.registration.scope.length) : ''
+  if (READS.test(url.pathname + url.search)) event.respondWith(networkFirst(request, DATA))
   // Assets, fonts and monitoring photos never change once published.
   else if (/\/assets\/|\/fonts\/|\/api\/monitoring\/photos\//.test(url.pathname)) event.respondWith(cacheFirst(request))
-  // The page and its light-or-dark boot script (it runs before the styles, so offline needs it too).
-  else if (request.mode === 'navigate' || url.pathname.endsWith('/theme-boot.js')) event.respondWith(networkFirst(request))
+  // The page (any clean SPA route under the app's scope) and its light-or-dark boot script (it runs before the styles, so offline needs it too).
+  else if (url.pathname.endsWith('/theme-boot.js') || (request.mode === 'navigate' && inScope && !rel.startsWith('api/') && !rel.startsWith('rename-app/')))
+    event.respondWith(networkFirst(request))
 })

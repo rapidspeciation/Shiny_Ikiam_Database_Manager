@@ -239,7 +239,10 @@ describe('search', () => {
   const index = buildIndex(rows)
   const alive = (e: (typeof index)[number]) => lifeOf(f => e.row.values[f] ?? null).state === 'alive'
   const ids = (q: string, skip: string[] = []) => suggest(index, q, { alive, skip: new Set(skip) }).map(s => s.entry.id)
-  it('indexes each ID once (the first row of a repeated one), without empty IDs', () => {
+  it('prefers a living butterfly even when an earlier dead one has the same ID', () => {
+    expect(buildIndex([rows[7], rows[1]])[0].row).toBe(rows[1])
+  })
+  it('indexes each ID once, without empty IDs', () => {
     expect(index.map(e => e.id)).toEqual(['B9', 'B9D', 'B1D', 'B1E', 'AB9', 'O0D'])
   })
   it('puts living butterflies first: B9 (dead in 2022) after B9D', () => {

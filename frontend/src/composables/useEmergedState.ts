@@ -4,6 +4,7 @@ import { todayIso } from '../lib/dates'
 import { YOUNG_BATCH, type Draft, type YoungBatch } from '../lib/emerged'
 import type { IdGap } from '../lib/idGaps'
 import { errorText, notify } from '../lib/notice'
+import { fieldScope } from '../lib/fieldDraft'
 import { persistentRef } from '../lib/persist'
 import { useLive } from '../stores/live'
 import { usePending } from '../stores/pending'
@@ -51,7 +52,7 @@ function create(): EmergedState {
   const rowOf = ref(new Map<string, number>())
   const idsLoaded = ref(false)
   const gaps = ref<IdGap[]>([])
-  const drafts = persistentRef<Draft[]>('emerged:drafts', [], { lasting: true })
+  const drafts = persistentRef<Draft[]>('emerged:drafts' + fieldScope(), [], { lasting: true })
   let asking: Promise<void> | null = null
   async function loadFreeIds() {
     if (asking) return asking
@@ -99,13 +100,13 @@ function create(): EmergedState {
   void loadFreeIds()
   return {
     // The same keys the table used before (the clutch and day survive the update).
-    date: persistentRef('emerged:date', todayIso()),
-    clutch: persistentRef('emerged:clutch', ''),
+    date: persistentRef('emerged:date' + fieldScope(), todayIso()),
+    clutch: persistentRef('emerged:clutch' + fieldScope(), ''),
     drafts,
-    skipStock: persistentRef<string[]>('emerged:skip-stock', []),
-    medium: persistentRef('emerged:medium', 'Flash frozen', { lasting: true }),
+    skipStock: persistentRef<string[]>('emerged:skip-stock' + fieldScope(), []),
+    medium: persistentRef('emerged:medium' + fieldScope(), 'Flash frozen', { lasting: true }),
     young: youngBatch(),
-    selected: persistentRef<string[]>('emerged:selected', []),
+    selected: persistentRef<string[]>('emerged:selected' + fieldScope(), []),
     freeIds,
     inOrder,
     rowOf,
@@ -117,14 +118,19 @@ function create(): EmergedState {
 
 /** The batch kept in this browser, with any field added since filled from the defaults. */
 function youngBatch() {
-  const batch = persistentRef<YoungBatch>('emerged:young', { ...YOUNG_BATCH }, { lasting: true })
+  const batch = persistentRef<YoungBatch>('emerged:young' + fieldScope(), { ...YOUNG_BATCH }, { lasting: true })
   batch.value = { ...YOUNG_BATCH, ...batch.value }
   return batch
 }
 
+let owner = ''
 let shared: EmergedState | null = null
 /** The one state both Emergidos modes read and write. */
 export function useEmergedState(): EmergedState {
+  if (owner !== fieldScope()) {
+    owner = fieldScope()
+    shared = null
+  }
   return (shared ??= create())
 }
 

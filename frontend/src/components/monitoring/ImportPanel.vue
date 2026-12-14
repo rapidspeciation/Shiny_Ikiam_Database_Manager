@@ -629,7 +629,7 @@ function samplingDay(): NonNullable<typeof dayNote.value> {
     Start_time: start,
     End_time: end,
     Collectors_initials: initials.value,
-  })
+  }, { manual: true })
   return { key: 'SamplingDay_data: fila nueva' }
 }
 
@@ -849,7 +849,7 @@ function duplicateRow() {
   for (const field of ['CAM_ID', 'Tube_1_id']) if (String(values[field] ?? '').trim() !== 'NA') delete values[field]
   if (typeof values.Butterfly_weight === 'number') delete values.Butterfly_weight
   for (const [k, v] of Object.entries(values)) if (v === null || v === '' || v === undefined) delete values[k]
-  pending.addCreate(MODULE, 'copia', values)
+  pending.addCreate(MODULE, 'copia', values, { manual: true })
   pending.touch()
   notify(t('Fila copiada (arriba): escribe la hora y la marca, o el CAM y el tubo'), 'success', 3000)
 }
@@ -862,10 +862,10 @@ const dayLabel = (iso: string) => formatSerial(isoToSerial(iso))
 
 <template>
   <div class="flex h-full flex-col">
-    <div class="toolbar">
+    <div v-if="!walkOpen" class="toolbar">
       <label class="btn-primary cursor-pointer" :class="{ 'pointer-events-none opacity-50': !session.canEdit }">
         <FileUp :size="15" /> {{ $t('Elegir GPX de Wikiloc') }}
-        <input type="file" accept=".gpx,application/gpx+xml,application/xml,text/xml" class="sr-only" @change="choose" />
+        <input type="file" :disabled="!session.canEdit" accept=".gpx,application/gpx+xml,application/xml,text/xml" class="sr-only" @change="choose" />
       </label>
       <!-- Date and collector matter only while a GPX is being reviewed. -->
       <template v-if="file">
@@ -905,9 +905,9 @@ const dayLabel = (iso: string) => formatSerial(isoToSerial(iso))
       </template>
     </div>
 
-    <WikilocBar ref="bar" @reopened="showWaiting = true" />
+    <WikilocBar v-show="!walkOpen" ref="bar" @reopened="showWaiting = true" />
 
-    <div v-if="walks.length || tracks.length" class="border-b border-stone-200 bg-brand-50 px-3 py-1.5 text-sm sm:px-4">
+    <div v-if="!walkOpen && (walks.length || tracks.length)" class="border-b border-stone-200 bg-brand-50 px-3 py-1.5 text-sm sm:px-4">
       <div class="flex flex-wrap items-center gap-2">
         <button
           v-if="walks.length"
@@ -1218,6 +1218,7 @@ const dayLabel = (iso: string) => formatSerial(isoToSerial(iso))
       </div>
     </section>
 
+    <p v-if="!walkOpen && dayNote" class="px-3 py-1 text-xs text-amber-900">{{ $t('Las filas son borradores. El recorrido del mapa se guarda aparte.') }}</p>
     <div v-if="!walkOpen" class="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1 text-xs text-stone-600 sm:px-4">
       <template v-if="monitoringCreates.length">
         <span>{{ $t('{n} filas nuevas (verde), las sin especie primero', { n: monitoringCreates.length }) }}</span>

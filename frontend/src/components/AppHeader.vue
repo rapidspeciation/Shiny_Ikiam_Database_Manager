@@ -58,6 +58,7 @@ const waiting = computed(() => {
 const shown = computed(() =>
   session.user
     ? tabs
+        .filter(t => !t.research || (session.settings?.research && session.isReviewer))
         .filter(t => !('editors' in t && t.editors) || session.canEdit)
         // Censo keeps its disappearances in the app: shown only where those tabs save there.
         .filter(t => !('staged' in t && t.staged) || session.settings?.stagedSaving !== false)
@@ -366,7 +367,8 @@ async function logout() {
             :title="session.user?.displayName"
             @click="toggleMenu"
           >
-            <span class="truncate">{{ session.user?.displayName }}</span> <ChevronDown :size="14" class="shrink-0" />
+            <span class="max-w-16 truncate sm:hidden">{{ session.user?.displayName?.split(/\s+/)[0] }}</span>
+            <span class="hidden truncate sm:block">{{ session.user?.displayName }}</span> <ChevronDown :size="14" class="shrink-0" />
           </button>
           <div
             v-if="menu"
@@ -377,7 +379,11 @@ async function logout() {
             :style="menuX === null ? undefined : { left: `${menuX}px` }"
             @click="menu = false"
           >
-            <p class="px-3 py-1 text-xs text-fg-subtle">{{ session.user?.username }} · {{ session.user?.role }}</p>
+            <p class="px-3 py-1 text-xs text-fg-subtle">{{ session.user?.username }} · {{ session.canEdit ? session.user?.role : $t('Solo lectura') }}</p>
+            <label v-if="session.canEdit" class="flex min-h-11 items-center gap-2 px-3" @click.stop>
+              <input type="checkbox" :checked="pending.autoSave" @change="pending.setAutoSave(($event.target as HTMLInputElement).checked)" />
+              {{ $t('Guardar automáticamente') }}
+            </label>
             <a
               v-if="session.settings?.sheetUrl"
               :href="session.settings.sheetUrl"

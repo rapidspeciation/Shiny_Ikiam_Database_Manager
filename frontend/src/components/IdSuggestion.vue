@@ -43,7 +43,7 @@ const line = computed(() => {
 </script>
 
 <template>
-  <span class="flex min-w-0 flex-1 items-center gap-3">
+  <span class="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
     <span
       class="w-16 shrink-0 text-lg font-semibold"
       :class="greyed ? 'text-stone-400' : 'text-stone-900'"
@@ -54,15 +54,15 @@ const line = computed(() => {
         ><template v-else>{{ x.c }}</template></template
       >
     </span>
-    <span class="min-w-0 flex-1" :class="greyed ? 'opacity-55' : ''">
-      <span class="block truncate text-sm">
+    <span class="col-span-2 row-start-2 min-w-0 sm:col-span-1 sm:col-start-2 sm:row-start-1" :class="greyed ? 'opacity-55' : ''">
+      <span class="block text-sm whitespace-normal [overflow-wrap:anywhere]">
         {{ facts.species || '—' }}
-        <span v-if="facts.wild" class="ml-1 rounded bg-stone-100 px-1 text-xs text-stone-600">Wild-caught</span>
+        <span v-if="facts.wild" class="ml-1 rounded bg-stone-100 px-1 text-xs text-stone-600">{{ $t('Capturada en campo') }}</span>
       </span>
-      <span class="flex items-center gap-1.5 truncate text-xs text-stone-500"><SexBadge :sex="facts.sex" />{{ line }}</span>
-      <span v-if="via" class="block truncate text-xs text-brand-700">{{ via }}</span>
-      <span v-if="tag" class="block truncate text-xs font-semibold text-brand-800">{{ tag }}</span>
+      <span class="flex items-center gap-1.5 whitespace-normal [overflow-wrap:anywhere] text-xs text-stone-500"><SexBadge :sex="facts.sex" />{{ line }}</span>
+      <span v-if="via" class="block whitespace-normal [overflow-wrap:anywhere] text-xs text-brand-700">{{ via }}</span>
+      <span v-if="tag" class="block whitespace-normal [overflow-wrap:anywhere] text-xs font-semibold text-brand-800">{{ tag }}</span>
     </span>
-    <LifeBadge :facts="facts" />
+    <LifeBadge class="justify-self-end" :facts="facts" />
   </span>
 </template>

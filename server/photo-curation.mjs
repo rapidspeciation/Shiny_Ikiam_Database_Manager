@@ -5,7 +5,7 @@
 //   independent sources agree against one (the fix is proposed for review), `reason` when the
 //   text evidence needs weighing, `look` when only the photo settles it;
 // - where it is (the photos' folder, the year the butterfly was collected or brought in), for sections;
-// - a card of them (show_photo_fixes, kind photo_curation): the sure ones come ticked; the person ticks
+// - a card of them (show_photo_fixes, kind photo_curation): sure cases except CAM ID changes come ticked; the person ticks
 //   or unticks each fix, or marks a reading wrong (the database keeps its value). «Aplicar» writes the
 //   database fixes (Historial), records each verdict (a wrong reading is not raised again and teaches the
 //   models, as Revisión's do) and starts the Drive renames and turns as a plan of organize_photos, whose
@@ -347,7 +347,7 @@ export function curationSummary(store, filters = {}) {
     years: [...tally(entries, e => e.year)].sort((a, b) => String(b[0]).localeCompare(String(a[0]))).map(([name, t]) => ({ name, ...t })),
     settledBefore: settled.length,
     tiersMean:
-      'clear: independent sources agree against one, the fix comes ticked; reason: the text evidence needs weighing (photo_facts with cams); look: only the photo settles it (photo_files_look view envelope or both).',
+      'clear: independent sources agree against one, the fix comes ticked except CAM ID changes; reason: the text evidence needs weighing (photo_facts with cams); look: only the photo settles it (photo_files_look view envelope or both).',
     next: 'Tell the person this summary and ask where to start. Then show_photo_fixes with a section (a tier, a kind, a folder or a year): its card, not this chat, is where they decide.',
   };
 }
@@ -377,9 +377,9 @@ export const CURATION_TOOLS = [
     function: {
       name: 'show_photo_fixes',
       description: [
-        "Put a section of the photo archive's disagreements with the database on a card beside the chat, for the person to decide each fix beside its photos. Its rows are not returned here: the card shows each butterfly's photos, envelope and the ID line read, the evidence for and against the fix, and the fix; the `clear` ones come ticked.",
+        "Put a section of the photo archive's disagreements with the database on a card beside the chat, for the person to decide each fix beside its photos. Its rows are not returned here: the card shows each butterfly's photos, envelope and the ID line read, the evidence for and against the fix, and the fix; the `clear` ones come ticked except CAM ID changes.",
         '- A section: `tier`, `kind`, `folder`, `year`, `q` as in photo_facts (summary first), up to `limit` (default 60, at most 150), the surest first.',
-        '- `items` instead: chosen entries, after weighing them (photo_facts with cams, a look at the photos): {cam, kind, value (the right species or sex; for camid the CAM the photos belong to), note (why, one line), check (true: it comes ticked)}. kind: species, sex, gallery, aisex, camid, side, turn (wings: both).',
+        '- `items` instead: chosen entries, after weighing them (photo_facts with cams, a look at the photos): {cam, kind, value (the right species or sex; for camid the CAM the photos belong to), note (why, one line), check (true: it comes ticked except CAM ID changes)}. kind: species, sex, gallery, aisex, camid, side, turn (wings: both).',
         "- The person's «Aplicar» on the card writes the database fixes ticked (Historial, undoable), records each verdict (a rejected one is not raised again) and starts the Drive renames and turns as a plan of organize_photos on a card of its own.",
       ].join('\n'),
       parameters: {
@@ -442,8 +442,8 @@ function cardEntry(store, data, index, e, extra = {}) {
     records,
     photos: files.length || context.photos?.envelope ? { files: files.map(([id, f]) => filled({ id, name: f.name, wings: f.wings })), envelope: context.photos?.envelope } : undefined,
     idLines: camid,
-    // The surest come ticked; the AI's choices as it marked them.
-    checked: extra.check ?? e.tier === 'clear',
+    // A person always selects CAM ID changes individually.
+    checked: e.kind !== 'camid' && (extra.check ?? e.tier === 'clear'),
     note: extra.note,
   });
 }

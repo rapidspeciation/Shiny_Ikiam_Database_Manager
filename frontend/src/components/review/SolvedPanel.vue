@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowRight, ChevronLeft, ChevronRight, History, RefreshCw, Search } from 'lucide-vue-next'
 import { api } from '../../lib/api'
+import { appHref } from '../../lib/appRoot'
 import { errorText, notify } from '../../lib/notice'
 import { cellText, stamp, tablesLink, type SolvedItem, type SolvedPage } from '../../lib/review'
 import { t, tx } from '../../lib/i18n'
@@ -143,7 +144,7 @@ const counts = computed(() => page.value?.open ?? {})
               v-if="item.sheet && item.row && !item.solved.rowGone"
               :href="tablesLink(item.sheet, item.label ?? '')"
               class="hit-target text-brand-700 hover:underline"
-              :title="$t('Abrir la fila en Tablas')"
+              :title="$t('Abrir la fila en Buscador')"
               >{{ $t('{sheet} fila {row}', { sheet: item.sheet, row: item.row }) }}</a
             >
             <span v-else-if="item.sheet" class="text-stone-500">{{ item.sheet }}</span>
@@ -167,7 +168,7 @@ const counts = computed(() => page.value?.open ?? {})
             <span v-else-if="item.field">{{ $t('ahora: {value}', { value: String(cellText(item.solved.now)) }) }}</span>
             <a
               v-if="item.solved.actionId"
-              :href="`#/historial?accion=${encodeURIComponent(item.solved.actionId)}`"
+              :href="appHref(`/historial?accion=${encodeURIComponent(item.solved.actionId)}`)"
               class="inline-flex items-center gap-0.5 text-brand-700 hover:underline"
               ><History :size="12" /> {{ $t('ver en Historial') }}</a
             >

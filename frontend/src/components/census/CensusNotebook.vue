@@ -47,7 +47,7 @@ const only = persistentRef('census:notebook-only', true, { lasting: true })
 const span = persistentRef<'1' | '3' | '6' | 'all'>('census:notebook-span', '3', { lasting: true })
 const serial = computed(() => isoToSerial(day.value))
 const since = computed(() => {
-  if (span.value === 'all') return ''
+  if (span.value === 'all' || serialFromIso(day.value) === null) return ''
   const d = new Date(`${day.value}T00:00:00Z`)
   d.setUTCMonth(d.getUTCMonth() - Number(span.value))
   return d.toISOString().slice(0, 10)

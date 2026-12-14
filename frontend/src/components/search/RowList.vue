@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { specimen } from '../../lib/specimens'
 import { ChevronRight } from 'lucide-vue-next'
 import { markParts, type RowListItem } from '../../lib/rowList'
 
@@ -25,6 +26,7 @@ withDefaults(
   { mark: '', current: null, left: 0, moreLabel: '', busy: false },
 )
 const emit = defineEmits<{ open: [id: string]; more: [] }>()
+const facts = (item: RowListItem) => specimen(item.id) ? item.facts.filter(f => !/^(male|female|macho|hembra|unknown)$/i.test(f)) : item.facts
 /** The searched text is in the species: its whole name shows (never cut where the match is). */
 const inSpecies = (item: RowListItem, mark: string) => !!mark.trim() && item.species.toLowerCase().includes(mark.trim().toLowerCase())
 </script>
@@ -52,14 +54,14 @@ const inSpecies = (item: RowListItem, mark: string) => !!mark.trim() && item.spe
             </span>
             <span v-if="item.isNew" class="row-new">{{ $t('nueva') }}</span>
             <span v-if="item.dirty" class="row-new">{{ $t('sin guardar') }}</span>
-            <span v-if="item.species" class="row-species" :class="{ 'is-whole': inSpecies(item, mark) }"
-              ><template v-for="(p, i) in markParts(item.species, mark)" :key="i"
+            <span v-if="item.species || specimen(item.id)" class="row-species is-whole"
+              ><template v-for="(p, i) in markParts(specimen(item.id) || item.species, mark)" :key="i"
                 ><mark v-if="p.hit">{{ p.text }}</mark
                 ><template v-else>{{ p.text }}</template></template
               ></span
             >
           </span>
-          <span v-if="item.facts.length" class="row-facts">{{ item.facts.join(' · ') }}</span>
+          <span v-if="facts(item).length" class="row-facts">{{ facts(item).join(' · ') }}</span>
           <span v-if="item.match" class="row-match" data-match>
             <span class="row-match-field">{{ item.match.field }}</span>
             <template v-for="(p, i) in markParts(item.match.text, mark)" :key="i"

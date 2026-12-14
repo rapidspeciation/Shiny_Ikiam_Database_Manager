@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import SpecimenLine from '../SpecimenLine.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
+import { appRoot } from '../../lib/appRoot'
 import {
   ClipboardList,
   ArrowRight,
@@ -154,7 +156,7 @@ function togglePick(id: string) {
 const pending = (changes: HistoryChange[]) => changes.filter(c => !c.undone).map(c => c.id)
 
 async function copyLink() {
-  const url = `${location.origin}${location.pathname}#/historial?grupo=${props.group.id}`
+  const url = new URL(`historial?grupo=${encodeURIComponent(props.group.id)}`, appRoot()).href
   try {
     await navigator.clipboard.writeText(url)
     notify(t('Enlace copiado'))
@@ -249,6 +251,7 @@ async function copyLink() {
         <div v-for="row in rows" :key="row.recordId" class="mt-2 overflow-hidden rounded border border-stone-200">
           <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 bg-stone-50 px-2 py-1 text-xs text-stone-600">
             <strong class="text-sm text-stone-900">{{ row.label }}</strong>
+          <SpecimenLine :id="row.recordId" :label="row.label" />
             <span>{{ $t('{sheet} fila {row}', { sheet: row.sheet, row: row.row }) }}</span>
             <span v-if="row.isNew" class="rounded bg-emerald-100 px-1.5 text-emerald-800">{{ $t('fila nueva') }}</span>
             <!-- The sheet around this row as it was just before this save, in the Buscador. -->

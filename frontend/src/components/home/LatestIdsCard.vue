@@ -11,8 +11,8 @@ import InsectaryIdsWarning from '../InsectaryIdsWarning.vue'
 defineProps<{ ids: Team['latestIds'] }>()
 defineEmits<{ extended: [] }>()
 const rows = (p: Team['latestIds']): { label: string; entry: BoardEntry | null; hint: string }[] => [
-  { label: t('CAMID insectario'), entry: p.insectaryCam, hint: t('Insectary_data (preservación o muerte)') },
-  { label: t('CAMID colecta'), entry: p.collectionCam, hint: 'Collection_data' },
+  { label: t('CAM ID insectario'), entry: p.insectaryCam, hint: t('Insectary_data (preservación o muerte)') },
+  { label: t('CAM ID colecta'), entry: p.collectionCam, hint: 'Collection_data' },
   { label: t('Marca de monitoreo'), entry: p.mark, hint: t('Marcadas y liberadas') },
 ]
 </script>

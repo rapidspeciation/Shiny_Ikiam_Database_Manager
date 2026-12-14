@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { defineAsyncComponent, onMounted, watch } from 'vue'
+import { defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
 import AppHeader from './components/AppHeader.vue'
 import GoogleBanner from './components/GoogleBanner.vue'
 import SaveBar from './components/SaveBar.vue'
 import LoginView from './views/LoginView.vue'
-import { accountPaths, openPaths } from './router'
+import { useKeyboard } from './composables/usePhone'
+import { accountPaths, openPaths, tabs } from './router'
 import { notice } from './lib/notice'
 import { t3Host } from './lib/t3Host'
 import { renameHost } from './lib/renameHost'
@@ -13,6 +14,7 @@ import { updateAvailable } from './lib/updates'
 import { useLive } from './stores/live'
 import { usePending } from './stores/pending'
 import { useSession } from './stores/session'
+import { loadSpecimens } from './lib/specimens'
 import { useTables } from './stores/tables'
 
 // Loaded with the Asistente tab, not before.
@@ -25,7 +27,14 @@ const pending = usePending()
 const tables = useTables()
 const live = useLive()
 
-onMounted(() => session.init())
+const { open: keyboard } = useKeyboard()
+watch(keyboard, open => document.body.classList.toggle('keyboard-open', open))
+const loadFailed = ref(false)
+async function start() {
+  loadFailed.value = false
+  try { await session.init() } catch { loadFailed.value = true }
+}
+onMounted(start)
 const reload = () => window.location.reload()
 watch(
   () => session.user?.username,
@@ -34,13 +43,16 @@ watch(
     if (name !== before) tables.$reset()
     // The last person's check and automatic save must not fire into this session (stores/pending.ts).
     if (name !== before) pending.stopTimers()
+    void loadSpecimens(false)
     if (!name) return live.stop()
+    void loadSpecimens(true)
     pending.restore()
     tables.follow()
     // The workbook's state, saves waiting for Google, everyone's Emergidos and Clutches entries (stores/live.ts).
     live.start()
   },
 )
+watch(() => pending.lastSaved, saved => { if (session.user && saved?.identity) void loadSpecimens(true) })
 // A change there may be one of this device's saves that waited for Google, now written (or refused).
 watch(
   () => live.ticks,
@@ -53,6 +65,9 @@ watch(
 <template>
   <!-- The invitation and password pages and the home page work without an account (the rest needs a login). -->
   <RouterView v-if="accountPaths.has(route.path)" />
+  <div v-else-if="loadFailed" class="grid h-full place-content-center gap-3">
+    {{ $t('Sin conexión con el servidor') }} <button class="btn" @click="start">{{ $t('Reintentar') }}</button>
+  </div>
   <div v-else-if="!session.ready" class="grid h-full place-items-center text-stone-500">{{ $t('Cargando…') }}</div>
   <LoginView v-else-if="!session.user && !openPaths.has(route.path)" />
   <div v-else class="flex h-full flex-col">
@@ -64,7 +79,8 @@ watch(
     <GoogleBanner v-if="session.user" />
     <!-- Tabs stay alive while another one is open: going back to Tablas does not rebuild a 13k-row grid. -->
     <main class="min-h-0 flex-1">
-      <RouterView v-slot="{ Component }">
+      <p v-if="tabs.some(tab => tab.path === route.path && ((tab.editors && !session.canEdit) || (tab.research && (!session.isReviewer || !session.settings?.research))))" class="p-4">{{ $t('Solo lectura') }}</p>
+      <RouterView v-else v-slot="{ Component }">
         <KeepAlive :exclude="['HomeView', 'UsersView', 'LoginView']">
           <component :is="Component" />
         </KeepAlive>
@@ -76,16 +92,17 @@ watch(
   <div
     v-if="updateAvailable"
     role="alert"
-    class="fixed top-2 left-1/2 z-50 flex max-w-[95vw] -translate-x-1/2 items-center gap-3 rounded-md bg-amber-100 px-4 py-2 text-sm text-amber-950 shadow-lg ring-1 ring-amber-300"
+    class="fixed top-0 inset-x-0 z-50 flex items-center gap-3 rounded-md bg-amber-100 px-4 py-2 text-sm text-amber-950 shadow-lg ring-1 ring-amber-300"
   >
-    <span>{{ $t('Hay una versión nueva de la app. Recarga la página (los cambios sin guardar se conservan).') }}</span>
+    <span>{{ $t('Hay una versión nueva. Guarda tus cambios antes de recargar.') }}</span>
+    <button class="btn" @click="updateAvailable = false">{{ $t('Cerrar') }}</button>
     <button class="btn-primary px-3 py-1" @click="reload">{{ $t('Recargar') }}</button>
   </div>
   <!-- Messages let touches through: on a phone they sit over the grid (and its handle). -->
   <div
     v-if="notice.text"
     role="status"
-    class="pointer-events-none fixed bottom-20 left-1/2 z-50 max-w-[90vw] -translate-x-1/2 rounded-md px-4 py-2 text-sm shadow-lg"
+    class="pointer-events-none fixed top-14 left-1/2 z-[1500] max-w-[90vw] -translate-x-1/2 rounded-md px-4 py-2 text-sm shadow-lg"
     :class="{
       'bg-inverse text-on-inverse': notice.kind === 'info',
       'bg-danger text-white': notice.kind === 'error',

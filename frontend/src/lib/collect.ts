@@ -116,23 +116,23 @@ export function misfit(column: Column, text: string): string | null {
   if (!v || NA.test(v)) return null
   if (column === 'cam')
     // "CAM079895", or CAM and tube together ("CAM079895 · FS90415305 (Flash frozen)").
-    return /CAM\d{4,}/i.test(v) ? null : t('no es un CAM_ID (CAM + número, p. ej. CAM079895)')
-  if (column === 'tube') return TUBE_ID.test(v) ? null : t('no es un Tube_1_id (2 letras y 7 a 9 cifras, p. ej. FS90415305)')
+    return /CAM\d{4,}/i.test(v) ? null : t('no es un CAM ID (CAM + número, p. ej. CAM079895)')
+  if (column === 'tube') return TUBE_ID.test(v) ? null : t('no es un ID de tubo (2 letras y 7 a 9 cifras, p. ej. FS90415305)')
   if (column === 'insectaryId')
-    return INSECTARY_ID.test(v) ? null : t('no es un Insectary_ID (p. ej. N9D); para CAM y tubo usa CAM_ID y Tube_1_id')
+    return INSECTARY_ID.test(v) ? null : t('no es un Insectary ID (p. ej. N9D); para CAM ID y tubo usa sus columnas (CAM_ID, Tube_1_id)')
   if (column === 'time') return /^\d{1,2}[:.h]?\d{2}$/.test(v) ? null : t('no es una hora (hh:mm)')
   if (column === 'weight') return parseWeight(v) !== null ? null : t('no es un peso en gramos (p. ej. 0.152)')
-  if (column === 'deadAlive') return /^(alive|dead|viva|muerta)$/i.test(v) ? null : t('no es Alive ni Dead')
-  if (column === 'sex') return parseSex(v) ? null : t('no es un Sex (female, male, female ?, male ?, NOT_COLLECTED)')
-  if (column === 'fate') return parseFate(v) ? null : t('no es un Release_Collect')
+  if (column === 'deadAlive') return /^(alive|dead|viva|muerta)$/i.test(v) ? null : t('debe ser viva o muerta (Alive / Dead)')
+  if (column === 'sex') return parseSex(v) ? null : t('no es un sexo válido (female, male, female ?, male ? o sin dato / NOT_COLLECTED)')
+  if (column === 'fate') return parseFate(v) ? null : t('no es un destino válido (Release_Collect)')
   return null
 }
 
 /** Why a column is not filled for a row (typing there says so). */
 export const notApplicable = (column: Column) =>
   column === 'insectaryId'
-    ? t('Insectary_ID es solo para Collected_Sent2Insectary: cambia primero Release_Collect')
-    : t('{column} es solo para Collected_Preserved: cambia primero Release_Collect', { column: HEADERS[column] })
+    ? t('Insectary ID es solo para mariposas enviadas al insectario: cambia primero el destino (Release_Collect)')
+    : t('{column} es solo para mariposas preservadas: cambia primero el destino (Release_Collect)', { column: HEADERS[column] })
 
 /** What a Colecta list will save, to read over before saving (a wrong day, sexes swapped). */
 export interface CollectSummary {

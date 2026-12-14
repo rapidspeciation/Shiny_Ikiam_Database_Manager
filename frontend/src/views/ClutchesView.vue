@@ -16,6 +16,7 @@ import { isoToSerial, todayIso } from '../lib/dates'
 import { notify } from '../lib/notice'
 import { persistentRef } from '../lib/persist'
 import { orderColumns } from '../lib/rows'
+import { useSession } from '../stores/session'
 import { usePending } from '../stores/pending'
 import { t } from '../lib/i18n'
 
@@ -28,6 +29,8 @@ import { t } from '../lib/i18n'
  */
 const MODULE = 'Insectary_stocks'
 const module = ref(MODULE)
+const session = useSession()
+const expanded = ref(false)
 const pending = usePending()
 // Everyone's Emergidos and Clutches entries kept in the app show on top of the sheet (lib/staged.ts).
 const { table, ready, options, creates, createFormulas, listColumn, marks } = useSheet(module, ref(true), { staged: true })
@@ -66,11 +69,12 @@ function addClutch() {
     'INSECTARY OR LABORATORY': form.value.place,
   }
   for (const field of createFormulas.value) delete values[field]
-  pending.addCreate(MODULE, clutch, values)
+  pending.addCreate(MODULE, clutch, values, { manual: true })
+  expanded.value = false
   pending.touch()
   number.value = ''
   form.value.eggs = null
-  notify(t('Clutch {clutch} añadido en la app (aún no en Google Sheets)', { clutch }))
+  notify(t('Clutch {clutch} sin guardar', { clutch }))
 }
 
 /** In progress: laid in the last 60 days and not yet emerged. */
@@ -119,7 +123,15 @@ const columns = computed(() =>
     :staged-marks="marks"
   />
   <div v-else class="flex h-full flex-col">
-    <form class="toolbar" @submit.prevent="addClutch">
+    <div class="flex shrink-0 items-center justify-between gap-2 border-b border-stone-200 bg-surface p-1">
+      <button v-if="session.canEdit" class="btn min-h-11 sm:hidden" :aria-expanded="expanded" @click="expanded = !expanded">
+        {{ expanded ? $t('Cerrar') : $t('Ver opciones') }}
+      </button>
+      <span v-else class="text-sm">{{ $t('Solo lectura') }}</span>
+      <EntryModeToggle v-model="mode" class="ml-auto" />
+    </div>
+    <div class="max-h-[45%] shrink-0 overflow-y-auto" :class="{ 'max-sm:hidden': !expanded }">
+    <form v-if="session.canEdit" class="toolbar" @submit.prevent="addClutch">
       <label>
         <span class="field-label">Clutch</span>
         <input v-model="number" class="field-input w-28" :placeholder="nextNumber" />
@@ -144,7 +156,6 @@ const columns = computed(() =>
       <button type="button" class="btn ml-auto self-end" :title="$t('Historial de Clutches')" @click="showHistory = true">
         <History :size="15" /> {{ $t('Historial') }}
       </button>
-      <EntryModeToggle v-model="mode" class="self-end" />
     </form>
     <p class="hint px-4 py-1">
       {{
@@ -154,6 +165,7 @@ const columns = computed(() =>
       }}
       <label class="ml-2"><input v-model="showAll" type="checkbox" /> {{ $t('ver los últimos 150') }}</label>
     </p>
+    </div>
     <div class="min-h-0 flex-1">
       <p v-if="!ready" class="p-6 text-stone-500">{{ $t('Cargando {sheet}…', { sheet: 'Insectary_stocks' }) }}</p>
       <SheetGrid

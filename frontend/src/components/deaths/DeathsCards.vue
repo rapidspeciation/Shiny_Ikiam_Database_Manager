@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { specimen } from '../../lib/specimens'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue'
 import {
   AlertTriangle,
@@ -11,6 +12,7 @@ import {
   ListChecks,
   Loader2,
   Plus,
+  Save,
   Search,
   StickyNote,
   X,
@@ -119,8 +121,8 @@ import { t, tn, tx, type Msg } from '../../lib/i18n'
  * tap). A card clicked opens in the panel, which then changes that card only
  * (clicked again it stays, and pulses); Ctrl/⌘+click and Shift+click (a long
  * press on a phone) open several, and a change goes to each; Esc, «Listo» or
- * a click on empty space go back to the values for the next ones. Each
- * card's «Añadir a muertes» (or «Añadir todas», Ctrl+Enter) records its death
+ * a click on empty space go back to the values for the next ones. The explicit
+ * save records the ready drafts in one request
  * as before (lib/deaths.ts cardCells: the NA / NOT_COLLECTED block or the
  * preserved body's CAM and tube, the note dated and signed) and saves it;
  * × takes it out, nothing saved. «Registradas hoy» lists the deaths saved
@@ -150,7 +152,7 @@ const wide = useMedia('(min-width: 700px)')
 const roomy = useMedia('(min-width: 1024px)')
 /** A short screen (a phone sideways, ~300 px): what is typed comes before explanations. */
 const short = useMedia('(max-height: 520px)')
-/** A finger rather than a mouse: the keyboard closes after a pick, nothing is focused by itself. */
+/** A touch screen uses a visible action instead of a shortcut. */
 const touch = useMedia('(pointer: coarse)')
 
 const { defaults, cards: scratch, selected, several, medium, purpose, samples, suggested } = useDeathsState()
@@ -163,6 +165,17 @@ const canEdit = computed(() => session.canEdit)
 
 // --- The butterflies, indexed once per version of the sheet (13,500 rows: typing must stay instant).
 const index = computed(() => (props.table ? buildIndex(props.table.rows) : []))
+const repeated = computed(() => {
+  const seen = new Set<string>()
+  const duplicates = new Set<string>()
+  for (const row of props.table?.rows ?? []) {
+    if (!row.observed || !row.values.Insectary_ID) continue
+    const key = searchKey(String(row.values.Insectary_ID))
+    if (seen.has(key)) duplicates.add(key)
+    seen.add(key)
+  }
+  return duplicates
+})
 const byKey = computed(() => new Map(index.value.map(e => [e.key, e])))
 const known = computed(() => new Map(index.value.map(e => [e.key, e.id])))
 /** Rows alive in the sheet; a row with unsaved edits is asked again (its death may be pending). */
@@ -174,7 +187,10 @@ const aliveSaved = computed(() => {
 const get = (row: TableRow) => (field: string) => pending.value(row, field)
 const isAlive = (entry: Entry) =>
   toRaw(pending.edits)[entry.row.id] ? lifeOf(get(entry.row)).state === 'alive' : aliveSaved.value.has(entry.row.id)
-const factsFor = (row: TableRow): Facts => factsOf(get(row), today.value)
+const factsFor = (row: TableRow): Facts => {
+  const facts = factsOf(get(row), today.value)
+  return { ...facts, species: specimen(row.id, null, true) || facts.species }
+}
 const idOf = (row: TableRow) => String(row.values.Insectary_ID)
 const sameId = (a: string, b: string) => searchKey(a) === searchKey(b)
 const rowById = computed(() => new Map((props.table?.rows || []).map(r => [r.id, r])))
@@ -296,8 +312,8 @@ function choose(id: string, add = false, tapped = false) {
   else pick([id], add)
   query.value = ''
   missing.value = []
-  // On a phone the keyboard closes on the butterfly and its death; in several it stays for the next ID.
-  if (touch.value && !several.value && !add) searchInput.value?.blur()
+  // Keep the keyboard ready for the next ID.
+  if (touch.value && !several.value && !add) searchInput.value?.focus()
 }
 /** Enter: the exact ID (or CAM/tube), several IDs, or a range in the sheet's pre-made order (B0D-B9D). */
 function enter() {
@@ -524,7 +540,7 @@ function pickCause(c: string) {
   if (c === KILLED && panelMode.value !== 'recorded') setField('preserved', true)
 }
 /** The values for the next ones, while cards have another: «Aplicar también a las N seleccionadas». */
-const spread = (field: ChoiceField) => (panelMode.value === 'defaults' ? differing(scratch.value, defaults.value, field) : [])
+const spread = (field: ChoiceField) => (panelMode.value === 'defaults' && defaults.value[field] !== '' ? differing(scratch.value, defaults.value, field) : [])
 function spreadField(field: ChoiceField) {
   scratch.value = applyToAll(scratch.value, field, defaults.value[field])
 }
@@ -570,7 +586,7 @@ const canPreserve = (row: TableRow) => (replacing(row) ? !hasSampleIds(f => pend
 const toPreserve = computed(() => cardRows.value.filter(r => choiceOf(r).preserved && canPreserve(r)))
 /** Already preserved before: "preserved" does not give them a tube here (Tubos does). */
 const notToPreserve = computed(() => cardRows.value.filter(r => choiceOf(r).preserved && !canPreserve(r)))
-/** The CAM and tube boxes in the panel: the card's, or every card's being preserved (for «Añadir todas»). */
+/** The CAM and tube boxes in the panel: the card's, or every card's being preserved (for «Guardar muertes»). */
 const panelPreserve = computed(() =>
   panelMode.value === 'card' ? toPreserve.value.filter(isSelected) : panelMode.value === 'defaults' ? toPreserve.value : [],
 )
@@ -707,7 +723,7 @@ const lackText = (lack: CardLack, row?: TableRow) => {
     nothing: t('Ya registrada: no se cambiará'),
   }[lack]
 }
-/** What «Añadir todas» records: the cards ready, but not those replacing a death (each one only from its own button). */
+/** What «Guardar muertes» records: the cards ready, but not those replacing a death (each one only from its own button). */
 const readyRows = computed(() => cardRows.value.filter(r => !lackFor(r) && !replacing(r)))
 const skippedRows = computed(() => cardRows.value.filter(replacing))
 const skippedText = (n: number) =>
@@ -735,15 +751,7 @@ function chipsOf(row: TableRow) {
     },
   ]
 }
-/** Pending changes of other rows, which go to the sheet in the same save. */
-const otherPending = computed(() => {
-  const mine = new Set(cardRows.value.map(r => r.id))
-  let n = pending.creates.length
-  for (const e of Object.values(pending.edits)) if (!mine.has(e.id)) n += Object.keys(e.values).length
-  return n
-})
-
-// --- Recording: «Añadir a muertes», «Añadir todas»
+// --- Recording: «Guardar muertes»
 const saving = ref(false)
 /** The cards being recorded now (their buttons turn). */
 const recording = ref<string[]>([])
@@ -757,8 +765,7 @@ const issueOf = (row: TableRow) => Object.entries(pending.issues).find(([k]) => 
  * Writes each card's cells and saves them, as Muertes always saved a death
  * (the pending changes' save: the same history, the outbox when Google is
  * busy). Those saved leave «Seleccionadas» for «Registradas hoy»; one the
- * sheet refuses gets its cells back and stays, with the reason. A save whose
- * outcome is unclear leaves its cells among the changes to save («Por guardar»).
+ * sheet refuses stays on its card with its sample IDs and a retry action.
  */
 async function record(rows: TableRow[], skipped = 0) {
   const go = rows.filter(r => !lackFor(r))
@@ -769,6 +776,11 @@ async function record(rows: TableRow[], skipped = 0) {
   const deaths = new Map(go.map(r => [r.id, { ...choiceOf(r) }]))
   const written = new Map<string, DeathCell[]>()
   try {
+    if (pending.saving) await waitIdle()
+    if (pending.saving || go.some(r => pending.edits[r.id])) {
+      notify(t('Revisa los errores marcados en la tabla'), 'error')
+      return
+    }
     for (const row of go) {
       const cells = plans.value.get(row.id) || []
       for (const c of cells) fillIfBlank(MODULE, row, idOf(row), c.field, c.value, c.overwrite)
@@ -776,18 +788,16 @@ async function record(rows: TableRow[], skipped = 0) {
       delete refusals.value[idOf(row)]
     }
     pending.touch()
-    // An automatic save already running would leave these cells for later.
-    await waitIdle()
     let result: SaveResult | null = null
     let failure: unknown = null
     try {
-      result = await pending.save('')
+      result = await pending.save('', { ids: go.map(row => row.id), atomic: true })
     } catch (e) {
       failure = e
     }
-    const refused = go.filter(r => issueOf(r) !== undefined)
+    const refused = go.filter(r => failure || issueOf(r) !== undefined || (!result?.queued && !result?.saved))
     for (const row of refused) {
-      refusals.value = { ...refusals.value, [idOf(row)]: issueOf(row) ?? '' }
+      refusals.value = { ...refusals.value, [idOf(row)]: issueOf(row) ?? (failure ? errorText(failure) : t('No se guardó la lista.')) }
       for (const c of written.get(row.id) || [])
         if (pending.isDirty(row.id, c.field) && pending.value(row, c.field) === c.value)
           pending.setCell(MODULE, row, idOf(row), c.field, row.values[c.field] ?? null)
@@ -806,7 +816,6 @@ async function record(rows: TableRow[], skipped = 0) {
     }
     if (refused.length)
       notify(t('No se guardó {ids}: {reason}', { ids: refused.map(idOf).join(', '), reason: issueOf(refused[0]) ?? refusals.value[idOf(refused[0])] }), 'error')
-    else if (failure) notify(errorText(failure), 'error')
     else if (done.length && result?.queued)
       notify(tn(done.length, '{n} muerte esperando a Google Sheets: se escribe cuando responda', '{n} muertes esperando a Google Sheets: se escriben cuando responda'))
     else if (done.length)
@@ -880,6 +889,7 @@ const recorded = computed<RecordedItem[]>(() => allRecorded.value.filter(item =>
 
 /** A recorded death opened in the panel: its date and cause as they are, and a note to add. */
 function startEdit(row: TableRow) {
+  if (pending.tubeRows.has(row.id)) return
   selected.value = []
   selecting.value = false
   if (editingId.value === row.id) return closePanel()
@@ -919,15 +929,17 @@ const draftCells = computed<DeathCell[]>(() => {
 async function saveEdit() {
   const row = editingRow.value
   if (!row || !draftCells.value.length || saving.value || dateError.value) return
+  if (pending.tubeRows.has(row.id)) return notify(t('Revisa el lote en Tubos.'), 'error')
   saving.value = true
   const id = idOf(row)
   try {
     for (const c of draftCells.value) pending.setCell(MODULE, row, id, c.field, c.value)
     pending.touch()
     await waitIdle()
-    const result = await pending.save('')
+    const result = await pending.save('', { ids: [row.id], atomic: true })
     const issue = issueOf(row)
     if (issue !== undefined) notify(t('No se guardó {ids}: {reason}', { ids: id, reason: issue }), 'error')
+    else if (!result.saved && !result.queued) notify(t('No se guardó'), 'error')
     else {
       notify(result.queued ? t('Esperando a Google Sheets: se escribe cuando responda') : t('Muerte de {id} corregida', { id }), 'success')
       editingId.value = null
@@ -945,6 +957,7 @@ const { undoing, reason: undoReason, busy: undoBusy, review, cancel: cancelUndo,
 /** The short question the undo asks here: which death, and that the butterfly is alive again. */
 const undoSummary = ref('')
 function undoDeath(item: RecordedItem) {
+  if (pending.tubeRows.has(item.row.id)) return
   const id = idOf(item.row)
   const when = item.row.values.Death_date
   undoSummary.value = t('¿Deshacer la muerte de {id}{what}? Vuelve a estar viva en la hoja.', {
@@ -981,7 +994,21 @@ const sampleTitle = () => `${t('Preservada sin CAM o tubo')} · ${t('pregunta al
 const gapChip = (row: TableRow) => (sampleGap(row) ? t('Sin CAM/tubo') : '')
 
 // --- The button at the foot of the panel, and Ctrl+Enter
+// Never save the previous draft while the user is looking up the next ID.
 const footer = computed(() => {
+  if (query.value.trim()) {
+    const key = searchKey(query.value)
+    const id = byKey.value.get(key)?.id ?? suggestions.value.find(s => s.via === key)?.entry.id
+    if (!id || !key || isPattern(query.value)) return null
+    const picked = isPicked(id)
+    return {
+      text: '',
+      gap: '',
+      label: picked ? t('{id} ya está en la lista', { id }) : t('Añadir {id} a la lista', { id }),
+      disabled: picked,
+      run: () => { choose(id); searchInput.value?.focus() },
+    }
+  }
   if (panelMode.value === 'recorded') {
     const row = editingRow.value!
     return {
@@ -992,22 +1019,22 @@ const footer = computed(() => {
       run: saveEdit,
     }
   }
-  if (panelMode.value === 'card' && focusRow.value) {
+  if (panelMode.value === 'card' && focusRow.value && replacing(focusRow.value)) {
     const row = focusRow.value
     const lack = lackFor(row)
     return {
       text: lackText(lack, row),
       gap: lack === 'sample' ? idOf(row) : '',
-      label: replacing(row) ? t('Reemplazar la muerte anterior de {id}', { id: idOf(row) }) : t('Añadir {id} a muertes', { id: idOf(row) }),
+      label: t('Reemplazar la muerte anterior de {id}', { id: idOf(row) }),
       disabled: !!lack,
       run: () => record([row]),
     }
   }
-  // The cards open in the panel, or all of them; those replacing a death only from their own button.
-  const rows = panelMode.value === 'card' ? selectedRows.value : cardRows.value
+  // The editor selection controls which drafts change, never which deaths are saved.
+  const rows = cardRows.value
   if (!rows.length) return null
-  const skipped = rows.filter(replacing)
-  const ready = rows.filter(r => !lackFor(r) && !replacing(r))
+  const skipped = skippedRows.value
+  const ready = readyRows.value
   const waiting = rows.filter(r => lackFor(r) && !replacing(r))
   const first = waiting[0]
   const lack = first ? lackFor(first) : ''
@@ -1023,7 +1050,7 @@ const footer = computed(() => {
       .filter(Boolean)
       .join(' · '),
     gap: lack === 'sample' ? idOf(first!) : '',
-    label: ready.length ? tn(ready.length, 'Añadir {n} a muertes', 'Añadir las {n} a muertes') : t('Añadir a muertes'),
+    label: ready.some(r => refusals.value[idOf(r)]) ? t('Reintentar') : ready.length ? tn(ready.length, 'Guardar {n} muerte', 'Guardar {n} muertes') : t('Guardar muertes'),
     disabled: !ready.length,
     run: () => record(ready, skipped.length),
   }
@@ -1193,6 +1220,7 @@ const choice = (on: boolean) =>
        the search bar at its top, the button at its bottom, the box being typed in between. -->
   <div
     ref="root"
+    :inert="saving"
     class="flex h-full bg-stone-50"
     :class="[wide ? 'flex-row' : 'flex-col', fitted ? 'fixed inset-x-0 z-30' : '']"
     :style="
@@ -1222,6 +1250,7 @@ const choice = (on: boolean) =>
                 autocorrect="off"
                 spellcheck="false"
                 enterkeyhint="go"
+                :disabled="!canEdit"
                 @focus="focused = true"
                 @blur="focused = false"
                 @input="missing = []"
@@ -1252,10 +1281,9 @@ const choice = (on: boolean) =>
             <History :size="18" /> <span v-if="roomy">{{ $t('Historial') }}</span>
           </button>
         </div>
-        <!-- What is seen on the butterfly in hand ranks the IDs offered (on a phone only while typing: the bar stays
-             small; on a wide screen always, so nothing below moves when the search box loses the focus). -->
+        <!-- Keep filters mounted on blur so the intended tap stays over the same row. -->
         <IdFilters
-          v-if="wide || focused || query"
+          v-if="canEdit"
           v-model:sex="sexFilter"
           v-model:species="speciesFilter"
           :species-list="aliveSpecies"
@@ -1290,7 +1318,7 @@ const choice = (on: boolean) =>
                 class="shrink-0"
                 :class="isPicked(s.entry.id) ? 'text-brand-700' : 'text-stone-300'"
               />
-              <IdSuggestion :id="s.entry.id" :facts="factsFor(s.entry.row)" :at="s.match?.at" :via="s.via" :greyed="s.match?.greyed" />
+              <IdSuggestion :id="s.entry.id" :facts="factsFor(s.entry.row)" :at="s.match?.at" :via="s.via" :tag="repeated.has(s.entry.key) ? $t('Marca repetida. Fila {row} de la hoja.', { row: s.entry.row.row }) : undefined" :greyed="s.match?.greyed" />
             </button>
           </li>
         </ul>
@@ -1359,7 +1387,7 @@ const choice = (on: boolean) =>
             </template>
             <span v-else-if="!query" class="short:hidden">{{
               shortcut
-                ? $t('Enter añade la mariposa a Seleccionadas; {keys} la añade a muertes. Pega varias o un rango (B0D-B9D).', {
+                ? $t('Con Enter añades un ID. Con la búsqueda vacía, {keys} guarda la lista.', {
                     keys: shortcut,
                   })
                 : $t('Escribe un ID para ver si está viva; pega varios o un rango (B0D-B9D) para registrar muertes.')
@@ -1398,7 +1426,7 @@ const choice = (on: boolean) =>
         <section v-else-if="canEdit" ref="panel" class="space-y-5 px-3 pb-2" :class="wide ? 'pt-3' : 'pt-3'" data-panel>
           <!-- Whose death the choices below are: the next butterflies', one card's, or a recorded one being corrected. -->
           <div
-            class="sticky top-0 z-10 -mx-3 flex min-h-12 items-center gap-2 border-y px-3 py-1.5"
+            class="min-[700px]:sticky top-0 z-10 -mx-3 flex min-h-12 items-center gap-2 border-y px-3 py-1.5"
             :class="panelMode === 'defaults' ? 'border-stone-200 bg-stone-100 text-stone-800' : 'border-brand bg-brand text-white'"
             role="status"
             data-applies
@@ -1460,7 +1488,7 @@ const choice = (on: boolean) =>
             <AlertTriangle :size="16" class="mt-0.5 shrink-0" />
             <span class="min-w-0"
               ><span class="font-semibold">{{ multi ? `${idOf(row)}: ` : '' }}{{ priorText(row) }}</span>
-              {{ multi ? $t('se omite al añadir las seleccionadas; reemplázala desde su tarjeta') : $t('Registrarla reemplaza esa muerte y lo anota en Notes_Insectary_data.') }}</span
+              {{ multi ? $t('se omite al guardar la lista. Reemplázala desde su tarjeta.') : $t('Registrarla reemplaza esa muerte y lo anota en Notes_Insectary_data.') }}</span
             >
           </p>
           <div>
@@ -1577,8 +1605,8 @@ const choice = (on: boolean) =>
                 <span class="min-w-0">{{
                   $tn(
                     panelClipped.length,
-                    '{ids} tiene un clip de ala (cruces o feromonas): su cuerpo se suele preservar.',
-                    '{ids} tienen un clip de ala (cruces o feromonas): su cuerpo se suele preservar.',
+                    '{ids} tiene un wing clip (cruces o feromonas): su cuerpo se suele preservar.',
+                    '{ids} tienen un wing clip (cruces o feromonas): su cuerpo se suele preservar.',
                     { ids: panelClipped.map(idOf).join(', ') },
                   )
                 }}</span>
@@ -1607,7 +1635,7 @@ const choice = (on: boolean) =>
                   </button>
                 </div>
                 <p v-if="rack" class="mt-1 text-xs text-stone-500">
-                  {{ $t('Tubos de la gradilla {rack}', { rack: tx(rack.label, rack.labelMsg) }) }}
+                  {{ $t('Tubos del rack {rack}', { rack: tx(rack.label, rack.labelMsg) }) }}
                 </p>
                 <div v-if="panelPreserve.length" class="mt-3 flex items-baseline justify-between gap-2">
                   <span class="text-sm font-semibold text-stone-700">{{ $t('CAM y tubo de cada una') }}</span>
@@ -1691,7 +1719,7 @@ const choice = (on: boolean) =>
                   <option v-for="p in purposes" :key="p" :value="p">{{ p }}</option>
                 </select>
                 <span class="mt-1 block text-xs text-stone-500">{{
-                  $t('Se escribe en las que tienen muestra (cuerpo o clip de ala) y aún no tienen propósito: {ids}', {
+                  $t('Se escribe en las que tienen muestra (cuerpo o wing clip) y aún no tienen propósito: {ids}', {
                     ids: panelPurpose.map(idOf).join(', '),
                   })
                 }}</span>
@@ -1738,15 +1766,6 @@ const choice = (on: boolean) =>
           <button v-if="panelMode === 'recorded' || focusRow" class="btn h-11 w-full" @click="drawerRow = (focusRow ?? editingRow)!">
             <Columns3 :size="16" /> {{ $t('Todas las columnas') }}
           </button>
-          <p v-if="otherPending && panelMode !== 'recorded' && cardRows.length" class="text-xs text-amber-900">
-            {{
-              $tn(
-                otherPending,
-                'Se guardará también {n} cambio pendiente de otras filas.',
-                'Se guardarán también {n} cambios pendientes de otras filas.',
-              )
-            }}
-          </p>
         </section>
       </Teleport>
 
@@ -1754,20 +1773,11 @@ const choice = (on: boolean) =>
       <section v-if="cardRows.length" class="px-3 pt-4" data-selected>
         <div class="flex flex-wrap items-center gap-2">
           <h2 class="text-sm font-semibold text-stone-700">
-            {{ $t('Seleccionadas') }} <span class="font-normal text-stone-500">({{ cardRows.length }})</span>
+            {{ $t('Sin guardar') }} <span class="font-normal text-stone-500">({{ cardRows.length }})</span>
           </h2>
           <span class="min-w-0 flex-1" />
           <button v-if="cardRows.length > 1" class="h-10 rounded-lg px-2 text-sm text-stone-600 underline active:bg-stone-100" @click="clearAll">
             {{ $t('Vaciar') }}
-          </button>
-          <button
-            v-if="canEdit && cardRows.length > 1"
-            class="btn h-10"
-            :disabled="!readyRows.length || saving"
-            :title="[shortcut && panelMode === 'defaults' ? shortcut : '', skippedText(skippedRows.length)].filter(Boolean).join(' · ') || undefined"
-            @click="record(readyRows, skippedRows.length)"
-          >
-            <Plus :size="16" /> {{ $t('Añadir todas ({n})', { n: readyRows.length }) }}
           </button>
         </div>
         <p v-if="canEdit && cardRows.length > 1 && skippedRows.length" class="mt-1 text-right text-xs text-red-800">
@@ -1854,7 +1864,7 @@ const choice = (on: boolean) =>
               <p v-if="beforeEntry(row)" class="mt-1 text-amber-900" :data-before-entry="idOf(row)">{{ beforeEntryText(row) }}</p>
               <p v-if="clipReminder(row)" class="mt-1 flex items-start gap-1 text-amber-900" :data-clip="idOf(row)">
                 <AlertTriangle :size="13" class="mt-px shrink-0" /><span class="min-w-0">{{
-                  $t('Con clip de ala: ¿hay cuerpo para preservar?')
+                  $t('Con wing clip: ¿hay cuerpo para preservar?')
                 }}</span>
               </p>
               <p v-if="refusals[idOf(row)]" class="mt-1 text-sm text-red-700">{{ $t('No se guardó: {reason}', { reason: refusals[idOf(row)] }) }}</p>
@@ -1863,14 +1873,14 @@ const choice = (on: boolean) =>
                   lackFor(row) && lackFor(row) !== 'sample' ? lackText(lackFor(row), row) : ''
                 }}</span>
                 <button
-                  class="h-10 shrink-0 px-3 text-sm"
-                  :class="replacing(row) ? 'btn border-red-300 text-red-800' : 'btn-primary'"
+                  v-if="replacing(row)"
+                  class="btn h-10 shrink-0 border-red-300 px-3 text-sm text-red-800"
                   :disabled="!!lackFor(row) || saving"
                   :data-add="idOf(row)"
                   @click="record([row])"
                 >
-                  <Loader2 v-if="recording.includes(idOf(row))" :size="15" class="animate-spin" /><Plus v-else-if="!replacing(row)" :size="16" />
-                  {{ replacing(row) ? $t('Reemplazar la muerte anterior') : $t('Añadir a muertes') }}
+                  <Loader2 v-if="recording.includes(idOf(row))" :size="15" class="animate-spin" />
+                  {{ $t('Reemplazar la muerte anterior') }}
                 </button>
               </div>
             </div>
@@ -1906,16 +1916,16 @@ const choice = (on: boolean) =>
     <!-- The panel's button: at the foot of what is visible, above the keyboard. -->
     <Teleport to="#deaths-save" defer :disabled="!wide">
       <footer
-        v-if="canEdit && (footer || wide)"
+        v-if="canEdit && (footer || (wide && !query.trim()))"
         ref="footerEl"
         class="relative z-20 shrink-0 border-t border-stone-200 bg-surface px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] short:pt-1.5 short:pb-1.5"
         :class="{ hidden: cramped }"
       >
-        <p v-if="!footer" class="py-2 text-sm text-stone-500">
-          {{ $t('Busca y añade mariposas: cada una lleva los valores de arriba, y la añades a muertes desde su tarjeta.') }}
+        <p v-if="!footer && !query.trim()" class="py-2 text-sm text-stone-500">
+          {{ $t('Busca un ID para añadirlo a la lista.') }}
         </p>
         <!-- Upright phone: the message above a full-width button; sideways or wide: side by side. -->
-        <div v-else :class="wide ? 'flex items-center gap-3' : ''">
+        <div v-else-if="footer" :class="wide ? 'flex items-center gap-3' : ''">
           <button
             v-if="footer.gap"
             class="flex min-h-11 w-full min-w-0 items-center gap-1 text-left text-sm font-medium text-amber-900 underline decoration-amber-400 underline-offset-2"
@@ -1941,7 +1951,7 @@ const choice = (on: boolean) =>
             data-primary
             @click="footer.run()"
           >
-            <Loader2 v-if="saving" :size="18" class="animate-spin" /><Plus v-else-if="panelMode !== 'recorded'" :size="18" />
+            <Loader2 v-if="saving" :size="18" class="animate-spin" /><Plus v-else-if="query.trim()" :size="18" /><Save v-else :size="18" />
             {{ saving ? $t('Guardando…') : footer.label }}
           </button>
         </div>

@@ -94,7 +94,7 @@ const sexChoice = (sex: string, on: boolean) =>
     <button v-if="!open" class="flex min-h-14 w-full items-center gap-2 px-3 py-2 text-left" :aria-expanded="false" @click="emit('toggle')">
       <span class="w-7 shrink-0 text-sm font-semibold text-stone-500 tabular-nums">{{ number }}</span>
       <span class="min-w-0 flex-1">
-        <span class="block truncate text-base" :class="draft.species ? 'italic' : 'text-stone-400'">
+        <span class="block whitespace-normal [overflow-wrap:anywhere] text-base" :class="draft.species ? 'italic' : 'text-stone-400'">
           {{ [draft.species, draft.subspecies].filter(Boolean).join(' ') || $t('Sin especie') }}
         </span>
         <span class="flex items-center gap-1.5 truncate text-xs text-stone-600">
@@ -123,7 +123,7 @@ const sexChoice = (sex: string, on: boolean) =>
         >
           <Search :size="18" class="shrink-0 text-stone-400" />
           <span v-if="draft.species" class="min-w-0 flex-1">
-            <span class="block truncate text-lg font-medium italic">{{ draft.species }}</span>
+            <span class="block whitespace-normal [overflow-wrap:anywhere] text-lg font-medium italic">{{ draft.species }}</span>
           </span>
           <span v-else class="flex-1 text-base text-stone-500">{{ $t('Elegir especie') }}</span>
         </button>

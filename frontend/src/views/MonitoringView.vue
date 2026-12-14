@@ -28,7 +28,7 @@ const ALL_PANELS = [
   { id: 'wikiloc', label: 'Datos de Wikiloc', short: 'Wikiloc' },
 ] as const
 const session = useSession()
-const PANELS = computed(() => ALL_PANELS.filter(p => p.id !== 'dudas' || session.canEdit))
+const PANELS = computed(() => ALL_PANELS.filter(p => (p.id !== 'dudas' && p.id !== 'importar') || session.canEdit))
 const route = useRoute()
 const router = useRouter()
 const panel = computed(() => PANELS.value.find(p => p.id === route.query.vista)?.id || 'resumen')

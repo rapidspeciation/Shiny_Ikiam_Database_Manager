@@ -133,7 +133,7 @@ const doubtNote = ref('')
 const doubtOpen = ref(false)
 
 async function markRow(row: TableRow) {
-  if (!canEdit.value) return
+  if (!canEdit.value || census.busy.value) return
   const id = String(row.values.Insectary_ID ?? '').trim()
   const facts = factsFor(row)
   query.value = ''
@@ -172,7 +172,7 @@ function enter() {
 }
 async function keepUnknown() {
   const text = searchKey(query.value)
-  if (!text) return
+  if (!text || census.busy.value) return
   query.value = ''
   const out = await census.mark({ kind: 'unknown', text, insectaryId: text })
   if (out) {
@@ -205,7 +205,7 @@ async function undo(m: CensusMark) {
 async function saveDoubt() {
   const f = feedback.value
   if (!f) return
-  await census.setDoubt(f.mark.id, doubt.value ?? 'other', doubtNote.value.trim() || null)
+  if (!await census.setDoubt(f.mark.id, doubt.value ?? 'other', doubtNote.value.trim() || null)) return
   doubtOpen.value = false
   notify(t('Guardado para revisar'), 'success')
   focusInput()
@@ -218,7 +218,7 @@ const feedbackMark = computed(() => {
 })
 
 // --- Everyone's latest marks
-const latest = computed(() => [...marks.value].reverse().slice(0, 8))
+const latest = computed(() => [...marks.value].reverse())
 const DOUBTS = computed<Record<string, string>>(() => ({
   sex: t('el sexo se ve distinto'),
   species: t('la especie se ve distinta'),
@@ -227,11 +227,10 @@ const DOUBTS = computed<Record<string, string>>(() => ({
 
 // --- Not seen yet: filterable; marked from here too
 const listText = ref('')
-const listSex = ref<SexFilter>('')
 const left = computed(() => notSeen(roster.value, marks.value))
 const shownLeft = computed(() => {
   const q = searchKey(listText.value)
-  return left.value.filter(b => (!q || searchKey(b.id).includes(q)) && (!listSex.value || sexOf(b.sex) === listSex.value))
+  return left.value.filter(b => (!q || searchKey(b.id).includes(q)) && (!sex.value || sexOf(b.sex) === sex.value))
 })
 function markListed(b: RosterEntry) {
   const row = rowById.value.get(b.recordId)
@@ -252,7 +251,7 @@ function cancel() {
 <template>
   <div class="flex h-full flex-col">
     <!-- The census, and how far it is. -->
-    <header class="border-b border-stone-200 bg-surface px-3 py-2 sm:px-4">
+    <header class="short:py-0 border-b border-stone-200 bg-surface px-3 py-2 sm:px-4">
       <div class="flex items-center gap-2">
         <button
           class="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-stone-600 active:bg-stone-100"
@@ -288,7 +287,7 @@ function cancel() {
         <div class="min-w-0">
           <!-- The ID read on the wing: stays at the top while the rest scrolls. -->
           <div
-            class="sticky top-0 z-20 border-b border-stone-200 bg-stone-50/95 px-3 pt-3 pb-2 backdrop-blur sm:px-4 lg:border-0"
+            class="sticky top-0 z-20 short:static border-b border-stone-200 bg-stone-50/95 px-3 pt-3 pb-2 backdrop-blur sm:px-4 lg:border-0"
           >
             <div class="relative">
               <Search :size="20" class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-stone-400" />
@@ -318,7 +317,7 @@ function cancel() {
                 <X :size="20" />
               </button>
             </div>
-            <IdFilters v-model:sex="sex" class="mt-2" />
+            <IdFilters v-model:sex="sex" class="mt-2 short:hidden" />
             <p v-if="!ready" class="mt-1.5 text-sm text-stone-500">{{ $t('Cargando {sheet}…', { sheet: 'Insectary_data' }) }}</p>
             <!-- The butterflies that fit: tap one (or Enter for the first). -->
             <ul
@@ -328,7 +327,7 @@ function cancel() {
             >
               <li v-for="(s, i) in suggestions" :key="s.item.row.id">
                 <button
-                  class="flex min-h-15 w-full items-center gap-2 px-3 py-2 text-left active:bg-brand-50"
+                  :disabled="census.busy.value" class="flex min-h-15 w-full items-center gap-2 px-3 py-2 text-left active:bg-brand-50"
                   :class="i === 0 ? 'bg-brand-50/60' : ''"
                   role="option"
                   :aria-selected="i === 0"
@@ -468,13 +467,13 @@ function cancel() {
           <!-- Everyone's latest marks (the other phones' too). -->
           <section v-if="latest.length" class="px-3 pt-4 sm:px-4">
             <h2 class="mb-1 text-sm font-semibold text-stone-700">{{ $t('Últimas marcas') }}</h2>
-            <ul class="divide-y divide-stone-100 rounded-xl border border-stone-200 bg-surface">
+            <ul class="max-h-72 overflow-auto divide-y divide-stone-100 rounded-xl border border-stone-200 bg-surface">
               <li v-for="m in latest" :key="m.id" class="flex min-h-12 items-center gap-2 px-3 py-1.5 text-sm">
                 <span class="w-6 text-center text-lg" aria-hidden="true">{{
                   m.kind === 'seen' ? '☺' : m.kind === 'unknown' ? '?' : '–'
                 }}</span>
                 <span class="w-16 font-semibold">{{ m.insectaryId }}</span>
-                <span class="min-w-0 flex-1 truncate text-xs text-stone-600">
+                <span class="min-w-0 flex-1 break-words text-xs text-stone-600">
                   {{ m.actorName }} {{ timeOf(m.createdAt) }}
                   <template v-if="m.kind === 'excluded'"> · {{ $t('no contada') }}{{ m.note ? `: ${m.note}` : '' }}</template>
                   <template v-else-if="m.kind === 'unknown'"> · {{ $t('no está en la hoja') }}</template>
@@ -519,7 +518,7 @@ function cancel() {
               autocapitalize="characters"
               autocomplete="off"
             />
-            <IdFilters v-model:sex="listSex" />
+            <IdFilters v-if="wide" v-model:sex="sex" />
           </div>
           <template v-if="mode === 'cards'">
             <p v-if="!left.length" class="rounded-xl border border-brand-200 bg-brand-50 p-3 text-sm font-medium text-brand-900">
@@ -544,7 +543,7 @@ function cancel() {
                   class="grid h-12 w-12 shrink-0 place-items-center rounded-lg border border-brand-600 text-brand-700 active:bg-brand-50"
                   :aria-label="$t('Marcar {id} como vista', { id: b.id })"
                   :title="$t('Marcar {id} como vista', { id: b.id })"
-                  @click="markListed(b)"
+                  :disabled="census.busy.value" @click="markListed(b)"
                 >
                   <Smile :size="24" />
                 </button>
@@ -567,7 +566,7 @@ function cancel() {
                   v-for="{ b, m } in allRows.filter(
                     x =>
                       (!searchKey(listText) || searchKey(x.b.id).includes(searchKey(listText))) &&
-                      (!listSex || sexOf(x.b.sex) === listSex),
+                      (!sex || sexOf(x.b.sex) === sex),
                   )"
                   :key="b.recordId"
                   :class="m?.kind === 'seen' ? 'bg-brand-50/50' : ''"
@@ -581,7 +580,7 @@ function cancel() {
                     <template v-else-if="m?.kind === 'excluded'"
                       >{{ $t('no contada') }}{{ m.note ? `: ${m.note}` : '' }}</template
                     >
-                    <button v-else-if="canEdit" class="text-brand-700 underline" @click="markListed(b)">
+                    <button v-else-if="canEdit" class="text-brand-700 underline" :disabled="census.busy.value" @click="markListed(b)">
                       {{ $t('Marcar vista') }}
                     </button>
                   </td>
@@ -597,7 +596,7 @@ function cancel() {
     </div>
 
     <!-- Done releasing them: review what is left. -->
-    <footer v-if="canEdit" class="border-t border-stone-200 bg-surface px-3 py-2 sm:px-4">
+    <footer v-if="canEdit" class="short:py-0 border-t border-stone-200 bg-surface px-3 py-2 sm:px-4">
       <div class="mx-auto flex max-w-6xl items-center gap-3">
         <p class="min-w-0 flex-1 text-sm text-stone-700">
           {{ $tn(progress.left, '{n} sin ver', '{n} sin ver') }}
@@ -605,7 +604,7 @@ function cancel() {
             · <span class="text-violet-800">{{ $tn(findings.length, '{n} hallazgo', '{n} hallazgos') }}</span></template
           >
         </p>
-        <button class="btn-primary h-12 px-5 text-base" @click="emit('review')">
+        <button class="btn-primary h-12 px-5 text-base" :disabled="census.busy.value || !!census.waiting.value.length" @click="emit('review')">
           <Flag :size="18" /> {{ $t('Terminar el censo') }}
         </button>
       </div>

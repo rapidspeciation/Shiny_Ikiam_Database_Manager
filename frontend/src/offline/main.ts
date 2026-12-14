@@ -316,7 +316,7 @@ async function keepPage(cache: Cache) {
  * replacement was in and checked no hash. Both pages share the cache, so what Descargas keeps runs here too.
  */
 function download() {
-  location.href = new URL('../identificar/#/identificar?vista=descargas', location.href).href
+  location.href = new URL('../identificar/?vista=descargas', location.href).href
 }
 
 async function readModel(name: string): Promise<Uint8Array> {

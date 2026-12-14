@@ -109,7 +109,8 @@ function finishedText(deaths: CensusSummary['deaths'], n: number) {
   return tn(n, '{n} desaparición en la app: falta «Guardar en Google Sheets»', '{n} desapariciones en la app: falta «Guardar en Google Sheets»')
 }
 async function finish() {
-  if (saving.value) return
+  if (saving.value || census.busy.value || census.waiting.value.length) return
+  if (missing.value.length && !confirm(t('¿Marcar como desaparecidas las mariposas que faltan?'))) return
   const { edits, absent } = disappearanceEdits(
     missing.value,
     rowById.value,
@@ -122,7 +123,7 @@ async function finish() {
   saving.value = true
   try {
     const out = await census.finish(edits)
-    notify(finishedText(out?.census.deaths ?? null, edits.length), 'success')
+    if (out) notify(finishedText(out.census.deaths ?? null, edits.length), 'success')
   } catch (e) {
     if (e instanceof ApiError && e.code === 'CENSUS_CHANGED') await census.loadDetail()
     notify(errorText(e), 'error')
@@ -160,7 +161,7 @@ async function finish() {
           <p class="mb-2 text-sm text-stone-600">
             {{
               $t(
-                'Death_date {date}, Death_cause {cause}; sin CAM ni tubo: CAM y tubos NA, tejidos y medios NOT_COLLECTED (como en Muertes).',
+                'Fecha de muerte {date}, causa {cause}; sin CAM ID ni tubo: se marcan los tubos como sin muestra (NA / NOT_COLLECTED, como en Muertes).',
                 {
                   date: formatSerial(serial),
                   cause: DISAPPEARED,
@@ -223,8 +224,8 @@ async function finish() {
               <span class="min-w-0">{{
                 $tn(
                   clipped.length,
-                  '{ids} tiene un clip de ala (cruces o feromonas). Su Research_purpose:',
-                  '{ids} tienen un clip de ala (cruces o feromonas). Su Research_purpose:',
+                  '{ids} tiene un wing clip (cruces o feromonas). Su propósito (Research_purpose):',
+                  '{ids} tienen un wing clip (cruces o feromonas). Su propósito (Research_purpose):',
                   { ids: clipped.map(b => b.id).join(', ') },
                 )
               }}</span>
@@ -283,7 +284,7 @@ async function finish() {
     </div>
 
     <footer class="border-t border-stone-200 bg-surface px-3 py-2 sm:px-4">
-      <div class="mx-auto flex max-w-3xl items-center gap-3">
+      <div class="mx-auto flex max-w-3xl flex-col gap-2 sm:flex-row sm:items-center">
         <p class="min-w-0 flex-1 text-xs text-stone-600">
           {{
             staged
@@ -291,7 +292,7 @@ async function finish() {
               : $t('Se escriben en Google Sheets al terminar (si Google está ocupado, esperan y se escriben solas).')
           }}
         </p>
-        <button class="btn-primary h-12 px-4 text-base" :disabled="saving || !ready" @click="finish">
+        <button class="btn-primary h-12 px-4 text-base" :disabled="saving || !ready || census.busy.value || !!census.waiting.value.length" @click="finish">
           <Loader2 v-if="saving" :size="18" class="animate-spin" /><Flag v-else :size="18" />
           {{
             missing.length

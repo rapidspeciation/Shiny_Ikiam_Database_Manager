@@ -262,6 +262,7 @@ function canEdit(data: GridRow, field: string) {
   const def = fieldIndex.get(field)
   return (
     !props.readonly &&
+    !pending.tubeRows.has(data.__id) &&
     session.canEdit &&
     !!def &&
     !def.readonly &&
@@ -617,6 +618,11 @@ function onCellEdited(cell: CellComponent) {
   const field = cell.getField()
   const def = fieldIndex.get(field)
   if (!def) return
+  if (pending.tubeRows.has(data.__id)) {
+    cell.restoreOldValue()
+    emit('notice', t('Revisa el lote en Tubos.'))
+    return
+  }
   const result = normalizeInput(cell.getValue(), def, props.module)
   if (!result.ok) {
     emit('notice', result.message)

@@ -138,7 +138,7 @@ export default {
   '{side}: completo': '{side}: complete',
   '{side}, sin subespecie anotada': '{side}, no subspecies written',
   'Sin lado de los Andes anotado': 'No side of the Andes written',
-  'Sin sexo': 'No sex',
+  'Sin sexo': 'Unsexed',
   '{s} s': '{s} s',
   Subespecie: 'Subspecies',
   'su elección': 'your choice',

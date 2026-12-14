@@ -1,5 +1,9 @@
 // Tubos as cards (components/tubes): what goes in the tubes, each card's CAM and tubes, the scanner.
 export default {
+  'Revisa los cambios pendientes de {id} antes de asignar más tubos.': 'Review pending changes for {id} before assigning more tubes.',
+  '{id} ya tiene un tubo de cuerpo entero.': '{id} already has a whole-body tube.',
+  'En espera de Google Sheets': 'Waiting for Google Sheets',
+  'Tubos pendientes de guardar': 'Tubes awaiting save',
   'Sin permiso para usar la cámara: actívalo en el navegador, o escribe los tubos.':
     'No permission to use the camera: allow it in the browser, or type the tubes.',
   'No se pudo abrir la cámara: escribe los tubos o usa un lector.': 'Could not open the camera: type the tubes or use a reader.',
@@ -7,7 +11,7 @@ export default {
   'Abriendo la cámara…': 'Opening the camera…',
   'Apunta al código del tubo (abajo o en el lado)': "Point at the tube's code (underneath or on the side)",
   'Cuerpo entero': 'Whole body',
-  'Corte de ala': 'Wing clip',
+  'Wing clip': 'Wing clip',
   'Por partes': 'In parts',
   'No preservada': 'Not preserved',
   '{label} (sin guardar)': '{label} (not saved yet)',
@@ -31,21 +35,22 @@ export default {
   'Nada que escribir: esas filas ya tienen sus tubos': 'Nothing to write: those rows already have their tubes',
   'varios tipos': 'several kinds',
   'corte {date}': 'clip {date}',
-  'Tube_4: NA · NOT_COLLECTED': 'Tube_4: NA · NOT_COLLECTED',
-  'Tube_{from}–4: NA · NOT_COLLECTED': 'Tube_{from}–4: NA · NOT_COLLECTED',
+  'Tubo 4: sin muestra (NA)': 'Tube 4: no sample (NA)',
+  'Tubos {from}–4: sin muestra (NA)': 'Tubes {from}–4: no sample (NA)',
   'Escribe o pega los IDs de las mariposas que reciben tubo (uno, varios o un rango como B0D-B9D).':
     'Type or paste the IDs of the butterflies getting a tube (one, several or a range such as B0D-B9D).',
   'Qué va en el tubo': 'What goes in the tube',
   'Distintos: elige uno para todas las seleccionadas': 'They differ: choose one for all the selected',
-  '{tissue}: el cuerpo con las patas en un tubo; se escriben también Preservation_date, Death_date y Killed_Preserved si están vacíos.':
-    '{tissue}: the body with its legs in one tube; Preservation_date, Death_date and Killed_Preserved are written too where empty.',
-  'La mariposa sigue viva; el día del corte va en la nota.': "The butterfly lives on; the clip's day goes in the note.",
+  'Cuerpo entero ({tissue}): el cuerpo con las patas en un tubo; también completa fecha de preservación, fecha de muerte y causa (sacrificada) si están vacías.':
+    'Whole body ({tissue}): the body with its legs in one tube; also fills preservation date, death date and cause (sacrificed) where empty.',
+  'La mariposa sigue viva; la fecha del wing clip va en la nota.': 'The butterfly stays alive; the wing clip date goes in the note.',
   'Con tipo propio: {ids}': 'With their own kind: {ids}',
   'Tubo {n}': 'Tube {n}',
   'Elige el tejido': 'Choose the tissue',
   'Otro tubo': 'Another tube',
   'Con medio propio: {ids}': 'With their own medium: {ids}',
-  'Tubos sin usar: ID NA, tejido y medio NOT_COLLECTED': 'Unused tubes: ID NA, tissue and medium NOT_COLLECTED',
+  'Fecha de preservación': 'Preservation date',
+  'Cerrar tubos sin usar como sin muestra (NA / NOT_COLLECTED)': 'Close unused tubes as no sample (NA / NOT_COLLECTED)',
   'Tubos desde': 'Tubes from',
   escrito: 'typed',
   'CAM desde': 'CAM from',
@@ -53,10 +58,10 @@ export default {
   'Un tubo escaneado o escrito en una tarjeta hace que las siguientes sigan desde él.':
     'A tube scanned or typed on a card makes the next cards go on from it.',
   Cambiar: 'Change',
-  'Gradilla en uso (siguiente tubo libre)': 'Rack in use (next free tube)',
+  'Rack en uso (siguiente tubo libre)': 'Rack in use (next free tube)',
   'o escribe el primer tubo': 'or type the first tube',
   Usar: 'Use',
-  'Que la app elija la gradilla': 'Let the app choose the rack',
+  'Que la app elija el rack': 'Let the app choose the rack',
   'Primer CAM': 'First CAM',
   'Vacío: el siguiente libre ({cam}).': 'Empty: the next free one ({cam}).',
   'Busca y añade mariposas: aquí eliges qué va en los tubos, la fecha y el medio, y las guardas.':

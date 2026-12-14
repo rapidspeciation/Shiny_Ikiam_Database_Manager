@@ -102,23 +102,39 @@ function params(extra: Record<string, string> = {}) {
   for (const [k, v] of Object.entries(map)) if (v) out.set(k, v)
   return out
 }
+// Keep judged cards on screen for undo, but only matching cards still occupy
+// positions in the next server query.
+const remaining = computed(() => page.value?.issues.filter(i =>
+  status.value === 'all' || (i.verdict?.verdict ?? 'pending') === status.value,
+).length ?? 0)
+const nextOffset = computed(() => (page.value?.offset ?? 0) + remaining.value)
+function nextPage() {
+  if (nextOffset.value === offset.value) void load()
+  else offset.value = nextOffset.value
+}
+let generation = 0
+const loadError = ref('')
 async function load() {
+  const mine = ++generation
+  loadError.value = ''
   loading.value = true
   try {
-    page.value = await api<ReviewPage>(`review?${params()}`)
+    const fresh = await api<ReviewPage>(`review?${params()}`)
+    if (mine === generation) page.value = fresh
   } catch (e) {
-    notify(errorText(e), 'error')
+    if (mine === generation) loadError.value = errorText(e)
   } finally {
-    loading.value = false
+    if (mine === generation) loading.value = false
   }
 }
 /** Counts and the "ready to apply" number after a verdict, keeping the cards on screen (who decided stays visible). */
 async function refreshCounts() {
+  const mine = generation
   try {
     const fresh = await api<ReviewPage>(`review?${params({ limit: '1', offset: '0' })}`)
-    if (page.value) Object.assign(page.value, { counts: fresh.counts, statuses: fresh.statuses, agreed: fresh.agreed })
-  } catch {
-    /* The next load shows them. */
+    if (mine === generation && page.value) Object.assign(page.value, { total: fresh.total, counts: fresh.counts, statuses: fresh.statuses, agreed: fresh.agreed })
+  } catch (e) {
+    if (mine === generation) loadError.value = errorText(e)
   }
 }
 
@@ -202,9 +218,13 @@ const groupLabel = computed(() => {
 })
 
 function applyVerdict(ids: Set<string>, verdict: Verdict) {
-  for (const issue of page.value?.issues ?? []) if (ids.has(issue.id)) issue.verdict = verdict
+  if (!page.value) return
+  const before = remaining.value
+  for (const issue of page.value.issues) if (ids.has(issue.id)) issue.verdict = verdict
+  page.value.total += remaining.value - before
 }
-async function judge(issue: Issue, verdict: string, value?: string, comment?: string) {
+async function judge(issue: Issue, verdict: string, value: string | undefined, comment: string | undefined, finish: (error?: string) => void) {
+  if (busy.value) return
   busy.value = true
   try {
     const out = await api<{ ids: string[]; verdict: Verdict }>('review/verdicts', {
@@ -212,9 +232,10 @@ async function judge(issue: Issue, verdict: string, value?: string, comment?: st
       body: { ids: [issue.id], verdict, value, comment },
     })
     applyVerdict(new Set(out.ids), out.verdict)
-    refreshCounts()
+    finish()
+    await refreshCounts()
   } catch (e) {
-    notify(errorText(e), 'error')
+    finish(errorText(e))
   } finally {
     busy.value = false
   }
@@ -233,7 +254,9 @@ async function judgeBatch(issue: Issue, verdict: string) {
     })
     applyVerdict(new Set(out.ids), out.verdict)
     notify(verdict === 'accepted' ? t('{n} aceptados', { n: out.saved }) : t('{n} rechazados', { n: out.saved }), 'success')
-    refreshCounts()
+    // A group may remove cards before this offset as well.
+    if (offset.value && out.ids.some(id => !page.value?.issues.some(i => i.id === id))) offset.value = 0
+    else await refreshCounts()
   } catch (e) {
     notify(errorText(e), 'error')
   } finally {
@@ -241,9 +264,11 @@ async function judgeBatch(issue: Issue, verdict: string) {
   }
 }
 async function prepare() {
+  if (busy.value) return
   busy.value = true
   try {
     const out = await api<{ rows: number; tasks: number }>('chat/proposals/from-review', { method: 'POST', body: {} })
+    await refreshCounts()
     notify(
       tn(
         out.rows,
@@ -430,31 +455,31 @@ const filtered = computed(
             />
           </span>
           <span v-if="page" class="ml-auto tabular-nums whitespace-nowrap text-stone-600">{{
-            page.total
+            remaining
               ? $t('{from}–{to} de {total}', {
                   from: page.offset + 1,
-                  to: Math.min(page.offset + page.limit, page.total),
+                  to: nextOffset,
                   total: page.total,
                 })
-              : '0'
+              : page.total
           }}</span>
           <button
             class="btn-ghost"
-            :disabled="!page?.offset"
+            :disabled="loading || busy || !page?.offset"
             :title="$t('Anteriores')"
-            @click="offset = Math.max(0, offset - PAGE)"
+            @click="offset = Math.max(0, (page?.offset ?? 0) - PAGE)"
           >
             <ChevronLeft :size="16" />
           </button>
           <button
             class="btn-ghost"
-            :disabled="!page || page.offset + page.limit >= page.total"
+            :disabled="loading || busy || !page || nextOffset >= page.total"
             :title="$t('Siguientes')"
-            @click="offset += PAGE"
+            @click="nextPage"
           >
             <ChevronRight :size="16" />
           </button>
-          <button class="btn-ghost" :disabled="loading" :title="$t('Volver a revisar')" @click="load">
+          <button class="btn-ghost" :disabled="busy || loading" :title="$t('Volver a revisar')" @click="load">
             <RefreshCw :size="15" :class="{ 'animate-spin': loading }" />
           </button>
         </div>
@@ -467,7 +492,7 @@ const filtered = computed(
             $tn(page.agreed.fixes, '{n} arreglo aceptado listo para aplicar', '{n} arreglos aceptados listos para aplicar')
           }}</strong>
           <span v-if="page.agreed.tasks">· {{ $tn(page.agreed.tasks, '{n} tarea en Drive', '{n} tareas en Drive') }}</span>
-          <span class="text-emerald-800">{{ $t('Pídele en T3: «aplica las correcciones acordadas»') }}</span>
+          <span class="text-emerald-800">{{ $t('Pídele al Asistente: «aplica las correcciones acordadas»') }}</span>
           <button
             v-if="page.agreed.fixes"
             class="btn ml-auto py-1"
@@ -486,7 +511,11 @@ const filtered = computed(
 
         <div ref="list" class="min-h-0 flex-1 overflow-auto bg-stone-50">
           <div class="space-y-2 p-2">
-            <p v-if="!page" class="p-6 text-sm text-stone-500">{{ $t('Revisando…') }}</p>
+            <div v-if="loadError" role="alert" class="flex items-center gap-2 rounded bg-red-50 p-3 text-red-800">
+              <span class="flex-1">{{ loadError }}</span>
+              <button class="btn min-h-11" @click="load">{{ $t('Reintentar') }}</button>
+            </div>
+            <p v-else-if="!page" class="p-6 text-sm text-stone-500">{{ $t('Revisando…') }}</p>
             <p v-else-if="!page.issues.length" class="p-6 text-sm text-stone-500">
               {{ $t('No hay nada {status} con estos filtros.', { status: statusWord }) }}
             </p>
@@ -496,7 +525,7 @@ const filtered = computed(
               :issue="issue"
               :kind-label="page?.kinds[issue.kind] ?? issue.kind"
               :can-edit="session.canEdit"
-              :busy="busy"
+              :busy="busy || loading"
               @verdict="judge"
               @batch="judgeBatch"
               @group="key => (group = key)"

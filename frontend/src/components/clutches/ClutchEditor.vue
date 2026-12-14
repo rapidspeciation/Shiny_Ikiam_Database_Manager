@@ -15,6 +15,8 @@ import { useClutchRecord } from '../../composables/useClutchRecord'
 import { useKeyboard } from '../../composables/usePhone'
 import { useParents } from '../../composables/useParents'
 import type { ClutchDay } from '../../composables/useClutchDay'
+import { requestId } from '../../lib/api'
+import { stagedSaving } from '../../lib/stagedSwitch'
 import { isBlank } from '../../lib/cells'
 import {
   COUNTS,
@@ -206,7 +208,11 @@ async function finish(state: 'checked' | 'verify' = 'checked', note = '') {
     if (pending.edits[r.id]) {
       await waitIdle()
       // Kept in the app for everyone until «Guardar en Google Sheets» (server/staged.mjs).
-      const result = await pending.save('')
+      const result = await pending.save('', { ids: [r.id], atomic: true })
+      if (pending.edits[r.id] && !result.staged && !result.saved) {
+        message.value = result.queued ? t('Pendiente de envío') : t('No se guardó la lista.')
+        return
+      }
       actionId = result.actionId
       stagedEntry = result.stagedEntry
       const refused = Object.entries(pending.issues).find(([k]) => k.startsWith(`${r.id}:`))
@@ -222,7 +228,7 @@ async function finish(state: 'checked' | 'verify' = 'checked', note = '') {
     verifyNote.value = ''
     opened.value = { id: r.id, values: Object.fromEntries(props.columns.map(c => [c.key, norm(c.key, current(c.key))])) }
     notify(
-      state === 'verify'
+      !inSheet.value ? t('En la app. Falta subir a Google Sheets.') : state === 'verify'
         ? t('Clutch {clutch} marcado por verificar', { clutch: label.value })
         : fields.length
           ? t('Clutch {clutch} guardado en la app y revisado', { clutch: label.value })
@@ -264,7 +270,7 @@ function stateOf(stage: Stage) {
 /** The groups selected in each stage (indexes into its parentheses). */
 const selected = ref<Partial<Record<Stage, number[]>>>({})
 /** This opening's steps, newest last: what each changed in the row (to put back) and its record in the app (to take back). */
-const steps = ref<{ id: string | null; before: Record<string, CellValue>; fields: string[] }[]>([])
+const steps = ref<{ id: string | null; request?: string; lines?: string[]; before: Record<string, CellValue>; fields: string[] }[]>([])
 const stepsOf = (field: string) => steps.value.filter(s => s.fields.includes(field)).length
 /** The note each event wrote in NOTES (by event id), to take it out with the event. */
 const madeNotes = new Map<string, string>()
@@ -298,6 +304,16 @@ async function apply(plan: Plan, { notes = [], dates = [] }: { notes?: (string |
   const step: (typeof steps.value)[number] = { id: null, before, fields }
   steps.value = [...steps.value, step]
   if (!inSheet.value || (!plan.events.length && !plan.groups.length && !plan.log.length)) return
+  const edit = pending.edits[r.id]
+  if (stagedSaving() && edit) {
+    step.request = requestId()
+    step.lines = lines.filter(Boolean)
+    edit.purpose = 'clutches'
+    const queue = edit.clutchSteps ??= []
+    queue.push({ requestId: step.request, events: plan.events, groups: plan.groups, log: plan.log })
+    pending.persist()
+    return
+  }
   try {
     const saved = await props.day.addStep({ recordId: r.id, events: plan.events, groups: plan.groups, log: plan.log })
     step.id = saved.id
@@ -310,11 +326,26 @@ async function apply(plan: Plan, { notes = [], dates = [] }: { notes?: (string |
   }
 }
 /** Undoes this opening's last step: the row as it was before it, its events and groups taken back. */
-async function undoStep() {
-  const step = steps.value.at(-1)
+async function undoStep(field: string) {
+  const r = row.value
+  if (!r || pending.saving) return
+  const step = [...steps.value].reverse().find(s => s.fields.includes(field))
   if (!step) return
-  steps.value = steps.value.slice(0, -1)
-  for (const [field, value] of Object.entries(step.before)) setValue(field, value)
+  const local = pending.edits[r.id]?.clutchSteps?.some(s => s.requestId === step.request)
+  steps.value = steps.value.filter(s => s !== step)
+  for (const [key, value] of Object.entries(step.before)) {
+    if (key === 'NOTES' && step.lines) {
+      let text = get(key)
+      for (const line of step.lines) text = withoutNote(text, line)
+      setValue(key, text)
+    } else setValue(key, value)
+  }
+  const edit = pending.edits[r.id]
+  if (step.request && edit) {
+    if (local) edit.clutchSteps = edit.clutchSteps?.filter(s => s.requestId !== step.request)
+    else (edit.clutchSteps ??= []).push({ requestId: requestId(), undo: step.request })
+    pending.persist()
+  }
   if (step.id)
     try {
       await props.day.undoStep(step.id)
@@ -324,7 +355,8 @@ async function undoStep() {
 }
 /** Today's changes to a count taken back: this opening's steps on it undone, then the formula it had this morning. */
 async function backToMorning(field: string, morning: CellValue | undefined) {
-  while (steps.value.length && steps.value.at(-1)!.fields.includes(field)) await undoStep()
+  if (pending.saving) return
+  while (stepsOf(field) && !pending.saving) await undoStep(field)
   setValue(field, morning ?? savedOf(field))
 }
 /** A stage's first date, from its first gain (or NA when the day is not known). */
@@ -543,6 +575,14 @@ async function removeOpened() {
   const line = o.event ? madeNotes.get(o.event.id) : undefined
   if (line) setValue('NOTES', withoutNote(get('NOTES'), line))
   try {
+    const edit = row.value && pending.edits[row.value.id]
+    if (stagedSaving() && edit) {
+      const queue = edit.clutchSteps ??= []
+      if (o.event) queue.push({ requestId: requestId(), remove: o.event.id })
+      if (r.list) queue.push({ requestId: requestId(), groups: [{ field: s.field, list: r.list }], events: [], log: [] })
+      pending.persist()
+      return
+    }
     if (o.event) await props.day.removeEvent(o.event.id)
     if (r.list && row.value && inSheet.value) await props.day.addStep({ recordId: row.value.id, groups: [{ field: o.field, list: r.list }] })
   } catch (err) {
@@ -834,8 +874,8 @@ const endedText = (e: ClutchState['ended']) =>
           {{ $t('Clutch {clutch}', { clutch: label }) }}
           <span v-if="!isBlank(get('Generation')) && get('Generation') !== 'NA'" class="ml-1 rounded bg-violet-100 px-1.5 text-sm font-medium text-violet-800">{{ get('Generation') }}</span>
         </p>
-        <p class="truncate text-xs text-stone-500">
-          {{ isBlank(get('SPECIES')) ? $t('sin especie') : get('SPECIES') }} · {{ $t('fila {row}', { row: row.row }) }}
+        <p class="whitespace-normal [overflow-wrap:anywhere] text-xs text-stone-500">
+          {{ isBlank(get('SPECIES')) ? $t('sin especie') : get('SPECIES') }} · {{ inSheet ? $t('fila {row}', { row: row.row }) : $t('Disponible al guardar en Google Sheets') }}
         </p>
       </div>
       <button
@@ -925,7 +965,7 @@ const endedText = (e: ClutchState['ended']) =>
           :value="countOf(s.count)"
           :saved="savedOf(s.count)"
           :dirty="dirty(s.count)"
-          :editable="editable(s.count)"
+          :editable="editable(s.count) && inSheet"
           :locked="lockedFormula(row, s.count, formulas)"
           :more="MORE[s.count]()"
           :start-of-day="startOfDay(s.count)"
@@ -950,7 +990,7 @@ const endedText = (e: ClutchState['ended']) =>
           @group-photos="groupPhotos(s.stage, $event)"
           @photo="stagePhoto(s.stage)"
           @note="openNote(s.count)"
-          @undo="undoStep"
+          @undo="undoStep(s.count)"
           @back-to-morning="backToMorning(s.count, startOfDay(s.count))"
           @register="preserving = $event"
         >
@@ -1119,7 +1159,7 @@ const endedText = (e: ClutchState['ended']) =>
                 @open="openTerm($event, null, 'NUMBER OF PUPAE/LARVAE FOR DISECTIONS')"
                 @empty-tap="opened2 = null"
                 @panel-opened="closeInline"
-                @undo="undoStep"
+                @undo="undoStep('NUMBER OF PUPAE/LARVAE FOR DISECTIONS')"
               >
                 <template #term>
                 <EventSheet
@@ -1243,14 +1283,14 @@ const endedText = (e: ClutchState['ended']) =>
     </div>
     <footer
       v-show="!tight"
-      class="relative z-10 flex items-center gap-2 border-t border-stone-200 bg-surface px-3 py-2"
+      class="relative z-10 flex flex-wrap items-center gap-2 border-t border-stone-200 bg-surface px-3 py-2"
       :class="docked ? '' : 'pb-[calc(0.5rem+env(safe-area-inset-bottom))]'"
       :style="lift ? { transform: `translateY(-${lift}px)` } : undefined"
     >
-      <span class="min-w-0 flex-1 text-xs text-stone-600">
+      <span class="min-w-0 basis-full text-xs text-stone-600 sm:flex-1">
         <template v-if="pending.saving"><Loader2 :size="12" class="inline animate-spin" /> {{ $t('Guardando…') }}</template>
         <template v-else-if="rowPending">{{ $tn(rowPending, '{n} cambio por guardar', '{n} cambios por guardar') }}</template>
-        <template v-else-if="changedFields.length">{{ $t('Guardado en Google Sheets') }}</template>
+        <template v-else-if="changedFields.length">{{ stagedSaving() ? $t('En la app. Falta subir a Google Sheets.') : $t('Guardado en Google Sheets') }}</template>
         <template v-else-if="checkedLine">{{ checkedLine }}</template>
         <template v-else>{{ $t('Sin cambios') }}</template>
       </span>
@@ -1266,6 +1306,7 @@ const endedText = (e: ClutchState['ended']) =>
         <template v-else>
           <button
             class="grid h-12 w-12 shrink-0 place-items-center rounded-lg border border-orange-300 text-orange-800 active:bg-orange-50"
+            v-if="inSheet"
             :aria-label="$t('Pedir que alguien lo verifique')"
             :title="$t('Pedir que alguien lo verifique')"
             :disabled="finishing"
@@ -1273,9 +1314,9 @@ const endedText = (e: ClutchState['ended']) =>
           >
             <AlertTriangle :size="18" />
           </button>
-          <button class="btn-primary h-12 px-4 text-base" :disabled="finishing" @click="finish()">
+          <button class="btn-primary min-h-12 min-w-0 flex-1 whitespace-normal px-2 text-base leading-tight" :disabled="finishing" @click="finish()">
             <Loader2 v-if="finishing" :size="18" class="animate-spin" /><Check v-else :size="18" />
-            {{ changedFields.length || rowPending ? $t('Guardar y marcar como revisado') : status?.review === 'verify' ? $t('Marcar como verificado') : $t('Marcar como revisado') }}
+            {{ !inSheet ? $t('Guardar') : changedFields.length || rowPending ? $t('Guardar y marcar como revisado') : status?.review === 'verify' ? $t('Marcar como verificado') : $t('Marcar como revisado') }}
           </button>
         </template>
       </template>

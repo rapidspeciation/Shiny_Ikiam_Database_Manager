@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createAssistant } from '../server/assistant.mjs';
 import { Store } from '../server/store.mjs';
 import { LocalSheets } from '../server/sheets.mjs';
 import { FOLDER, LocalDrive } from '../server/drive.mjs';
@@ -171,8 +172,28 @@ async function fixture(t, { originalsGb, fetchImpl, listed = [], identifier = nu
     show: batch => (cards.push(['show', batch.status]), { link: 'https://app/#/propuestas/' + batch.id }),
     tell: batch => cards.push(['tell', batch.status]),
   });
-  return { dir, drive, photos, planned, cards };
+  return { dir, drive, photos, planned, cards, store };
 }
+
+test('Drive apply rejects the revision shown before a second reviewer corrected an ID', async t => {
+  const { dir, drive, photos, store } = await fixture(t);
+  const started = await photos.run('drive_photos', { folder: 'Upload' }, kim, {});
+  await photos.idle();
+  const assistant = createAssistant({ store, config: { drive, drivePhotosCache: join(dir, 'cache') } });
+  const path = `/api/drive-photos/${started.batch}`;
+  const before = await assistant.handle({ method: 'GET', path, user: kim, query: {} });
+  assert.equal(before.status, 200);
+  assert.ok(before.body.revision);
+  const edited = await assistant.handle({
+    method: 'POST', path: path + '/edit', user: kim,
+    body: { changes: [{ file: id(14), id: 'CAM000002' }] },
+  });
+  assert.equal(edited.body.changed, 1);
+  const stale = await assistant.handle({ method: 'POST', path: path + '/apply', user: kim, body: { revision: before.body.revision } });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.error.code, 'photos_changed');
+  assert.equal(photos.batch(started.batch).status, 'ready');
+});
 
 test('a folder read on the server: the batch in order, what to look at, corrections, and its changes on Drive', async t => {
   const { dir, photos, planned, cards } = await fixture(t);

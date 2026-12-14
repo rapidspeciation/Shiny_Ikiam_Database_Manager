@@ -188,6 +188,12 @@ test('tube IDs must be unique across both main sheets, including on edits', asyn
     ),
     e => e.details.items.some(i => i.code === 'DUPLICATE_ID'),
   );
+  for (const values of [{ Tube_2_id: 'FS00000020' }, { Tube_1_id: 'FS00000031', Tube_2_id: 'FS00000031' }]) {
+    await assert.rejects(
+      applyBatch(store, { requestId: randomUUID(), edits: [{ id: at('Collection_data', 2).id, values }] }, user),
+      e => e.details.items.some(i => i.code === 'DUPLICATE_ID'),
+    );
+  }
   // Moving an ID from one row to another in the same save is allowed.
   const moved = await applyBatch(
     store,

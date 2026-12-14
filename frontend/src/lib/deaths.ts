@@ -271,23 +271,28 @@ const SAMPLE_FIELDS = ['CAM_ID', 'Tube_1_id', 'Tube_2_id', 'Tube_3_id', 'Tube_4_
 /** Searchable text: upper case, spaces gone (a phone keyboard may add one). */
 export const searchKey = (text: string) => text.toUpperCase().replace(/\s+/g, '')
 
-/** Every butterfly with an Insectary ID (the first row of a repeated ID), built once per version of the sheet. */
+/** Every butterfly with an Insectary ID (prefer a living butterfly over a historical death), built once per version of the sheet. */
 export function buildIndex(rows: TableRow[]): Entry[] {
-  const seen = new Set<string>()
+  const seen = new Map<string, number>()
   const out: Entry[] = []
   for (const row of rows) {
     const raw = row.values.Insectary_ID
     if (!row.observed || isBlank(raw)) continue
     const id = String(raw).trim()
     const key = searchKey(id)
-    if (seen.has(key)) continue
-    seen.add(key)
+    const previous = seen.get(key)
+    if (previous !== undefined) {
+      const old = out[previous].row
+      if (lifeOf(f => old.values[f] ?? null).state === 'alive' || lifeOf(f => row.values[f] ?? null).state !== 'alive') continue
+    }
     const samples: string[] = []
     for (const f of SAMPLE_FIELDS) {
       const v = row.values[f]
       if (!isBlank(v)) samples.push(searchKey(String(v)))
     }
-    out.push({ row, id, key, samples, order: row.row })
+    const at = previous ?? out.length
+    seen.set(key, at)
+    out[at] = { row, id, key, samples, order: row.row }
   }
   return out
 }

@@ -184,9 +184,11 @@ test('the live list: "unchanged" when nothing changed but this page\'s own edits
   assert.equal((await list('A', held)).body.proposals.length, 1);
 });
 
-test('the app: T3 status names its environment, a page address without its # is redirected', async () => {
+test('the app: T3 status names its environment, clean SPA routes serve index.html with base', async () => {
   const home = mkdtempSync(join(tmpdir(), 'ithomiini-t3-'));
   mkdirSync(join(home, 'userdata'));
+  mkdirSync(join(home, 'web'));
+  writeFileSync(join(home, 'web', 'index.html'), '<!doctype html><html><head><script src="./theme-boot.js"></script></head><body></body></html>');
   const ENV = '4e6c4765-8cfa-4adc-b761-3c3bae2ae7e0';
   writeFileSync(join(home, 'userdata', 'environment-id'), `${ENV}\n`);
   const store = new Store({ localMode: true }, { sheets: new LocalSheets(SEED) });
@@ -197,6 +199,7 @@ test('the app: T3 status names its environment, a page address without its # is 
       secureCookies: false,
       setupToken: 'test-setup-secret',
       syncIntervalMs: 0,
+      webRoot: join(home, 'web'),
       t3: { url: 'https://t3.example.org', local: 'http://127.0.0.1:9', home },
     },
     { store, skipInitialSync: true },
@@ -219,15 +222,20 @@ test('the app: T3 status names its environment, a page address without its # is 
       // Nor does it answer (port 9): its version is not known.
       version: null,
     });
-    // A page's address typed without its #: sent to the app's own (its files load relative to it).
+    // Clean history routes serve the SPA shell directly with <base href="/ithomiini/" />; base without slash redirects.
     const site = `http://127.0.0.1:${address.port}`;
     const to = async url => {
       const out = await fetch(`${site}${url}`, { redirect: 'manual' });
-      return [out.status, out.headers.get('location')];
+      return [out.status, out.headers.get('location'), await out.text()];
     };
-    assert.deepEqual(await to(`/ithomiini/propuestas/${THREAD}`), [302, `/ithomiini/#/propuestas/${THREAD}`]);
-    assert.deepEqual(await to(`/ithomiini/propuestas?chat=${THREAD}`), [302, `/ithomiini/#/propuestas?chat=${THREAD}`]);
-    assert.deepEqual(await to('/ithomiini'), [302, '/ithomiini/']);
+    const deep = await to(`/ithomiini/propuestas/${THREAD}`);
+    assert.equal(deep[0], 200);
+    assert.ok(deep[2].includes('<base href="/ithomiini/" />'));
+    const byChat = await to(`/ithomiini/propuestas?chat=${THREAD}`);
+    assert.equal(byChat[0], 200);
+    assert.ok(byChat[2].includes('<base href="/ithomiini/" />'));
+    const bare = await to('/ithomiini');
+    assert.deepEqual(bare.slice(0, 2), [302, '/ithomiini/']);
     assert.equal((await to('/ithomiini/propuestas/assets/index-abc.js'))[0], 404);
   } finally {
     await app.close();

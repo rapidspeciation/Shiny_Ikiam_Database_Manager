@@ -8,6 +8,7 @@ import { formatSerial } from '../../lib/dates'
 import { sortRecorded, type RecordedOrder, type RecordedSort } from '../../lib/deathsCart'
 import type { CellValue, TableRow } from '../../lib/types'
 import { usePending } from '../../stores/pending'
+import { appHref } from '../../lib/appRoot'
 import { t } from '../../lib/i18n'
 
 /** A death in «Registradas hoy»: saved (with its changes, to undo them), or not in Google Sheets yet. */
@@ -138,7 +139,10 @@ const undoTitle = (item: RecordedItem) =>
           :class="editing === item.row.id ? 'bg-brand-50 ring-2 ring-brand-600 ring-inset' : ''"
           :data-recorded-id="facts(item).id"
         >
-          <button
+          <a v-if="pending.tubeRows.has(item.row.id)" :href="appHref('/tubos')" class="flex min-h-12 w-full items-center gap-2 px-3 text-sm text-brand-text">
+            <strong>{{ facts(item).id }}</strong> <span class="underline">{{ $t('Revisa el lote en Tubos.') }}</span>
+          </a>
+          <button v-else
             class="flex min-h-12 min-w-0 flex-1 items-center gap-3 px-3 py-1.5 text-left active:bg-stone-50"
             :aria-label="$t('Corregir la muerte de {id}', { id: facts(item).id })"
             :disabled="!canEdit"
@@ -163,7 +167,7 @@ const undoTitle = (item: RecordedItem) =>
             <Pencil v-if="canEdit" :size="15" class="shrink-0 text-stone-400" />
           </button>
           <button
-            v-if="canEdit"
+            v-if="canEdit && !pending.tubeRows.has(item.row.id)"
             class="grid h-12 w-12 shrink-0 place-items-center text-stone-600 active:bg-stone-100 disabled:opacity-30"
             :aria-label="undoTitle(item)"
             :title="undoTitle(item)"

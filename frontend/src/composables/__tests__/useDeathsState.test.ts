@@ -93,6 +93,7 @@ describe('the IDs and choices Muertes keeps', () => {
     await nextTick()
     const reloaded = createDeathsState()
     expect(reloaded.picked.value).toEqual(['E1D', 'E2D'])
+    expect(reloaded.samples.E1D).toEqual({ cam: 'CAM078001', tube: 'FS1' })
     expect(reloaded.cause.value).toBe('Unknown')
     expect(reloaded.preserved.value).toBe(true)
     // The date chosen is kept the same day.

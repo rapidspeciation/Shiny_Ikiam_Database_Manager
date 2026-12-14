@@ -315,12 +315,12 @@ function onArrow() {
             :id="optionId(i)"
             role="option"
             :aria-selected="i === active"
-            class="flex cursor-pointer items-baseline gap-3 px-2.5 py-1 whitespace-nowrap text-stone-800 hover:bg-stone-100 pointer-coarse:py-2.5"
+            class="flex cursor-pointer items-baseline gap-3 px-2.5 py-1 whitespace-normal leading-snug pointer-coarse:min-h-11 text-stone-800 hover:bg-stone-100 pointer-coarse:py-2.5"
             :class="{ 'is-pick': i === active, 'text-stone-500': o === EMPTY }"
             @click="take(o)"
           >
             <slot name="option" :option="o">
-              <span class="min-w-0 truncate">{{ o.label }}</span>
+              <span class="min-w-0 [overflow-wrap:anywhere]">{{ o.label }}</span>
               <span v-if="o.hint" class="ml-auto text-xs text-stone-500">{{ o.hint }}</span>
             </slot>
           </div>

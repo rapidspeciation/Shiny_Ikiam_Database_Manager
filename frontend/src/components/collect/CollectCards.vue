@@ -47,6 +47,7 @@ const {
   loadFreeIds,
   saving,
   save,
+  failed,
   lastSave,
   undoing,
   undo,
@@ -104,6 +105,7 @@ function another(d: Draft) {
   reveal(copy.key)
 }
 function removeCard(d: Draft, n: number) {
+  if (!isEmptyDraft(d) && !window.confirm(t('¿Quitar la mariposa {n}?', { n }))) return
   remove(d.key)
   if (!isEmptyDraft(d)) notify(t('Quitada la mariposa {n}', { n }))
 }
@@ -210,7 +212,7 @@ const today = todayIso()
 </script>
 
 <template>
-  <div class="flex h-full flex-col bg-stone-50" @focusin="onFocusIn">
+  <div :inert="saving" class="flex h-full flex-col bg-stone-50" @focusin="onFocusIn">
     <div ref="scroller" class="min-h-0 flex-1 overflow-y-auto" :style="keyboard.open.value ? { paddingBottom: `${keyboard.cover.value}px` } : undefined">
       <!-- The day in one line (a tap opens it), the view and the history: always at the top. -->
       <div class="sticky top-0 z-20 flex items-center gap-2 border-b border-stone-200 bg-surface px-3 py-2">
@@ -282,7 +284,7 @@ const today = todayIso()
           <h2 class="mb-1.5 text-sm font-semibold text-stone-700">{{ $t('Por especie') }}</h2>
           <ul class="divide-y divide-stone-100 overflow-hidden rounded-xl border border-stone-200 bg-surface text-sm">
             <li v-for="s in totals" :key="s.species" class="flex items-center gap-2 px-3 py-2">
-              <span class="min-w-0 flex-1 truncate italic">{{ s.species }}</span>
+              <span class="min-w-0 flex-1 whitespace-normal italic">{{ s.species }}</span>
               <span v-if="s.female" class="flex items-center gap-0.5 tabular-nums"><SexBadge sex="female" />{{ s.female }}</span>
               <span v-if="s.male" class="flex items-center gap-0.5 tabular-nums"><SexBadge sex="male" />{{ s.male }}</span>
               <span v-if="s.other" class="text-stone-500 tabular-nums">?{{ s.other }}</span>
@@ -329,7 +331,7 @@ const today = todayIso()
             <button class="btn h-13 shrink-0 px-4 text-base" :aria-label="$t('Añadir mariposa')" @click="addButterfly"><Plus :size="20" /></button>
             <button class="btn-primary h-13 flex-1 text-base" :disabled="saving || !!blocker.text" @click="askSave">
               <Loader2 v-if="saving" :size="18" class="animate-spin" />
-              {{ saving ? $t('Guardando…') : $tn(drafts.length, 'Guardar {n} mariposa', 'Guardar {n} mariposas') }}
+              {{ saving ? $t('Guardando…') : failed ? $t('Reintentar') : $tn(drafts.length, 'Guardar {n} mariposa', 'Guardar {n} mariposas') }}
             </button>
           </div>
         </template>

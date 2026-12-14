@@ -32,18 +32,20 @@ export function useKeyboard() {
   const visibleBottom = ref(typeof window === 'undefined' ? 0 : window.innerHeight)
   const update = () => {
     const view = window.visualViewport
-    if (!view) return
-    visibleTop.value = view.offsetTop
-    visibleBottom.value = view.offsetTop + view.height
+    const height = view?.height ?? window.innerHeight
+    visibleTop.value = view?.offsetTop ?? 0
+    visibleBottom.value = visibleTop.value + height
     cover.value = Math.max(0, Math.round(window.innerHeight - visibleBottom.value))
-    open.value = view.height < window.innerHeight - 120
+    open.value = height < window.innerHeight - 120 || (window.innerWidth < 640 && height < 480)
   }
   onMounted(() => {
     update()
+    window.addEventListener('resize', update)
     window.visualViewport?.addEventListener('resize', update)
     window.visualViewport?.addEventListener('scroll', update)
   })
   onBeforeUnmount(() => {
+    window.removeEventListener('resize', update)
     window.visualViewport?.removeEventListener('resize', update)
     window.visualViewport?.removeEventListener('scroll', update)
   })

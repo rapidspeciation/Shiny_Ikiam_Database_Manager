@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpecimenLine from '../SpecimenLine.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, toRaw, watch } from 'vue'
 import {
   AlertTriangle,
@@ -291,7 +292,7 @@ function ownOf(field: ChoiceKey) {
 }
 const KINDS: { kind: SampleKind; name: () => string }[] = [
   { kind: 'whole', name: () => t('Cuerpo entero') },
-  { kind: 'clip', name: () => t('Corte de ala') },
+  { kind: 'clip', name: () => t('Wing clip') },
   { kind: 'parts', name: () => t('Por partes') },
   { kind: 'none', name: () => t('No preservada') },
 ]
@@ -385,12 +386,10 @@ const otherRacks = computed(() => racks.value.filter(s => !insectaryRacks.value.
 // --- The runs of free IDs: the server's (skipping IDs used anywhere), counted up here until they arrive
 /** CAMs and tubes the sheet's butterflies have (search key → Insectary ID). */
 const usedHere = computed(() => usedSamples(index.value))
-/** CAMs and tubes in unsaved changes of rows that are not cards. */
+/** A tube waiting to be saved is reserved, including on this same card. */
 const pendingUsed = computed(() => {
-  const mine = new Set(cards.value.map(r => r.id))
   const out = new Map<string, string>()
-  for (const e of Object.values(pending.edits)) {
-    if (mine.has(e.id)) continue
+  for (const e of [...Object.values(pending.edits), ...pending.creates]) {
     for (const [f, v] of Object.entries(e.values))
       if ((f === 'CAM_ID' || /^Tube_\d_id/.test(f)) && !isBlank(v)) out.set(normalizeId(String(v)), t('{label} (sin guardar)', { label: e.label }))
   }
@@ -399,7 +398,7 @@ const pendingUsed = computed(() => {
 const runs = reactive(new Map<string, string[]>())
 const asked = new Set<string>()
 function run(start: string, count: number): string[] {
-  const have = runs.get(start)
+  const have = runs.get(start)?.filter(value => !usedHere.value.has(value))
   if (have && have.length >= count) return have
   const want = Math.ceil(count / 20) * 20
   const key = `${start}:${want}`
@@ -418,12 +417,14 @@ function run(start: string, count: number): string[] {
 const needs = computed(() =>
   cards.value.map(row => {
     const choice = choiceOf(row)
-    const free = freeSlots(get(row)).length
+    const alreadyWhole = choice.kind === 'whole' && tubesIn(get(row)).some(tube => tube.tissue === WHOLE)
+    const free = alreadyWhole ? 0 : freeSlots(get(row)).length
     const want = choice.kind === 'none' ? 0 : Math.min(tubesOf(choice), free)
     return {
       row,
       id: idOf(row),
       choice,
+      alreadyWhole,
       free,
       cam: choice.kind !== 'none' && free > 0 && isBlank(pending.value(row, 'CAM_ID')),
       tubes: want,
@@ -664,11 +665,15 @@ const plans = computed(() => {
   return out
 })
 const toSave = computed(() => cards.value.filter(r => plans.value.get(r.id)?.length))
-const readyCount = computed(() => needs.value.filter(n => !(problems.value.get(n.id) ?? []).length).length)
+const readyCount = computed(() =>
+  needs.value.filter(n => !pending.edits[n.row.id] && !n.alreadyWhole && !problems.value.get(n.id)?.length).length,
+)
 /** Why Save cannot run yet; `id` and `field` take you to it. */
 const blocker = computed<{ text: string; id?: string; field?: Field }>(() => {
   if (!cards.value.length) return { text: t('Añade al menos una mariposa') }
   for (const n of needs.value) {
+    if (pending.edits[n.row.id]) return { id: n.id, text: t('Revisa los cambios pendientes de {id} antes de asignar más tubos.', { id: n.id }) }
+    if (n.alreadyWhole) return { id: n.id, text: t('{id} ya tiene un tubo de cuerpo entero.', { id: n.id }) }
     const list = problems.value.get(n.id) ?? []
     if (!list.length) continue
     const total = [...problems.value.values()].filter(l => l.length).length - 1
@@ -677,12 +682,6 @@ const blocker = computed<{ text: string; id?: string; field?: Field }>(() => {
   }
   if (!toSave.value.length) return { text: t('Nada que escribir: esas filas ya tienen sus tubos') }
   return { text: '' }
-})
-const otherPending = computed(() => {
-  const mine = new Set(cards.value.map(r => r.id))
-  let n = pending.creates.length
-  for (const e of Object.values(pending.edits)) if (!mine.has(e.id)) n += Object.keys(e.values).length
-  return n
 })
 const summary = computed(() => {
   const ids = cards.value.map(idOf)
@@ -708,9 +707,6 @@ interface Label {
 const saving = ref(false)
 const lastSave = ref<null | { actionId: string; ids: string[]; count: number; labels: Label[]; typed: Record<string, Typed>; own: typeof own.value }>(null)
 const undoing = ref(false)
-const waitIdle = async () => {
-  for (let i = 0; i < 300 && pending.saving; i++) await new Promise(r => setTimeout(r, 100))
-}
 function labelsOf(rows: TableRow[]): Label[] {
   return rows.flatMap(row => {
     const n = needs.value.find(x => x.row.id === row.id)
@@ -721,40 +717,57 @@ function labelsOf(rows: TableRow[]): Label[] {
     return a.tubes.filter(x => x.value).map((x, k) => ({ tube: x.value, id: idOf(row), cam, tissue: tissues[k] ?? '' }))
   })
 }
+// Once the cards have become pending edits, retry only those edits. Rebuilding
+// the plans here would see the pending tubes as filled and pick the next slots.
+const batch = computed(() => pending.tubeBatch)
+const failed = ref('')
+const queued = computed(() => batch.value?.rows.some(id => [...pending.queuedKeys].some(key => key.startsWith(`${id}:`))))
+function discardBatch() {
+  if (confirm(t('¿Descartar este lote de tubos sin guardar?'))) {
+    pending.discardTubes()
+    failed.value = ''
+  }
+}
 async function save() {
-  if (blocker.value.text || saving.value) return
+  if (saving.value || pending.saving || queued.value || !canEdit.value) return
+  if (!batch.value && blocker.value.text) return
   saving.value = true
-  const rows = toSave.value
-  const ids = rows.map(idOf)
-  const labels = labelsOf(rows)
-  const snapshot = { typed: JSON.parse(JSON.stringify(typed.value)), own: JSON.parse(JSON.stringify(own.value)) }
-  const lastTube = labels.at(-1)?.tube
-  // Taken before writing: each cell written changes what the cards still need (a CAM given is no longer
-  // missing), so the plans read during the loop would hand the next card the same CAM again.
-  const cells = rows.map(row => [row, plans.value.get(row.id) || []] as const)
+  failed.value = ''
   try {
-    for (const [row, list] of cells) for (const c of list) fillIfBlank(MODULE, row, idOf(row), c.field, c.value, c.overwrite)
-    pending.touch()
-    await waitIdle()
-    const result = await pending.save('')
-    const refused = rows.filter(r => Object.keys(pending.issues).some(k => k.startsWith(`${r.id}:`)))
-    if (refused.length) {
-      notify(t('No se guardó {ids}: {reason}', { ids: refused.map(idOf).join(', '), reason: Object.values(pending.issues)[0] ?? '' }), 'error')
-      forget(ids.filter(id => !refused.some(r => idOf(r) === id)))
+    if (!batch.value) {
+      const rows = toSave.value
+      const ids = rows.map(idOf)
+      const labels = labelsOf(rows)
+      const snapshot = { typed: JSON.parse(JSON.stringify(typed.value)), own: JSON.parse(JSON.stringify(own.value)) }
+      // Freeze every plan before writing the first cell, including the rack positions.
+      const cells = rows.map(row => [row, plans.value.get(row.id) || []] as const)
+      for (const [row, list] of cells)
+        for (const c of list) fillIfBlank(MODULE, row, idOf(row), c.field, c.value, c.overwrite)
+      pending.touch()
+      const rowIds = rows.map(r => r.id)
+      pending.tubeBatch = { rows: rowIds, ids, labels, ...snapshot }
+      pending.persist(false)
+      forget(ids)
+    }
+    const sent = pending.tubeBatch
+    if (!sent) return
+    const result = await pending.save('', { tubes: true, atomic: true })
+    if (result.queued) return
+    if (sent.rows.some(id => pending.edits[id])) {
+      failed.value = Object.entries(pending.issues).find(([key]) => sent.rows.some(id => key.startsWith(`${id}:`)))?.[1] || ''
       return
     }
-    lastSave.value = result.actionId ? { actionId: result.actionId, ids, count: rows.length, labels, ...snapshot } : null
-    forget(ids)
-    // The next batch goes on after the last tube used (a tube typed as the start), or from the app's rack again.
+    lastSave.value = result.actionId ? { actionId: result.actionId, count: sent.ids.length, ...sent } : null
+    const lastTube = sent.labels.at(-1)?.tube
     if (rackChosen.value && lastTube) tubeStart.value = nextAfter(lastTube)
     if (camStart.value) camStart.value = ''
     runs.clear()
     asked.clear()
     loadSuggestions()
-    if (!result.actionId) notify(tn(rows.length, '{n} mariposa con tubo guardada', '{n} mariposas con tubo guardadas'), 'success')
     scroller.value?.scrollTo({ top: 0 })
   } catch (e) {
-    notify(errorText(e), 'error')
+    failed.value = errorText(e)
+    if (!batch.value) notify(failed.value, 'error')
   } finally {
     saving.value = false
   }
@@ -817,7 +830,7 @@ function restText(row: TableRow) {
   const slots = slotsOf(row)
   const after = slots[Math.min(tubesOf(c), slots.length) - 1]
   if (after === undefined || after >= 4) return ''
-  return after + 1 === 4 ? t('Tube_4: NA · NOT_COLLECTED') : t('Tube_{from}–4: NA · NOT_COLLECTED', { from: after + 1 })
+  return after + 1 === 4 ? t('Tubo 4: sin muestra (NA)') : t('Tubos {from}–4: sin muestra (NA)', { from: after + 1 })
 }
 const line = (f: Facts) =>
   [
@@ -899,6 +912,24 @@ watch(
     :style="fitted ? { top: `${keyboard.visibleTop.value}px`, height: `${keyboard.visibleBottom.value - keyboard.visibleTop.value}px` } : undefined"
     @focusin="onFocusIn"
   >
+    <section v-if="batch" class="mx-auto w-full max-w-xl overflow-y-auto p-3">
+      <div class="rounded-xl border border-amber-300 bg-surface p-4 text-sm">
+        <p role="status" class="font-semibold">{{ saving ? $t('Guardando…') : queued ? $t('En espera de Google Sheets') : $t('Tubos pendientes de guardar') }}</p>
+        <p v-if="failed" class="mt-2 text-red-800" role="alert">{{ failed }}</p>
+        <ul class="my-3 divide-y divide-stone-200">
+          <li v-for="id in batch.ids" :key="id" class="py-2 font-mono">
+            {{ id }} · {{ batch.labels.filter(l => l.id === id).map(l => [l.cam, l.tube].filter(Boolean).join(' · ')).join(', ') || $t('No preservada') }}
+          </li>
+        </ul>
+        <button v-if="canEdit && !queued" class="btn-primary min-h-11 w-full" :disabled="saving || pending.saving" @click="save">
+          {{ saving ? $t('Guardando…') : $t('Reintentar') }}
+        </button>
+        <button v-if="canEdit && !queued" class="btn-ghost mt-2 min-h-11 w-full" :disabled="saving || pending.saving" @click="discardBatch">
+          {{ $t('Descartar estos tubos') }}
+        </button>
+      </div>
+    </section>
+    <template v-else>
     <div ref="scroller" data-scroll class="min-h-0 min-w-0 flex-1 overflow-y-auto">
       <!-- The search stays at the top while the cards scroll. -->
       <div class="sticky top-0 z-20 border-b border-stone-200 bg-surface px-3 pt-3 pb-2 short:pt-1.5 short:pb-1.5">
@@ -939,14 +970,14 @@ watch(
             >
               <li v-for="s in suggestions" :key="s.entry.id">
                 <button
-                  class="flex min-h-14 w-full items-center gap-3 px-3 py-2 text-left active:bg-brand-50 short:min-h-12"
+                  class="flex min-h-14 w-full flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-left active:bg-brand-50 short:min-h-12"
                   role="option"
                   @mousedown.prevent
                   @click="choose(s.entry.id)"
                 >
                   <span class="w-16 shrink-0 text-lg font-semibold">{{ s.entry.id }}</span>
+                  <SpecimenLine :id="s.entry.row.id" :fallback="factsFor(s.entry.row).species" class="order-last" />
                   <span class="min-w-0 flex-1">
-                    <span class="block truncate text-sm">{{ factsFor(s.entry.row).species || '—' }}</span>
                     <span class="flex items-center gap-1.5 truncate text-xs text-stone-500"
                       ><SexBadge :sex="factsFor(s.entry.row).sex" />{{ line(factsFor(s.entry.row)) }}</span
                     >
@@ -1050,9 +1081,9 @@ watch(
             </div>
             <p v-if="shownKind === undefined" class="mt-1 text-sm text-stone-600">{{ $t('Distintos: elige uno para todas las seleccionadas') }}</p>
             <p v-else-if="shownKind === 'whole'" class="mt-1 text-xs text-stone-600">
-              {{ $t('{tissue}: el cuerpo con las patas en un tubo; se escriben también Preservation_date, Death_date y Killed_Preserved si están vacíos.', { tissue: WHOLE }) }}
+              {{ $t('Cuerpo entero ({tissue}): el cuerpo con las patas en un tubo; también completa fecha de preservación, fecha de muerte y causa (sacrificada) si están vacías.', { tissue: WHOLE }) }}
             </p>
-            <p v-else-if="shownKind === 'clip'" class="mt-1 text-xs text-stone-600">{{ $t('La mariposa sigue viva; el día del corte va en la nota.') }}</p>
+            <p v-else-if="shownKind === 'clip'" class="mt-1 text-xs text-stone-600">{{ $t('La mariposa sigue viva; la fecha del wing clip va en la nota.') }}</p>
             <p v-else-if="shownKind === 'none'" class="mt-1 text-xs text-stone-600">
               {{ $t('Sin preservar: sin CAM ni tubos') }}
             </p>
@@ -1080,7 +1111,7 @@ watch(
           <template v-if="shownKind !== 'none'">
             <div>
               <h2 class="mb-1.5 text-sm font-semibold text-stone-700">
-                {{ shownKind === 'clip' ? $t('Fecha del corte de ala') : 'Preservation_date' }}
+                {{ shownKind === 'clip' ? $t('Fecha del wing clip') : $t('Fecha de preservación') }}
               </h2>
               <div class="grid grid-cols-[1fr_1fr_minmax(9rem,1.4fr)] gap-2">
                 <button
@@ -1096,7 +1127,7 @@ watch(
                 <DateField
                   :model-value="shownDate"
                   class="field-input h-12 text-base"
-                  :aria-label="shownKind === 'clip' ? $t('Fecha del corte de ala') : 'Preservation_date'"
+                  :aria-label="shownKind === 'clip' ? $t('Fecha del wing clip') : $t('Fecha de preservación')"
                   @update:model-value="setField('date', $event)"
                 />
               </div>
@@ -1130,7 +1161,7 @@ watch(
                 :checked="shown('closeRest') !== false"
                 @change="setField('closeRest', ($event.target as HTMLInputElement).checked)"
               />
-              <span>{{ $t('Tubos sin usar: ID NA, tejido y medio NOT_COLLECTED') }}</span>
+              <span>{{ $t('Cerrar tubos sin usar como sin muestra (NA / NOT_COLLECTED)') }}</span>
             </label>
             <label v-if="shownKind === 'clip'" class="block">
               <span class="field-label">{{ $t('Iniciales (nota)') }}</span>
@@ -1161,7 +1192,7 @@ watch(
               </div>
               <div v-if="editingStarts" class="mt-3 space-y-3">
                 <div>
-                  <span class="field-label">{{ $t('Gradilla en uso (siguiente tubo libre)') }}</span>
+                  <span class="field-label">{{ $t('Rack en uso (siguiente tubo libre)') }}</span>
                   <div class="space-y-1.5">
                     <p class="text-xs font-semibold text-stone-500">{{ $t('Insectario y cruces') }}</p>
                     <button
@@ -1201,7 +1232,7 @@ watch(
                     </label>
                     <button class="btn h-11" :disabled="!typedStart" :title="typedStart ? undefined : $t('Escribe primero el número')" :data-why="typedStart ? undefined : $t('Escribe primero el número')" @click="pickRack(typedStart)">{{ $t('Usar') }}</button>
                   </div>
-                  <button v-if="rackChosen" class="mt-2 text-sm underline" @click="autoRackAgain">{{ $t('Que la app elija la gradilla') }}</button>
+                  <button v-if="rackChosen" class="mt-2 text-sm underline" @click="autoRackAgain">{{ $t('Que la app elija el rack') }}</button>
                 </div>
                 <label class="block">
                   <span class="field-label">{{ $t('Primer CAM') }}</span>
@@ -1219,9 +1250,6 @@ watch(
               </div>
             </div>
           </template>
-          <p v-if="otherPending" class="text-xs text-amber-900">
-            {{ $tn(otherPending, 'Se guardará también {n} cambio pendiente de otras filas.', 'Se guardarán también {n} cambios pendientes de otras filas.') }}
-          </p>
         </section>
         <p v-else-if="wide && canEdit" class="px-4 py-6 text-sm text-stone-500">
           {{ $t('Busca y añade mariposas: aquí eliges qué va en los tubos, la fecha y el medio, y las guardas.') }}
@@ -1274,7 +1302,7 @@ watch(
                 <SexBadge :sex="factsFor(n.row).sex" />
                 <LifeBadge :facts="factsFor(n.row)" />
               </span>
-              <span class="mt-0.5 block truncate text-sm">{{ factsFor(n.row).species || '—' }}</span>
+              <SpecimenLine :id="n.row.id" :fallback="factsFor(n.row).species" />
               <span class="block truncate text-xs text-stone-600">{{ line(factsFor(n.row)) }}</span>
             </button>
             <div class="absolute top-1 right-1 flex">
@@ -1489,7 +1517,7 @@ watch(
             <p v-else :class="[blocker.text ? 'text-amber-900' : 'text-stone-600', wide ? 'line-clamp-2 min-w-0 flex-1 text-sm' : 'mb-1.5 truncate text-xs']">
               {{ blocker.text || summary }}
             </p>
-            <button class="btn-primary h-13 text-base short:h-11" :class="wide ? 'shrink-0 px-6' : 'w-full'" :disabled="!!blocker.text || saving" @click="save">
+            <button class="btn-primary h-13 text-base short:h-11" :class="wide ? 'shrink-0 px-6' : 'w-full'" :disabled="!!blocker.text || saving || pending.saving" @click="save">
               <Loader2 v-if="saving" :size="18" class="animate-spin" />
               {{ saving ? $t('Guardando…') : $tn(toSave.length, 'Guardar {n} mariposa', 'Guardar {n} mariposas') }}
             </button>
@@ -1498,6 +1526,7 @@ watch(
       </footer>
     </Teleport>
 
+    </template>
     <TubeScanner v-if="scanning" :status="scanStatus.text" :status-kind="scanStatus.kind" :next="scanNext" @read="onScan" @close="scanning = false" />
     <TabHistory v-if="showHistory" :title="$t('Historial de Tubos')" purpose="tubos" @close="showHistory = false" />
     <RowDrawer

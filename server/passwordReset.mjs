@@ -84,7 +84,7 @@ export function createPasswordResets(store, mailer, { send = sendMail } = {}) {
       db.exec('ROLLBACK');
       throw e;
     }
-    return { id, link: `${mailer.publicUrl}/#/restablecer?t=${token}` };
+    return { id, link: `${mailer.publicUrl}/restablecer?t=${token}` };
   }
 
   /** Emails the link; records (and returns) the error instead of throwing. */

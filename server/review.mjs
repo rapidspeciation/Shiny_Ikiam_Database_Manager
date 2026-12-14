@@ -291,19 +291,28 @@ export function reviewPage(store, query = {}, found = null) {
       .sort((a, b) => b[1] - a[1])
       .slice(0, 80)
       .map(([name, n]) => ({ name, n })),
-    agreed: agreedCounts(issues, verdicts),
+    agreed: agreedCounts(issues, verdicts, proposedIssues(store.db)),
     issues: page,
   };
 }
 
-function agreedCounts(issues, verdicts) {
+// Called synchronously with saveProposal after the checks finish. A second tap
+// sees the first proposal, even if both requests started before it existed.
+function proposedIssues(db) {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ai_proposals'").get()) return new Set();
+  const rows = db.prepare(`SELECT issues_json FROM ai_proposals WHERE issues_json IS NOT NULL
+    AND status IN ('pending', 'applying', 'partial', 'queued', 'needs_review')`).all();
+  return new Set(rows.flatMap(row => parse(row.issues_json) ?? []));
+}
+
+function agreedCounts(issues, verdicts, proposed) {
   let fixes = 0,
     tasks = 0;
   for (const i of issues) {
     const v = verdicts.get(i.id);
     if (!v || !['accepted', 'other'].includes(v.verdict)) continue;
     if (i.task) tasks++;
-    else if (i.fix || v.verdict === 'other') fixes++;
+    else if (!proposed.has(i.id) && agreedChange(i, v).recordId) fixes++;
   }
   return { fixes, tasks };
 }
@@ -338,6 +347,7 @@ export function agreedFixes(store, { kind, limit = 100 } = {}, found = null) {
         .map(k => k.trim())
     : null;
   const listed = new Set(issues.map(i => i.id));
+  const proposed = proposedIssues(store.db);
   const fixes = [],
     tasks = [],
     needsValue = [],
@@ -363,6 +373,7 @@ export function agreedFixes(store, { kind, limit = 100 } = {}, found = null) {
       });
       continue;
     }
+    if (proposed.has(issue.id)) continue;
     const change = agreedChange(issue, v);
     if (change.missing) needsValue.push({ ...base, problem: issue.problem, why: change.missing });
     else if (change.stale) stale.push({ ...base, problem: issue.problem });

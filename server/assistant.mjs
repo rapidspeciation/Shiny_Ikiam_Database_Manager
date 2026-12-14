@@ -7284,13 +7284,20 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
           headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff', 'content-security-policy': 'sandbox; default-src none' },
         };
       }
-      if (!m[2] && method === 'GET') return { status: 200, body: { batch: { id: batch.id, folder: batch.folder, status: batch.status, plan: batch.plan, error: batch.error }, rows: drivePhotos.rows(batch.id) } };
+      // The plan must use exactly the photo IDs and views the person reviewed.
+      const revisionOf = rows => createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+      if (!m[2] && method === 'GET') {
+        const rows = drivePhotos.rows(batch.id);
+        return { status: 200, body: { batch: { id: batch.id, folder: batch.folder, status: batch.status, plan: batch.plan, error: batch.error }, rows, revision: revisionOf(rows) } };
+      }
       if (method !== 'POST') return bad(405, 'method', 'POST');
       if (m[2] === 'edit') {
         const out = drivePhotos.edit({ batch: batch.id, changes: body.changes }, 'person');
         return out.error ? bad(409, 'not_changed', out.error) : { status: 200, body: out };
       }
       if (m[2] === 'apply') {
+        if (body.revision !== revisionOf(drivePhotos.rows(batch.id)))
+          return bad(409, 'photos_changed', 'Reload the photos and check their IDs before applying.');
         const out = await drivePhotos.apply(batch.id, user);
         return out.error ? bad(409, out.code ?? 'not_applied', out.error) : { status: 202, body: out };
       }

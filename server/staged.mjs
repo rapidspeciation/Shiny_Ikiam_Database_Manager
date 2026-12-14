@@ -19,6 +19,7 @@
 // they are the sheet's.
 
 import { randomUUID } from 'node:crypto';
+import { addClutchStep, removeClutchEvent, undoClutchStep } from './clutches.mjs';
 import { checkAgainst } from './batch.mjs';
 import { censusEntriesUndone } from './census.mjs';
 import { claimsOf, releaseClaims, takeClaims } from './claims.mjs';
@@ -280,7 +281,12 @@ export class Staged {
   async stageNow(body, user, edits, creates) {
     const actor = user.id || user.username;
     const prior = this.db.prepare('SELECT entry_id FROM staged WHERE request_id = ? LIMIT 1').get(body.requestId);
-    if (prior) return { status: 'staged', entryId: prior.entry_id, duplicate: true, records: [], created: [], skipped: [], ...this.summary() };
+    if (prior) {
+      // A lost response must acknowledge the same client IDs on retry.
+      const created = this.db.prepare("SELECT client_id FROM staged WHERE entry_id = ? AND actor = ? AND kind = 'create'")
+        .all(prior.entry_id, actor).map(r => ({ clientId: r.client_id, recordId: `staged:${r.client_id}` }));
+      return { status: 'staged', entryId: prior.entry_id, duplicate: true, records: [], created, skipped: [], ...this.summary() };
+    }
     const skipped = [];
     // Rows entered here and not written yet, edited again: their new row as a whole.
     const again = [];
@@ -327,7 +333,8 @@ export class Staged {
     for (const s of checked.skipped)
       skipped.push(s.clientId && againIds.has(s.clientId) ? { ...s, id: `staged:${s.clientId}`, clientId: null } : this.explain(s));
     // All or nothing (the Emergidos cards: the butterflies and their clutches' counts go together).
-    const whole = body.partial === false;
+    const withSteps = sheetEdits.filter(edit => edit?.clutchSteps?.length);
+    const whole = body.partial === false || withSteps.length > 0;
     const refuse = () => {
       throw fail('BATCH_CONFLICT', 'Algunos cambios necesitan revisión; no se guardó nada', 409, { items: skipped });
     };
@@ -407,6 +414,26 @@ export class Staged {
           stored.push(id);
         }
         if (whole && skipped.length) refuse();
+        // Counts and their app history succeed or fail together, including offline retries.
+        for (const edit of withSteps) {
+          if (!Array.isArray(edit.clutchSteps) || edit.clutchSteps.length > 500)
+            throw fail('INVALID_STEP', 'Invalid clutch steps');
+          for (const step of edit.clutchSteps) {
+            if (step.undo) {
+              const prior = this.db.prepare('SELECT id FROM clutch_steps WHERE request_id = ? AND record_id = ?').get(step.undo, edit.id);
+              if (prior) undoClutchStep(this.store, prior.id, user);
+            } else if (step.remove) {
+              const event = this.db.prepare('SELECT id FROM clutch_events WHERE id = ? AND record_id = ?').get(step.remove, edit.id);
+              if (event) removeClutchEvent(this.store, event.id, user);
+            } else {
+              const target = this.db.prepare('SELECT id FROM staged WHERE entry_id = ? AND record_id = ? AND sheet = ?').get(entryId, edit.id, 'Insectary_stocks');
+              if (!target) throw fail('INVALID_STEP', 'A clutch step needs its count change');
+              this.store.requireRequestId(step.requestId);
+              addClutchStep(this.store, { requestId: step.requestId, recordId: edit.id, events: step.events, groups: step.groups,
+                log: step.log, stagedEntry: entryId }, user);
+            }
+          }
+        }
         this.db.exec('COMMIT');
       } catch (e) {
         this.db.exec('ROLLBACK');
@@ -478,6 +505,11 @@ export class Staged {
       this.db.exec('BEGIN IMMEDIATE');
       try {
         for (const item of items) {
+          if (item.sheet === 'Insectary_stocks' && item.record_id) {
+            const steps = this.db.prepare(`SELECT id FROM clutch_steps
+              WHERE record_id = ? AND json_extract(data_json, '$.stagedEntry') = ? ORDER BY rowid DESC`).all(item.record_id, item.entry_id);
+            for (const step of steps) undoClutchStep(this.store, step.id, user);
+          }
           releaseClaims(this.db, `staged:${item.id}`);
           this.db.prepare('DELETE FROM staged WHERE id = ?').run(item.id);
         }

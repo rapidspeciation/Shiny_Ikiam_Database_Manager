@@ -33,7 +33,7 @@ export interface CheckSheet {
   rules?: Verifications
 }
 
-type Holder = { id: string; sheet: string; row: number | null; label: string; unsaved: boolean }
+type Holder = { field: string; id: string; sheet: string; row: number | null; label: string; unsaved: boolean }
 const isId = (value: CellValue | undefined) => !blankOrNA(value) && /\d/.test(String(value))
 const labelOf = (values: Record<string, CellValue>) =>
   String(values.Insectary_ID ?? values.CAM_ID ?? values.FieldMark_ID ?? '').trim()
@@ -78,6 +78,7 @@ export function localProblems(changes: CheckChange[], sheets: Record<string, Che
         if (!isId(value)) continue
         const values = edit ? { ...r.values, ...edit.values } : r.values
         hold(TUBE_FIELD.test(f) ? 'tube' : `${module}:${f}`, value, {
+          field: f,
           id: r.id,
           sheet: module,
           row: r.row,
@@ -91,6 +92,7 @@ export function localProblems(changes: CheckChange[], sheets: Record<string, Che
         for (const f of fields)
           if (isId(c.values[f]))
             hold(TUBE_FIELD.test(f) ? 'tube' : `${module}:${f}`, c.values[f], {
+              field: f,
               id: c.id,
               sheet: module,
               row: null,
@@ -126,7 +128,7 @@ export function localProblems(changes: CheckChange[], sheets: Record<string, Che
       // Tube IDs are unique across the workbook: every loaded sheet counts.
       for (const module of tube ? Object.keys(sheets) : [c.module]) build(module)
       const others = (indexes.get(tube ? 'tube' : `${c.module}:${field}`)?.get(String(value).trim()) || []).filter(
-        h => h.id !== c.id,
+        h => h.id !== c.id || h.field !== field,
       )
       if (others.length) out[key] = where(String(value).trim(), others.find(h => !h.unsaved) ?? others[0])
     }

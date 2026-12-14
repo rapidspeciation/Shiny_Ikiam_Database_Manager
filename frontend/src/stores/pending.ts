@@ -1,6 +1,9 @@
 import { defineStore, getActivePinia } from 'pinia'
 import { getCurrentScope, onScopeDispose } from 'vue'
 import { api, ApiError, learnItems, requestId } from '../lib/api'
+import { appPath } from '../lib/appRoot'
+import type { OwnChoices, Typed } from '../lib/tubes'
+import type { Plan } from '../lib/clutchGroups'
 import { mainPurpose, purposeFromHash } from '../lib/history'
 import { t } from '../lib/i18n'
 import { type CheckSheet, localProblems } from '../lib/saveChecks'
@@ -11,6 +14,15 @@ import { useSession } from './session'
 import { type ServerRecord, useTables } from './tables'
 import { stagedSaving } from '../lib/stagedSwitch'
 
+// Stored together with the exact cells so a reload on a different tab cannot split a tube assignment.
+export interface TubeBatch {
+  rows: string[]
+  ids: string[]
+  labels: { tube: string; id: string; cam: string; tissue: string }[]
+  typed: Record<string, Typed>
+  own: OwnChoices
+}
+
 /** Unsaved changes to an existing sheet row. */
 export interface PendingEdit {
   module: string
@@ -20,6 +32,8 @@ export interface PendingEdit {
   version: number
   values: Record<string, CellValue>
   before: Record<string, CellValue>
+  /** Part of this row's draft. Discarding it also discards the app-only history. */
+  clutchSteps?: ({ requestId: string } & (Omit<Plan, 'counts'> | { undo: string } | { remove: string }))[]
   /** The tab the change was typed in (colecta, muertes…), kept with the save in the Historial. */
   purpose?: string
 }
@@ -45,8 +59,9 @@ interface BatchItemError {
 }
 
 const same = (a: CellValue | undefined, b: CellValue | undefined) => (a ?? '') === (b ?? '')
-/** The data-entry tab open now (#/colecta…), or undefined. */
-const currentPurpose = () => (typeof location === 'undefined' ? undefined : purposeFromHash(location.hash))
+/** The data-entry tab open now (/colecta… or legacy #/colecta…), or undefined. */
+const currentPurpose = () =>
+  typeof location === 'undefined' ? undefined : purposeFromHash(location.hash.startsWith('#/') ? location.hash : appPath())
 const itemKey = (item: BatchItemError) => `${item.id || item.clientId}:${item.field || '*'}`
 
 /** What one save did: cells written, and changes still pending afterwards. */
@@ -126,16 +141,7 @@ export const usePending = defineStore('pending', {
       /** Why a cell is not sent at all: the app's own checks (bad date, strict list, repeated ID). */
       problems: {} as Record<string, string>,
       saving: false,
-      /**
-       * One request ID per set of changes, kept until the server gives a definite
-       * answer, so retrying a save whose outcome was unclear can never write twice.
-       * `requestBody` is what that request sent: a different set gets a new ID.
-       */
-      requestId: null as string | null,
-      requestBody: null as string | null,
-      /** The same for the changes kept in the app (Emergidos, Clutches: POST /api/staged). */
-      stagedId: null as string | null,
-      stagedBody: null as string | null,
+      tubeBatch: null as TubeBatch | null,
       /** Changes the server keeps until Google answers, by outbox id: still shown as pending, not sent again. */
       queued: {} as Record<string, QueuedSave>,
       /** Bumped on every cell change, so checks such as repeated IDs follow typing. */
@@ -143,9 +149,12 @@ export const usePending = defineStore('pending', {
       /** Bumped whenever changes happen outside a grid's own editing (save, discard, bulk fills). */
       revision: 0,
       /** The last save: written to Google Sheets, or kept in the app (Emergidos, Clutches) for «Guardar en Google Sheets». */
-      lastSaved: null as { count: number; at: string; where?: 'sheet' | 'app' } | null,
+      lastSaved: null as { count: number; at: string; where?: 'sheet' | 'app'; identity?: boolean } | null,
       /** Save automatically a moment after the last change (per person, remembered on this device). */
       autoSave: true,
+      autoHolds: 0,
+      // A failed card batch may be taken out of the grid and retried after other work.
+      retries: {} as Record<string, string>,
       /** Why automatic saving is waiting (offline, conflict to review…), if it is: Spanish, shown through $t. */
       autoBlocked: '' as string,
     }
@@ -161,6 +170,14 @@ export const usePending = defineStore('pending', {
         for (const c of q.creates) out.add(c.clientId)
       }
       return out
+    },
+    tubeRows: s => new Set(s.tubeBatch?.rows ?? []),
+    savableCount(): number {
+      const busy = new Set([...this.queuedKeys].map(key => key.slice(0, key.lastIndexOf(':'))))
+      const edits = Object.values(this.edits).reduce((n, e) => n + (this.tubeRows.has(e.id) || busy.has(e.id) || this.problems[e.id + ':*'] ? 0 :
+        Object.keys(e.values).filter(f => !this.problems[e.id + ':' + f]).length), 0)
+      return edits + this.creates.filter(c => !this.queuedKeys.has(c.clientId) &&
+        !Object.keys(this.problems).some(k => k.startsWith(c.clientId + ':'))).length
     },
     queuedCount(): number {
       return this.queuedKeys.size
@@ -185,6 +202,10 @@ export const usePending = defineStore('pending', {
     storageKey() {
       return `ithomiini:pending:${useSession().user?.username || 'anon'}`
     },
+    holdAutoSave(hold: boolean) {
+      this.autoHolds = Math.max(0, this.autoHolds + (hold ? 1 : -1))
+      if (!this.autoHolds) this.scheduleAutoSave()
+    },
     setAutoSave(on: boolean) {
       this.autoSave = on
       localStorage.setItem(`${this.storageKey()}:auto`, on ? '1' : '0')
@@ -194,12 +215,12 @@ export const usePending = defineStore('pending', {
     scheduleAutoSave(delay = AUTO_DELAY) {
       if (autoTimer) clearTimeout(autoTimer)
       autoTimer = null
-      if (!this.autoSave || !this.changeCount) return
+      if (!this.autoSave || this.autoHolds || !this.changeCount) return
       autoTimer = setTimeout(() => this.runAutoSave(), delay)
     },
     async runAutoSave() {
       autoTimer = null
-      if (!this.autoSave || !this.changeCount) return
+      if (!this.autoSave || this.autoHolds || !this.changeCount) return
       if (this.saving) return this.scheduleAutoSave(1500)
       if (!navigator.onLine) {
         this.autoBlocked = 'Sin conexión: se guardará al volver la conexión'
@@ -228,11 +249,9 @@ export const usePending = defineStore('pending', {
       this.creates = []
       this.errors = {}
       this.problems = {}
-      this.requestId = null
-      this.requestBody = null
-      this.stagedId = null
-      this.stagedBody = null
       this.queued = {}
+      this.tubeBatch = null
+      this.retries = {}
       this.autoSave = localStorage.getItem(`${this.storageKey()}:auto`) !== '0'
       this.autoBlocked = ''
       try {
@@ -240,17 +259,24 @@ export const usePending = defineStore('pending', {
         if (saved) {
           this.edits = saved.edits || {}
           this.creates = saved.creates || []
-          this.requestId = saved.requestId || null
-          this.requestBody = saved.requestBody || null
-          this.stagedId = saved.stagedId || null
-          this.stagedBody = saved.stagedBody || null
           this.queued = saved.queued || {}
+          this.retries = saved.retries || {}
+          this.tubeBatch = saved.tubeBatch ?? null
+          if (!('tubeBatch' in saved)) {
+            const previous = JSON.parse(localStorage.getItem('ithomiini:tubes:batch:' + this.storageKey()) || 'null')
+            if (previous?.rows?.length && previous.snapshot === JSON.stringify(previous.rows.map((id: string) => this.edits[id]?.values)))
+              this.tubeBatch = previous
+          }
+          // Migrate the two original retry slots without losing their idempotency keys.
+          if (saved.requestId && saved.requestBody) this.retries['sheet:' + saved.requestBody] = saved.requestId
+          if (saved.stagedId && saved.stagedBody) this.retries['app:' + saved.stagedBody] = saved.stagedId
         }
       } catch {
         /* ignore unreadable drafts */
       }
       this.revision++
       this.scheduleCheck()
+      if (useSession().canEdit) this.scheduleAutoSave()
     },
     /**
      * Before signing out: no check and no automatic save after it. The drafts are not saved first: the sign-out
@@ -266,19 +292,13 @@ export const usePending = defineStore('pending', {
       this.creates = []
       this.errors = {}
       this.problems = {}
-      this.requestId = null
-      this.requestBody = null
-      this.stagedId = null
-      this.stagedBody = null
       this.queued = {}
+      this.tubeBatch = null
+      this.retries = {}
       this.revision++
     },
     persist(changed = true) {
       if (changed) {
-        this.requestId = null
-        this.requestBody = null
-        this.stagedId = null
-        this.stagedBody = null
         this.edited++
       }
       localStorage.setItem(
@@ -286,11 +306,9 @@ export const usePending = defineStore('pending', {
         JSON.stringify({
           edits: this.edits,
           creates: this.creates,
-          requestId: this.requestId,
-          requestBody: this.requestBody,
-          stagedId: this.stagedId,
-          stagedBody: this.stagedBody,
           queued: this.queued,
+          retries: this.retries,
+          tubeBatch: this.tubeBatch,
         }),
       )
       if (changed) {
@@ -333,6 +351,7 @@ export const usePending = defineStore('pending', {
       return !!this.edits[id] && field in this.edits[id].values
     },
     setCell(module: string, row: TableRow, label: string, field: string, value: CellValue) {
+      if (this.tubeRows.has(row.id)) return
       const original = row.values[field] ?? null
       let edit = this.edits[row.id]
       if (same(value, original)) {
@@ -351,17 +370,22 @@ export const usePending = defineStore('pending', {
       delete this.errors[`${row.id}:${field}`]
       this.persist()
     },
-    addCreate(module: string, label: string, values: Record<string, CellValue>, { manual = false } = {}) {
+    addCreate(module: string, label: string, values: Record<string, CellValue>, { manual = false, clientId = requestId() } = {}) {
       const purpose = currentPurpose()
       const item: PendingCreate = {
-        clientId: requestId(),
+        clientId,
         module,
         label,
         values,
         ...(manual ? { manual } : {}),
         ...(purpose ? { purpose } : {}),
       }
-      this.creates.push(item)
+      const index = this.creates.findIndex(c => c.clientId === clientId)
+      if (index < 0) this.creates.push(item)
+      else {
+        if (this.isQueued(clientId)) return this.creates[index]!
+        this.creates[index] = item
+      }
       this.persist()
       return item
     },
@@ -376,8 +400,16 @@ export const usePending = defineStore('pending', {
       this.creates = this.creates.filter(c => c.clientId !== clientId)
       this.persist()
     },
+    discardTubes() {
+      if (!this.tubeBatch || this.saving || this.tubeBatch.rows.some(id =>
+        [...this.queuedKeys].some(key => key.startsWith(id + ':')))) return
+      for (const id of this.tubeBatch.rows) delete this.edits[id]
+      this.tubeBatch = null
+      this.persist()
+      this.touch()
+    },
     discard(module?: string) {
-      for (const [id, edit] of Object.entries(this.edits)) if (!module || edit.module === module) delete this.edits[id]
+      for (const [id, edit] of Object.entries(this.edits)) if (!this.tubeRows.has(id) && (!module || edit.module === module)) delete this.edits[id]
       this.creates = this.creates.filter(c => module && c.module !== module)
       this.errors = {}
       this.problems = {}
@@ -402,9 +434,20 @@ export const usePending = defineStore('pending', {
      * (POST /api/staged) until «Guardar en Google Sheets»; a save Google cannot
      * take now is kept by the server and written when it answers (`queued`).
      */
-    async save(reason: string, { retryRefused = true, auto = false } = {}): Promise<SaveResult> {
+    async save(reason: string, { retryRefused = true, auto = false, ids, purpose, atomic = false, tubes = false }: { tubes?: boolean; atomic?: boolean; retryRefused?: boolean; auto?: boolean; ids?: string[]; purpose?: string } = {}): Promise<SaveResult> {
       if (this.saving || !this.changeCount) return { saved: 0, left: 0 }
       this.check()
+      const selected = ids && new Set(ids)
+      if (tubes && (!atomic || !this.tubeBatch || this.tubeBatch.rows.some(id => !this.edits[id])))
+        return { saved: 0, left: this.changeCount }
+      const include = (id: string, tab?: string) => {
+        if (tubes) return this.tubeRows.has(id)
+        if (this.tubeRows.has(id) || (selected && !selected.has(id)) || (purpose && purpose !== tab)) return false
+        if (auto && tab === 'monitoreo') return false
+        if (auto && tab === 'tubos')
+          return !Object.keys(this.edits[id]?.values ?? {}).some(field => /^(Tube_|T[1-4]_|Preserv|CAM_ID)/.test(field))
+        return true
+      }
       const held = (key: string) => !!this.problems[key] || (!retryRefused && !!this.errors[key])
       const heldRow = (id: string) =>
         Object.keys(this.problems).some(k => k.startsWith(`${id}:`)) ||
@@ -415,7 +458,8 @@ export const usePending = defineStore('pending', {
       // Snapshot what is sent: people may keep editing while the save runs.
       // (JSON copy: the store's objects are reactive proxies and plain JSON data.)
       const edits = (JSON.parse(JSON.stringify(Object.values(this.edits))) as PendingEdit[])
-        .filter(e => !held(`${e.id}:*`) && !busyRow(e.id))
+        .filter(e => !e.clutchSteps?.length || (isStaged(e.purpose, e.id) && !heldRow(e.id)))
+        .filter(e => include(e.id, e.purpose) && !held(`${e.id}:*`) && !busyRow(e.id))
         .map(e => {
           for (const field of Object.keys(e.values))
             if (held(`${e.id}:${field}`)) {
@@ -427,9 +471,15 @@ export const usePending = defineStore('pending', {
         .filter(e => Object.keys(e.values).length)
       // A new row goes whole or not at all.
       const creates = (JSON.parse(JSON.stringify(this.creates)) as PendingCreate[]).filter(
-        c => !heldRow(c.clientId) && !(auto && c.manual) && !queued.has(c.clientId),
+        c => include(c.clientId, c.purpose) && !heldRow(c.clientId) && !(auto && c.manual) && !queued.has(c.clientId),
       )
       if (!edits.length && !creates.length) return { saved: 0, left: this.changeCount }
+      if (atomic) {
+        const expected = Object.values(this.edits).filter(e => include(e.id, e.purpose))
+          .reduce((n, e) => n + Object.keys(e.values).length, 0) + this.creates.filter(c => include(c.clientId, c.purpose)).length
+        const ready = edits.reduce((n, e) => n + Object.keys(e.values).length, 0) + creates.length
+        if (ready !== expected) return { saved: 0, left: this.changeCount }
+      }
       const groups = [
         {
           staged: true,
@@ -442,6 +492,7 @@ export const usePending = defineStore('pending', {
           creates: creates.filter(c => !isStaged(c.purpose)),
         },
       ].filter(g => g.edits.length || g.creates.length)
+      if (atomic && groups.length !== 1) return { saved: 0, left: this.changeCount }
       this.saving = true
       this.persist(false)
       const out: SaveResult = { saved: 0, left: 0 }
@@ -449,7 +500,7 @@ export const usePending = defineStore('pending', {
       try {
         for (const group of groups) {
           try {
-            const r = await this.send(group, reason)
+            const r = await this.send(group, reason, atomic)
             out.saved += r.saved
             if (r.staged) out.staged = (out.staged ?? 0) + r.staged
             if (r.queued) out.queued = (out.queued ?? 0) + r.queued
@@ -467,7 +518,7 @@ export const usePending = defineStore('pending', {
       return out
     },
     /** One request: the changes of the staged tabs (POST /api/staged) or the others (records/batch). */
-    async send(group: { staged: boolean; edits: PendingEdit[]; creates: PendingCreate[] }, reason: string): Promise<SaveResult> {
+    async send(group: { staged: boolean; edits: PendingEdit[]; creates: PendingCreate[] }, reason: string, atomic = false): Promise<SaveResult> {
       const { edits, creates } = group
       // The tab most of these changes were typed in: the save's purpose in the Historial.
       const purpose =
@@ -477,10 +528,12 @@ export const usePending = defineStore('pending', {
         reason: reason || null,
         ...(purpose ? { purpose } : {}),
         // Only the changes that conflict are left out; the rest is written.
-        partial: true,
+        partial: !atomic,
         // Each cell is checked against the value the person saw, so edits by
         // others to different cells of the same row do not block the save.
-        edits: edits.map(e => ({ id: e.id, values: e.values, expected: e.before })),
+        edits: edits.map(e => ({ id: e.id, values: e.values, expected: e.before,
+          ...(e.clutchSteps?.length ? { clutchSteps: e.clutchSteps } : {}),
+        })),
         // A typed species replaces the clutch's prediction only where it differs (the server checks).
         creates: creates.map(c => ({
           clientId: c.clientId,
@@ -492,19 +545,11 @@ export const usePending = defineStore('pending', {
         })),
       }
       const fingerprint = JSON.stringify(body)
-      let id: string
-      if (group.staged) {
-        if (!this.stagedId || this.stagedBody !== fingerprint) [this.stagedId, this.stagedBody] = [requestId(), fingerprint]
-        id = this.stagedId
-      } else {
-        if (!this.requestId || this.requestBody !== fingerprint) [this.requestId, this.requestBody] = [requestId(), fingerprint]
-        id = this.requestId
-      }
+      const key = (group.staged ? 'app:' : 'sheet:') + fingerprint
+      const id = this.retries[key] ?? requestId()
+      this.retries[key] = id
       this.persist(false)
-      const forget = () => {
-        if (group.staged) [this.stagedId, this.stagedBody] = [null, null]
-        else [this.requestId, this.requestBody] = [null, null]
-      }
+      const forget = () => { delete this.retries[key] }
       try {
         const result = await api<SaveAnswer>(group.staged ? 'staged' : 'records/batch', {
           method: 'POST',
@@ -530,7 +575,7 @@ export const usePending = defineStore('pending', {
       } catch (e) {
         const code = e instanceof ApiError ? e.code : ''
         // Only an unclear outcome keeps the request ID for a safe retry.
-        if (!['WRITE_UNCERTAIN', 'OFFLINE', 'SERVER_ERROR'].includes(code)) {
+        if (e instanceof ApiError && e.status < 500 && !['WRITE_UNCERTAIN', 'OFFLINE', 'SERVER_ERROR'].includes(code)) {
           forget()
           this.persist(false)
         }
@@ -575,8 +620,13 @@ export const usePending = defineStore('pending', {
             delete current.before[field]
           } else if (current && field in current.values) current.before[field] = value // changed again: the next save expects what was saved
         }
+        if (current?.clutchSteps && sent.clutchSteps && ![...skipped].some(k => k.startsWith(sent.id + ':'))) {
+          const applied = new Set(sent.clutchSteps.map(step => step.requestId))
+          current.clutchSteps = current.clutchSteps.filter(step => !applied.has(step.requestId))
+        }
         if (current && !Object.keys(current.values).length) delete this.edits[sent.id]
       }
+      if (this.tubeBatch?.rows.every(id => !this.edits[id])) this.tubeBatch = null
       // New rows are written together or left out together (server/batch.mjs).
       const written = new Set((result.created || []).map(c => c.clientId))
       for (const c of creates)
@@ -587,7 +637,11 @@ export const usePending = defineStore('pending', {
       this.creates = this.creates.filter(c => !written.has(c.clientId) || sentCreates.get(c.clientId) !== JSON.stringify(c.values))
       this.persist(false)
       this.check()
-      if (saved) this.lastSaved = { count: saved, at: new Date().toISOString(), where }
+      if (saved) {
+        const identity = [...edits, ...creates].some(e => Object.keys(e.values).some(f =>
+          ['CAM_ID', 'CAM_ID_CollData', 'Insectary_ID', 'Species', 'SPECIES', 'Subspecies_Form', 'Sex'].includes(f)))
+        this.lastSaved = { count: saved, at: new Date().toISOString(), where, ...(identity ? { identity } : {}) }
+      }
       this.revision++
       return saved
     },

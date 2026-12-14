@@ -66,7 +66,20 @@ function leave() {
   <div class="flex h-full flex-col bg-stone-50">
     <!-- The disappearances wait in the app with Emergidos and Clutches for «Guardar en Google Sheets» (staged saving on). -->
     <StagedBar />
-    <div class="min-h-0 flex-1">
+    <div v-if="census.detail.value?.census.status === 'open' && census.waiting.value.length && !census.busy.value"
+      class="max-h-36 shrink-0 overflow-auto border-b border-amber-300 bg-amber-50 px-3" role="alert">
+      <div v-for="draft in census.waiting.value" :key="draft.rid" class="flex flex-wrap items-center gap-2 py-1 text-sm">
+        <span class="min-w-0 flex-1 break-all">{{ draft.body.insectaryId }} · {{ $t('No se guardó la marca.') }} {{ draft.body.note }}</span>
+        <button class="btn h-11" @click="census.mark(draft.body, draft.rid)">{{ $t('Reintentar') }}</button>
+        <button class="btn h-11" @click="census.forget(draft.rid)">{{ $t('Quitar') }}</button>
+      </div>
+    </div>
+    <div v-if="(screen === 'loading' && census.detailError.value) || (screen === 'start' && census.overviewError.value)" class="p-4" role="alert">
+      <p class="mb-2">{{ $t('No se pudieron cargar los datos.') }}</p>
+      <button class="btn h-11" @click="census.currentId.value ? census.loadDetail() : census.loadOverview()">{{ $t('Reintentar') }}</button>
+      <button v-if="census.currentId.value" class="btn ml-2 h-11" @click="leave">{{ $t('Volver a los censos') }}</button>
+    </div>
+    <div v-else class="min-h-0 flex-1">
       <CensusStart v-if="screen === 'start'" @notebook="notebook = true" />
       <CensusNotebook v-else-if="screen === 'notebook'" :day="todayIso()" free @leave="notebook = false" />
       <p v-else-if="screen === 'loading'" class="p-6 text-stone-500">{{ $t('Cargando el censo…') }}</p>

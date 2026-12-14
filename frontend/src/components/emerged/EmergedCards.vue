@@ -408,6 +408,7 @@ const holds: HoldQueue = new HoldQueue({
 })
 /** The cards whose ID is not held for them (kept from before, changed by hand, no signal then): asked again, never moved. */
 function holdAgain() {
+  if (!canEdit.value) return
   for (const d of drafts.value)
     if (d.id.trim() && d.held !== d.id.trim().toUpperCase() && !overwriting(d) && !holds.waiting.includes(d.key)) void holds.push(d.key, { move: false })
 }
@@ -516,10 +517,12 @@ function remove(key: string) {
   if (said.value?.key === key) said.value = null
 }
 function removeClutch(c: string) {
+  if (!confirm(t('¿Quitar todas las tarjetas sin guardar?'))) return
   letGo(drafts.value.filter(d => d.clutch === c && d.kind !== 'young'))
   drafts.value = drafts.value.filter(d => d.clutch !== c || d.kind === 'young')
 }
 function removeYoung() {
+  if (!confirm(t('¿Quitar todas las tarjetas sin guardar?'))) return
   letGo(drafts.value.filter(d => d.kind === 'young'))
   drafts.value = drafts.value.filter(d => d.kind !== 'young')
 }
@@ -988,6 +991,9 @@ const saving = ref(false)
 const undoing = ref(false)
 /** The last save of the cards: kept in the app (its entry, to undo it) until «Guardar en Google Sheets». */
 const lastSave = ref<null | { entryId: string; drafts: Draft[]; ids: string[]; count: number }>(null)
+watch(() => live.items, items => {
+  if (lastSave.value && !items.some(i => i.entryId === lastSave.value?.entryId && i.status === 'staged')) lastSave.value = null
+})
 /** Kept until the server answers for sure, so a retry after an unclear outcome never writes twice. */
 let pendingRequest: { id: string; body: string } | null = null
 
@@ -1391,7 +1397,7 @@ const nextRow = computed(() => (next.value ? rowOf.value.get(next.value.toUpperC
                   :class="{ 'border-violet-400 bg-violet-50 text-violet-900': preserve.open }"
                   :disabled="!next"
                   :aria-expanded="preserve.open"
-                  :title="$t('Huevo, larva o pupa preservado (Sex NOT_COLLECTED, LIFESTAGE)')"
+                  :title="$t('Huevo, larva o pupa preservado (sin sexo, con estadio)')"
                   @click="preserve.open = !preserve.open"
                 >
                   <Plus :size="15" /> {{ $t('Preservados…') }}
@@ -1553,7 +1559,7 @@ const nextRow = computed(() => (next.value ? rowOf.value.get(next.value.toUpperC
                 <span class="min-w-0">
                   <span class="font-semibold">{{ line.clutch }}</span>
                   <span v-for="c in line.plan.cells" :key="c.field" class="block break-words text-stone-700" :class="{ 'line-through opacity-60': !line.on }">{{ cellText(c.field, c.before, c.value) }}</span>
-                  <span v-if="line.changedToday" class="mt-0.5 block text-amber-900">{{ $t('NUMBER OF ADULTS ya cambió hoy (Clutches): desmarca si ya se contaron estos adultos.') }}</span>
+                  <span v-if="line.changedToday" class="mt-0.5 block text-amber-900">{{ $t('El conteo de adultos (NUMBER OF ADULTS) ya cambió hoy en Clutches: deselecciona si ya se contaron.') }}</span>
                   <span v-if="line.plan.skipped.length" class="mt-0.5 block text-amber-900">{{ $t('Sin cambiar (no se puede restar): {fields}', { fields: line.plan.skipped.join(', ') }) }}</span>
                 </span>
               </label>
@@ -1561,7 +1567,7 @@ const nextRow = computed(() => (next.value ? rowOf.value.get(next.value.toUpperC
               <p v-else class="text-stone-600">{{ $t('{clutch}: nada que cambiar', { clutch: line.clutch }) }}</p>
             </li>
           </ul>
-          <p class="mt-1 text-xs text-stone-500">{{ $t('Los adultos del día se suman a NUMBER OF ADULTS como en Clutches; Number of Adults in Insectary_data se cuenta solo.') }}</p>
+          <p class="mt-1 text-xs text-stone-500">{{ $t('Los adultos del día se suman al conteo de adultos (NUMBER OF ADULTS) como en Clutches; el total de adultos en Insectary_data se calcula solo.') }}</p>
         </section>
 
         <!-- The latest emergences in the sheet, by day. -->

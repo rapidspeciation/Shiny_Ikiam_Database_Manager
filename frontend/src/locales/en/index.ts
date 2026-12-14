@@ -2,6 +2,8 @@
  * English for the interface, keyed by the Spanish text in the code
  * (lib/i18n.ts). One file per area, so they can be edited separately.
  */
+import fieldAudit from './fieldAudit'
+import mobile from './mobile'
 import account from './account'
 import assistant from './assistant'
 import census from './census'
@@ -22,6 +24,7 @@ import photoFiles from './photo-files'
 import racks from './racks'
 import review from './review'
 import search from './search'
+import sequencing from './sequencing'
 import server from './server'
 import serverBuilt from './server-built'
 import sexCheck from './sex-check'
@@ -50,9 +53,12 @@ export const en: Record<string, string> = Object.assign(
   review,
   history,
   search,
+  sequencing,
   assistant,
   instructions,
   account,
   server,
   serverBuilt,
+  mobile,
+  fieldAudit,
 )

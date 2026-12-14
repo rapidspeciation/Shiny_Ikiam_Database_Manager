@@ -3,6 +3,7 @@ import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, 
 import { ArrowUpCircle, BookOpen, ExternalLink, Link2, ListChecks, RefreshCw } from 'lucide-vue-next'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../lib/api'
+import { appRoot } from '../lib/appRoot'
 import { errorText, notify } from '../lib/notice'
 import { useSession } from '../stores/session'
 import ProposalsLive from '../components/assistant/ProposalsLive.vue'
@@ -184,7 +185,7 @@ watch(
 /** A link to the chat on screen, for someone else on the team (it opens in their Asistente tab). */
 async function copyChatLink() {
   if (!chatOnScreen.value) return
-  const link = `${location.origin}${location.pathname}#/asistente?chat=${chatOnScreen.value}`
+  const link = new URL(`asistente?chat=${encodeURIComponent(chatOnScreen.value)}`, appRoot()).href
   try {
     await navigator.clipboard.writeText(link)
     notify(t('Enlace a este chat copiado: quien lo abra ve el chat (solo quien lo empezó debería seguirlo).'), 'success')
@@ -304,7 +305,7 @@ onMounted(async () => {
         <button v-if="session.isAdmin" class="btn-ghost" :title="$t('Volver a conectar T3')" @click="reconnectT3">
           <RefreshCw :size="13" />
         </button>
-        <a class="btn-ghost" :href="t3Url" target="_blank" rel="noopener" :title="$t('Abrir T3 en otra pestaña')"
+        <a class="btn-ghost" :href="t3Url" target="_blank" rel="noopener" :title="$t('Abrir el Asistente en otra pestaña')"
           ><ExternalLink :size="13"
         /></a>
       </template>
@@ -359,7 +360,7 @@ onMounted(async () => {
       />
     </div>
     <p v-else-if="loaded" class="p-4 text-sm text-stone-600">
-      {{ $t('T3 Code no está configurado en este servidor.') }}
+      {{ $t('El Asistente no está configurado en este servidor.') }}
     </p>
     <!-- Admins: T3's version, its update and the checks after it. -->
     <T3UpdateDialog

@@ -7,6 +7,7 @@ import { ExternalLink, Link2, RotateCcw, SlidersHorizontal, Trash2, X } from 'lu
 import FilterSelect, { type FilterOption } from './FilterSelect.vue'
 import { useMonitoring, type StoredCapture, type StoredTrack } from '../../composables/useMonitoring'
 import { api } from '../../lib/api'
+import { appHref } from '../../lib/appRoot'
 import { formatSerial, isoToSerial } from '../../lib/dates'
 import { locale, t } from '../../lib/i18n'
 import { formatMinutes, markHistories } from '../../lib/monitoring'
@@ -377,7 +378,7 @@ function popup(walk: StoredTrack, c: StoredCapture) {
         ? t('Collection_data fila {n}', { n: row.row })
         : `<span style="color:var(--pending-text)">${t('Aún no está en la hoja')}</span>`,
     history || c.outside
-      ? `<a href="#/monitoreo?vista=recapturas&individuo=${encodeURIComponent(key)}">${
+      ? `<a href="${appHref(`/monitoreo?vista=recapturas&individuo=${encodeURIComponent(key)}`)}">${
           history ? t('Ver sus {n} capturas con fotos →', { n: history.events.length }) : t('Ver sus capturas con fotos →')
         }</a>`
       : '',

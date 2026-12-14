@@ -10,7 +10,7 @@ export default {
   Clutches: 'Clutches',
   Historial: 'History',
   Asistente: 'Assistant',
-  'Renombrar fotos': 'Rename photos',
+  Fotos: 'Photos',
   Revisión: 'Review',
   // AppHeader: «Más» carrying the open page's name («Censo ▾»).
   '{tab}: más secciones': '{tab}: more sections',

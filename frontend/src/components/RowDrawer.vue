@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import SpecimenLine from './SpecimenLine.vue'
+import { useAutoSaveHold } from '../composables/useAutoSaveHold'
 import ChoiceField from './ChoiceField.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import { X, Lock, ExternalLink, Trash2, ChevronLeft, ChevronRight, ChevronDown, Search } from 'lucide-vue-next'
 import InsectaryIdFix from './InsectaryIdFix.vue'
 import { displayValue, normalizeInput } from '../lib/cells'
+import { appHref } from '../lib/appRoot'
 import { isSumField } from '../lib/sums'
 import type { CellValue, Field, TableRow } from '../lib/types'
 import { type PendingCreate, usePending } from '../stores/pending'
@@ -97,6 +100,7 @@ function toggle(key: string, folded: boolean) {
 const dirtyIn = (fields: Field[]) => (row.value ? fields.filter(f => pending.isDirty(row.value!.id, f.key)).length : 0)
 
 const pending = usePending()
+if (!props.inline) useAutoSaveHold(pending)
 const session = useSession()
 const message = ref('')
 // A validation message belongs to the row it came from.
@@ -141,12 +145,14 @@ function issue(field: Field): string {
 function editable(field: Field) {
   return (
     session.canEdit &&
+    !pending.tubeRows.has(props.rowId) &&
     !field.readonly &&
     !props.lockedFields.includes(field.key) &&
     (!formulas.value.has(field.key) || isSumField(props.module, field.key))
   )
 }
 function change(field: Field, text: string) {
+  if (!editable(field)) return
   const result = normalizeInput(text, field, props.module)
   if (!result.ok) {
     message.value = result.message
@@ -171,6 +177,7 @@ function change(field: Field, text: string) {
       <header v-if="inline" class="flex items-center gap-2 border-b border-stone-200 py-1 pr-1 pl-3">
         <h2 class="min-w-0 flex-1 truncate">
           <span class="font-semibold">{{ title }}</span>
+          <SpecimenLine :id="rowId" :label="title" />
           <span class="ml-2 text-xs text-fg-muted tabular-nums">
             {{ row ? $t('fila {row}', { row: row.row }) : $t('se creará al guardar') }}
             <template v-if="order && at >= 0"> · {{ $t('{at} de {n}', { at: count(at + 1), n: count(order.length) }) }}</template>
@@ -191,6 +198,7 @@ function change(field: Field, text: string) {
       <header v-else class="flex items-center gap-2 border-b border-stone-200 px-4 py-3">
         <div class="min-w-0 flex-1">
           <h2 class="truncate text-lg font-semibold">{{ title }}</h2>
+          <SpecimenLine :id="rowId" :label="title" />
           <p class="text-xs text-stone-500">
             {{ module }}{{ row ? ` · ${$t('fila {row}', { row: row.row })}` : ` · ${$t('se creará al guardar')}` }}
           </p>
@@ -216,7 +224,8 @@ function change(field: Field, text: string) {
         <button class="btn-ghost" :title="$t('Cerrar')" @click="emit('close')"><X :size="20" /></button>
       </header>
       <p v-if="message" class="bg-red-50 px-4 py-2 text-sm text-red-800">{{ message }}</p>
-      <InsectaryIdFix v-if="insectaryId" :key="insectaryId" :id="insectaryId" @done="emit('close')" />
+      <a v-if="pending.tubeRows.has(rowId)" :href="appHref('/tubos')" class="flex min-h-11 items-center px-3 text-brand-text underline" @click="emit('close')">{{ $t('Revisa el lote en Tubos.') }}</a>
+      <InsectaryIdFix v-else-if="insectaryId" :key="insectaryId" :id="insectaryId" @done="emit('close')" />
       <div ref="fieldsBox" class="rowform-fields flex-1 overflow-y-auto" :class="inline ? 'pb-2' : 'px-4 py-2'">
         <section
           v-for="section in sections"

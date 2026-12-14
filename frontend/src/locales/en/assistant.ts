@@ -1,7 +1,11 @@
 // Asistente (T3 bar, proposals panel and table).
 export default {
+  'No se guardó la corrección.': 'Correction not saved.',
+  'No se confirmó la corrección.': 'Correction not confirmed.',
+  'Descartar corrección y recargar': 'Discard correction and reload',
+  'Las fotos cambiaron. Vuelve a revisar los IDs.': 'Photos changed. Check the IDs again.',
   // AssistantView
-  'T3 Code no está configurado en este servidor.': 'T3 Code is not configured on this server.',
+  'El Asistente no está configurado en este servidor.': 'The Assistant is not configured on this server.',
   'T3 actualizado a {version}': 'T3 updated to {version}',
   'T3 volvió a {version}': 'T3 is back on {version}',
   '{n} fila aplicada en Google Sheets': '{n} row applied in Google Sheets',
@@ -26,7 +30,7 @@ export default {
   'No se pudo consultar la última versión': 'The latest version could not be checked',
   'al día': 'up to date',
   'Volver a conectar T3': 'Reconnect T3',
-  'Abrir T3 en otra pestaña': 'Open T3 in another tab',
+  'Abrir el Asistente en otra pestaña': 'Open the Assistant in another tab',
   'Tamaño de los cambios propuestos': 'Size of the proposed changes',
   // T3UpdateDialog (admins)
   'Actualizar T3 Code': 'Update T3 Code',
@@ -105,10 +109,10 @@ export default {
     'When the assistant proposes changes to the sheet they appear here at once, with the changed cells in green. You can correct them in the table as in Collecting or ask the assistant (the table changes live); then press Apply, or tell it «yes, apply it» in the chat.',
   'Revisados hace poco ({n})': 'Reviewed recently ({n})',
   'Propuestas de qué chat': 'Proposals of which chat',
-  'T3 no dice qué chat está abierto: se muestra el último con actividad. Elige otro aquí.':
-    'T3 does not say which chat is open: the one with the latest activity is shown. Pick another one here.',
-  'Las propuestas del chat abierto en T3; elige otro chat o todos aquí.':
-    'The proposals of the chat open in T3; pick another chat or all of them here.',
+  'El Asistente no indica qué chat está abierto: se muestra el último con actividad. Elige otro aquí.':
+    'The Assistant does not report which chat is open: showing the most recent active one. Choose another here.',
+  'Las propuestas del chat abierto en el Asistente; elige otro chat o todos aquí.':
+    'Proposals from the chat open in the Assistant; choose another chat or all here.',
   '{n} propuesta más en otro chat': '{n} more proposal in another chat',
   '{n} propuestas más en otros chats': '{n} more proposals in other chats',
   'Este chat no tiene cambios por revisar.': 'This chat has no changes to review.',
@@ -118,7 +122,7 @@ export default {
   'chat nuevo': 'new chat',
   'Este chat: {title}': 'This chat: {title}',
   'Último chat: {title}': 'Latest chat: {title}',
-  'Fuera de los chats de T3 ({n})': 'Outside T3 chats ({n})',
+  'Fuera de los chats del Asistente ({n})': 'Outside Assistant chats ({n})',
   'Todos los chats ({n})': 'All chats ({n})',
   // ProposalGrid
   'No se guardó {what}: {message}': '{what} was not saved: {message}',
@@ -819,7 +823,7 @@ export default {
   'El servidor lee el ID del sobre de cada foto sin renombrar y te muestra un lote para renombrarlas': 'The server reads the ID on the envelope of each photo not renamed and shows you a batch to rename them',
   'Plan listo: revísalo y pulsa «Aplicar» en su tarjeta': 'Plan ready: check it and press «Apply» on its card',
   'Photo_links: revisar': 'Photo_links: review',
-  'T3 no está disponible: copia el pedido que aparece junto al chat': 'T3 is not available: copy the request shown by the chat',
+  'El Asistente no está disponible: copia el pedido que aparece junto al chat': 'The Assistant is not available: copy the request shown beside the chat',
   'Leída de nuevo con {folder}: revisa sus filas nuevas': 'Read again with {folder}: check its new rows',
   'Abriendo…': 'Opening…',
   'Preparando…': 'Preparing…',
@@ -832,7 +836,7 @@ export default {
   'Listar': 'List',
   '{used} GB de {limit} GB usado': '{used} GB of {limit} GB used',
   'Continuar la revisión': 'Continue the review',
-  'Empezar un chat nuevo para revisar esta carpeta (el anterior, del {date}, queda en T3)': 'Start a new chat to review this folder (the earlier one, from {date}, stays in T3)',
+  'Empezar un chat nuevo para revisar esta carpeta (el anterior, del {date}, queda en el Asistente)': 'Start a new chat to review this folder (the earlier one, from {date}, stays in the Assistant)',
   'Abre el chat que ya revisó esta carpeta (del {date})': 'Opens the chat that already reviewed this folder (from {date})',
   '¿cuál lado arriba? alas anteriores arriba': 'which way up? forewings on top',
   'no está en la base': 'not in the database',

@@ -77,4 +77,4 @@ Todo cambio a los datos llega primero como una propuesta. Aparece en el panel «
 5. **«Aplicar N filas»** escribe lo que muestra la tabla en un solo guardado. Si quedan celdas dudosas sin revisar, pregunta antes. **«Descartar»** elimina la propuesta.
 6. Todo guardado se puede deshacer desde **Historial**.
 
-Las correcciones aceptadas en la pestaña «Revisión» también llegan aquí: pide al Asistente «aplica las correcciones acordadas» o usa «Preparar propuesta aquí», y confírmalas en Cambios propuestos, bajo «Fuera de los chats de T3».
+Las correcciones aceptadas en la pestaña «Revisión» también llegan aquí: pide al Asistente «aplica las correcciones acordadas» o usa «Preparar propuesta aquí», y confírmalas en Cambios propuestos, bajo «Fuera de los chats del Asistente».

@@ -18,6 +18,7 @@ import { dayLabel, formatSerial, serialFromIso, todayIso } from '../lib/dates'
 import { errorText, notify } from '../lib/notice'
 import { persistentRef } from '../lib/persist'
 import { bestRack as pickRack, firstEmptySlot as emptySlot, placeholder } from '../lib/deaths'
+import { tubesIn } from '../lib/tubes'
 import { fillIfBlank, initialsOf, orderColumns, rowsById } from '../lib/rows'
 import type { CellValue, TableRow } from '../lib/types'
 import { usePending } from '../stores/pending'
@@ -167,7 +168,7 @@ function load(append: boolean) {
             n: killed.length || dead.length,
             total: rows.value.length,
           })
-        : t('Tejido: WING CLIP (mariposas vivas)'),
+        : t('Tejido: Wing clip (mariposas vivas)'),
     )
   }
   pending.touch()
@@ -223,14 +224,14 @@ const initials = computed(
 
 const notePreview = computed(() => {
   const clip = clipDate.value ? serialFromIso(clipDate.value) : null
-  return `${noteDate(serialFromIso(todayIso())!)} ${initials.value}: Wing clip ${clip === null ? t('(fecha del corte)') : noteDate(clip)}`
+  return `${noteDate(serialFromIso(todayIso())!)} ${initials.value}: Wing clip ${clip === null ? t('(fecha del wing clip)') : noteDate(clip)}`
 })
 
 /** Where an unsaved change of another row already holds this CAM or tube. */
 function pendingHolder(field: RegExp, value: string) {
   for (const edit of Object.values(pending.edits))
     for (const [f, v] of Object.entries(edit.values))
-      if (field.test(f) && String(v ?? '').trim() === value && !loaded.value.includes(edit.label))
+      if (field.test(f) && String(v ?? '').trim() === value)
         return t('{value} ya está en {sheet} fila {row} ({label}), sin guardar todavía', {
           value,
           sheet: edit.module,
@@ -275,11 +276,15 @@ function useNext() {
 async function assign() {
   const target = rows.value
   if (!target.length) return notify(t('Carga primero las filas'))
+  if (tissue.value === WHOLE) {
+    const whole = target.find(row => tubesIn(field => pending.value(row, field)).some(tube => tube.tissue === WHOLE))
+    if (whole) return notify(t('{id} ya tiene un tubo de cuerpo entero.', { id: String(whole.values.Insectary_ID) }), 'error')
+  }
   const date = presDate.value ? serialFromIso(presDate.value) : null
   const clip = clipDate.value ? serialFromIso(clipDate.value) : null
   if (isClip.value) {
     // The clip date goes in the notes: never a silent "today".
-    if (clip === null) return notify(clipError.value || t('Escribe la fecha del corte de ala'), 'error')
+    if (clip === null) return notify(clipError.value || t('Escribe la fecha del wing clip'), 'error')
   } else if (tissue.value === WHOLE && presDate.value && date === null) return notify(presError.value, 'error')
   else if (tissue.value === WHOLE && !presDate.value) return notify(t('Escribe la fecha de preservación'), 'error')
   const needCam = target.filter(r => isBlank(pending.value(r, 'CAM_ID'))).length
@@ -293,6 +298,11 @@ async function assign() {
     if (tubeSeq && !checkStart('tube', tubeStart.value.trim().toUpperCase(), tubeSeq)) return
     const cams = camSeq?.sequence || []
     const tubes = tubeSeq?.sequence || []
+    // The rack sequence omits saved IDs, but a later number may be reserved by a local draft.
+    for (const value of tubes) {
+      const held = pendingHolder(/^Tube_\d_id/, value)
+      if (held) return notify(held, 'error')
+    }
     let camIndex = 0,
       tubeIndex = 0,
       filled = 0
@@ -382,7 +392,7 @@ function nextAfter(id: string) {
 </script>
 
 <template>
-  <TubesCards v-if="mode === 'cards'" v-model:mode="mode" :table="table" :ready="ready" :options="options" :collectors="collectors" />
+  <TubesCards v-if="mode === 'cards' || pending.tubeBatch" v-model:mode="mode" :table="table" :ready="ready" :options="options" :collectors="collectors" />
   <div v-else class="flex h-full flex-col">
     <div class="toolbar">
       <IdPicker v-model="picked" :options="ids" :loading="!ready" :warn="warn" label="Insectary IDs" />
@@ -429,7 +439,7 @@ function nextAfter(id: string) {
       </label>
       <template v-if="isClip">
         <label>
-          <span class="field-label">{{ $t('Fecha del corte de ala') }}</span>
+          <span class="field-label">{{ $t('Fecha del wing clip') }}</span>
           <DateField v-model="clipDate" class="field-input" />
           <span v-if="clipError" class="block text-xs text-red-700">{{ clipError }}</span>
           <span v-else-if="clipDate" class="block text-xs text-stone-600">{{ dayLabel(clipDate) }}</span>
@@ -447,7 +457,7 @@ function nextAfter(id: string) {
         </label>
       </template>
       <label v-else>
-        <span class="field-label">Preservation_date</span>
+        <span class="field-label">{{ $t('Fecha de preservación') }}</span>
         <DateField v-model="presDate" class="field-input" />
         <span v-if="presError" class="block text-xs text-red-700">{{ presError }}</span>
         <span v-else-if="presDate" class="block text-xs text-stone-600">{{ dayLabel(presDate) }}</span>
@@ -455,7 +465,7 @@ function nextAfter(id: string) {
       </label>
       <label class="flex max-w-64 items-center gap-2 pb-1 text-xs">
         <input v-model="autofillNa" type="checkbox" />
-        {{ $t('Si el tejido es WHOLE_ORGANISM: tubos siguientes NA, tejido y medio NOT_COLLECTED') }}
+        {{ $t('Para cuerpo entero (WHOLE_ORGANISM): cerrar tubos sin usar como sin muestra (NA / NOT_COLLECTED)') }}
       </label>
       <button class="btn-primary" :disabled="!rows.length" :title="rows.length ? undefined : $t('Elige IDs arriba y pulsa Cargar.')" :data-why="rows.length ? undefined : $t('Elige IDs arriba y pulsa Cargar.')" @click="assign"><Wand2 :size="15" /> {{ $t('Asignar IDs') }}</button>
       <button class="btn" :disabled="!rows.length" :title="rows.length ? undefined : $t('Elige IDs arriba y pulsa Cargar.')" :data-why="rows.length ? undefined : $t('Elige IDs arriba y pulsa Cargar.')" @click="printLabels">

@@ -51,7 +51,7 @@ describe('proposals by T3 chat', () => {
       { value: 'auto', label: 'Este chat: Emergidos' },
       { value: 'b', label: 'Clutches (2)' },
       { value: 'a', label: 'chat sin título (1)' },
-      { value: 'app', label: 'Fuera de los chats de T3 (3)' },
+      { value: 'app', label: 'Fuera de los chats del Asistente (3)' },
       { value: 'all', label: 'Todos los chats (6)' },
     ])
     expect(chatOptions({ chat: 'b', how: 'recent', title: 'Clutches' }, [])[0].label).toBe('Último chat: Clutches')

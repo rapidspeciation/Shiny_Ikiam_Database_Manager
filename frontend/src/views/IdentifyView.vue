@@ -473,6 +473,22 @@ function readOnServer(photo: string, side: Side) {
   })
 }
 const runError = ref<string | null>(null)
+// Retain the original files only in this view. A failed upload in a multi-photo
+// selection must survive subsequent successful identifications.
+type FailedRead = { photo: Photo; known?: Known; message: string }
+const failedReads = shallowRef<FailedRead[]>([])
+function keepFailed(photo: Photo, known: Known | undefined, message: string) {
+  failedReads.value = [...failedReads.value, { photo, known, message }]
+}
+async function retryPhoto(item: FailedRead) {
+  if (busy.value || !canIdentify.value) return
+  dropPhoto(item)
+  clearResult()
+  await identify(item.photo, item.known)
+}
+function dropPhoto(item: FailedRead) {
+  failedReads.value = failedReads.value.filter(entry => entry !== item)
+}
 const firstRun = ref(true)
 const camera = ref<HTMLInputElement | null>(null)
 const picker = ref<HTMLInputElement | null>(null)
@@ -603,7 +619,7 @@ async function identifyOnline(photo: Photo, known?: Known) {
     window.scrollTo({ top: 0, behavior: 'smooth' })
     estimateSex()
   } catch (err) {
-    if (mine === run) runError.value = onlineError(err)
+    if (mine === run) keepFailed(photo, known, onlineError(err))
   } finally {
     if (mine === run) {
       busy.value = null
@@ -1764,6 +1780,7 @@ function clearPhotos() {
   visitorAbort?.abort()
   busy.value = null
   shots.value = []
+  failedReads.value = []
   clearResult()
   runError.value = null
 }
@@ -2155,6 +2172,11 @@ onBeforeUnmount(() => {
     />
     <input ref="camera" type="file" accept="image/*" capture="environment" class="hidden" @change="onPhoto" />
     <input ref="picker" type="file" accept="image/*" multiple class="hidden" @change="onPhoto" />
+    <div v-for="(item, index) in failedReads" :key="index" role="alert" class="mb-3 flex flex-wrap items-center gap-2 rounded-md bg-cell-error p-3 text-sm text-error-text">
+      <span class="min-w-0 flex-1 basis-40 break-words"><strong>{{ item.photo.name }}</strong> {{ item.message }}</span>
+      <button class="btn min-h-11" :disabled="!!busy || !canIdentify" @click="retryPhoto(item)">{{ $t('Reintentar') }}</button>
+      <button class="btn min-h-11" :disabled="!!busy" @click="dropPhoto(item)">{{ $t('Quitar') }}</button>
+    </div>
     <p v-if="runError" class="mb-4 rounded-md bg-cell-error p-3 text-sm text-error-text" role="alert">{{ runError }}</p>
 
     <div v-if="checked" class="grid gap-6" :class="result && ranked ? 'lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]' : 'max-w-xl'">

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpecimenLine from '../SpecimenLine.vue'
 import { computed, ref } from 'vue'
 import { Check, History, Layers, PenLine, RotateCw, Undo2, X } from 'lucide-vue-next'
 import ChoiceField from '../ChoiceField.vue'
@@ -31,7 +32,7 @@ import { intlLocale, t } from '../../lib/i18n'
  */
 const props = defineProps<{ issue: Issue; kindLabel: string; canEdit: boolean; busy: boolean }>()
 const emit = defineEmits<{
-  verdict: [issue: Issue, verdict: string, value?: string, comment?: string]
+  verdict: [issue: Issue, verdict: string, value: string | undefined, comment: string | undefined, finish: (error?: string) => void]
   batch: [issue: Issue, verdict: string]
   group: [key: string]
   photos: [list: { id: string; name: string }[], index: number]
@@ -89,11 +90,20 @@ const verdictClass: Record<string, string> = {
 const when = (at: string) =>
   new Date(at).toLocaleString(intlLocale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 
+const failed = ref<{ verdict: string; message: string } | null>(null)
 function send(verdict: string) {
   if (verdict === 'other' && !otherValue.value.trim()) return notify(t('Escribe el valor correcto'), 'error')
-  emit('verdict', i.value, verdict, verdict === 'other' ? otherValue.value.trim() : undefined, comment.value.trim() || undefined)
-  comment.value = ''
-  other.value = false
+  emit('verdict', i.value, verdict, verdict === 'other' ? otherValue.value.trim() : undefined, comment.value.trim() || undefined, error => {
+    if (error) {
+      failed.value = { verdict, message: error }
+      return
+    }
+    failed.value = null
+    comment.value = ''
+    otherValue.value = ''
+    other.value = false
+    history.value = null
+  })
 }
 async function toggleHistory() {
   if (history.value) return (history.value = null)
@@ -118,10 +128,11 @@ async function toggleHistory() {
         {{ STRENGTH_WORD[i.strength] ? $t(STRENGTH_WORD[i.strength]) : `lectura ${i.strength}` }}
       </span>
       <strong class="text-sm font-semibold">{{ i.cam || i.label }}</strong>
+          <SpecimenLine :id="i.recordId" :label="i.cam || i.label" />
       <button
         v-if="i.row && !i.resolved"
         class="hit-target text-brand-700 hover:underline"
-        :title="$t('Abrir la fila en Tablas')"
+        :title="$t('Abrir la fila en Buscador')"
         @click="emit('open', i.sheet, i.label)"
       >
         {{ $t('{sheet} fila {row}', { sheet: i.sheet, row: i.row }) }}
@@ -358,17 +369,23 @@ async function toggleHistory() {
           </button>
           <input
             v-model="comment"
+            :disabled="busy"
             class="field-input min-w-40 flex-1 py-1 text-xs"
             :placeholder="$t('Comentario (opcional)')"
             :aria-label="$t('Comentario (opcional)')"
             maxlength="500"
           />
         </div>
+        <div v-if="failed" role="alert" class="flex flex-wrap items-center gap-2 rounded bg-red-50 p-2 text-sm text-red-800">
+          <span class="min-w-0 flex-1">{{ failed.message }}</span>
+          <button class="btn min-h-11" :disabled="busy" @click="send(failed.verdict)">{{ $t('Reintentar') }} · {{ $t(VERDICT_WORD[failed.verdict]) }}</button>
+        </div>
         <div v-if="other && canEdit" class="flex flex-wrap items-end gap-2 rounded bg-sky-50 p-2">
           <label class="min-w-48 flex-1">
             <span class="field-label">{{ $t('{field} correcto', { field: otherField(i) }) }}</span>
             <ChoiceField
               v-model="otherValue"
+              :disabled="busy"
               class="field-input"
               :options="i.choices ?? []"
               :placeholder="$t('Escribe el valor')"

@@ -228,16 +228,22 @@ async function copyPrompt() {
     notify(t('No se pudo copiar: selecciona el texto y cópialo.'), 'error')
   }
 }
+const details = ref(false)
 const earlierDay = computed(() => (earlier.value ? formatSerial(isoToSerial(earlier.value.at.slice(0, 10))) : ''))
 </script>
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col" data-walk-import>
-    <div class="toolbar flex-wrap border-b border-stone-200 bg-surface">
+    <div class="flex items-center justify-between gap-2 border-b border-stone-200 p-1 sm:hidden">
+      <button class="btn min-h-11" @click="emit('close')">← {{ $t('Recorridos') }}</button>
+      <button class="btn min-h-11" :aria-expanded="details" @click="details = !details">{{ $t('Datos del recorrido') }}</button>
+    </div>
+    <div class="toolbar flex-wrap border-b border-stone-200 bg-surface max-sm:max-h-[55%] max-sm:shrink-0 max-sm:overflow-y-auto"
+      :class="{ 'max-sm:!hidden': !details }">
       <div class="min-w-0">
         <span class="field-label">{{ $t('Recorrido de Wikiloc') }}</span>
         <p class="flex items-center gap-1 pb-1.5 text-sm">
-          <span class="max-w-96 truncate font-medium" :title="walk.name">{{ walk.name }}</span>
+          <span class="min-w-0 max-w-96 break-words font-medium" :title="walk.name">{{ walk.name }}</span>
           <a :href="walk.url" target="_blank" rel="noopener" class="btn-ghost p-0.5" :title="$t('Abrir en Wikiloc')"><ExternalLink :size="13" /></a>
           <span class="text-xs text-stone-500">
             · {{ $t('{n} puntos', { n: walk.waypoints.length }) }} · {{ $t('{n} fotos', { n: photos }) }}
@@ -277,7 +283,7 @@ const earlierDay = computed(() => (earlier.value ? formatSerial(isoToSerial(earl
         </button>
       </div>
       <label class="w-36">
-        <span class="field-label">{{ $t('Primer CAM_ID') }}</span>
+        <span class="field-label">{{ $t('Primer CAM ID') }}</span>
         <input v-model="firstCam" class="field-input" :placeholder="suggestCam || 'CAM0…'" spellcheck="false" @keydown.enter="prepare" />
       </label>
       <label class="w-36">
@@ -288,7 +294,7 @@ const earlierDay = computed(() => (earlier.value ? formatSerial(isoToSerial(earl
         <button
           v-if="!firstCam && !firstTube && (suggestCam || suggestTube)"
           class="btn-ghost py-0.5 text-xs underline"
-          :title="$t('El siguiente CAM libre de la lista y el siguiente tubo de la gradilla en uso: compáralos con los sobres y tubos')"
+          :title="$t('El siguiente CAM ID libre de la lista y el siguiente tubo del rack en uso: compáralos con los sobres y tubos')"
           @click="((firstCam = suggestCam || ''), (firstTube = suggestTube || ''))"
         >
           {{ $t('Usar los siguientes libres') }}
@@ -333,7 +339,7 @@ const earlierDay = computed(() => (earlier.value ? formatSerial(isoToSerial(earl
       </p>
       <ProposalsLive :key="newCollector.proposal" layout="page" :only="newCollector.proposal" class="min-h-0 flex-1" />
     </div>
-    <div class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-stone-200 bg-stone-50 px-3 py-1 text-xs text-stone-600" data-walk-status>
+    <div class="flex max-h-24 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 overflow-y-auto border-b border-stone-200 bg-stone-50 px-3 py-1 text-xs text-stone-600" data-walk-status>
       <span v-if="reading && reading.total" class="inline-flex items-center gap-1" data-identifier>
         <ScanSearch :size="13" />
         <template v-if="reading.unavailable || !reading.installed">{{ $t('El identificador de especies no está instalado en este servidor') }}</template>
@@ -350,7 +356,7 @@ const earlierDay = computed(() => (earlier.value ? formatSerial(isoToSerial(earl
         <p v-else class="p-6 text-sm text-stone-500">{{ busy ? $t('Preparando la tabla…') : $t('La tabla del recorrido aparece aquí.') }}</p>
       </div>
       <!-- Claude beside the table (T3's frame sits over its place). -->
-      <div v-if="chatOpen" class="flex w-[38%] min-w-80 flex-col border-l border-stone-200" data-walk-chat>
+      <div v-if="chatOpen" class="flex flex-col border-l border-stone-200 bg-surface max-md:fixed max-md:inset-0 max-md:z-40 md:w-[38%] md:min-w-80" data-walk-chat>
         <div class="flex items-center justify-between border-b border-stone-200 px-2 py-1 text-xs text-stone-600">
           <span>{{ $t('Chat con Claude sobre este recorrido') }}</span>
           <button class="btn-ghost p-0.5" :title="$t('Cerrar el chat (sigue guardado)')" @click="chatOpen = false"><X :size="14" /></button>
@@ -363,7 +369,7 @@ const earlierDay = computed(() => (earlier.value ? formatSerial(isoToSerial(earl
           </button>
         </div>
         <div v-if="t3Host.url" ref="chatSlot" class="min-h-0 flex-1" />
-        <p v-else class="p-4 text-sm text-stone-600">{{ $t('T3 Code no está configurado en este servidor.') }}</p>
+        <p v-else class="p-4 text-sm text-stone-600">{{ $t('El Asistente no está configurado en este servidor.') }}</p>
       </div>
     </div>
   </div>

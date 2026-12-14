@@ -22,23 +22,23 @@ export default {
   'No se pudo comprobar: {why}': 'Could not be checked: {why}',
   'La app de fotos no dio la foto {file}': 'The photo app did not give the photo {file}',
   'sin lectura': 'no reading',
-  '{sign} {p} % · Supported': '{sign} {p} % · Supported',
+  '{sign} {p} % · respaldado': '{sign} {p} % · High confidence',
   '{sign} {p} % · inseguro': '{sign} {p} % · not sure',
   'sin signo': 'no sign',
   '{sign} (lectura dudosa)': '{sign} (doubtful reading)',
   vacío: 'empty',
-  'El modelo (Supported) y el sobre dicen {m}, la base dice {db}: probablemente la base está mal.':
-    'The model (Supported) and the envelope say {m}, the database says {db}: the database is probably wrong.',
-  'El modelo (Supported) dice {m}, la base y el sobre dicen {db}: mira las alas.': 'The model (Supported) says {m}, the database and the envelope say {db}: look at the wings.',
-  'El modelo (Supported) dice {m}, la base dice {db}: mira las alas o el sobre.': 'The model (Supported) says {m}, the database says {db}: look at the wings or the envelope.',
+  'El modelo (alta confianza) y el sobre dicen {m}, la base dice {db}: probablemente la base está mal.':
+    'The model (high confidence) and the envelope say {m}, the database says {db}: the database is probably wrong.',
+  'El modelo (alta confianza) dice {m}, la base y el sobre dicen {db}: mira las alas.': 'The model (high confidence) says {m}, the database and the envelope say {db}: look at the wings.',
+  'El modelo (alta confianza) dice {m}, la base dice {db}: mira las alas o el sobre.': 'The model (high confidence) says {m}, the database says {db}: look at the wings or the envelope.',
   'Las filas de la base no tienen el mismo sexo.': "The database's rows do not have the same sex.",
   'El sobre dice {e}, la base dice {db}; el modelo no está seguro. El lector a veces inventa ♂/♀: mira el sobre.':
     'The envelope says {e}, the database says {db}; the model is not sure. The reader sometimes invents ♂/♀: look at the envelope.',
-  'La base no tiene sexo; el modelo (Supported) dice {m} y el sobre {e}.': 'The database has no sex; the model (Supported) says {m} and the envelope {e}.',
+  'La base no tiene sexo; el modelo (alta confianza) dice {m} y el sobre {e}.': 'The database has no sex; the model (high confidence) says {m} and the envelope {e}.',
   'La base no tiene sexo; el sobre dice {e} (el modelo no está seguro).': 'The database has no sex; the envelope says {e} (the model is not sure).',
-  'La base no tiene sexo; el modelo (Supported) dice {m}.': 'The database has no sex; the model (Supported) says {m}.',
-  'El sobre dice {e}; el modelo (Supported) y la base dicen {db}. Mira el sobre: o está mal escrito, o el lector inventó el signo.':
-    'The envelope says {e}; the model (Supported) and the database say {db}. Look at the envelope: either it was written wrongly, or the reader invented the sign.',
+  'La base no tiene sexo; el modelo (alta confianza) dice {m}.': 'The database has no sex; the model (high confidence) says {m}.',
+  'El sobre dice {e}; el modelo (alta confianza) y la base dicen {db}. Mira el sobre: o está mal escrito, o el lector inventó el signo.':
+    'The envelope says {e}; the model (high confidence) and the database say {db}. Look at the envelope: either it was written wrongly, or the reader invented the sign.',
   'en la base: {species} {sign}': 'in the database: {species} {sign}',
   'no está en la base': 'not in the database',
   'El sobre dice {read} ({db}): ¿fotos con el CAM equivocado?': 'The envelope says {read} ({db}): photos under the wrong CAM?',
@@ -48,8 +48,8 @@ export default {
   'El sobre de la foto {photo} dice {read} ({db}): ¿foto con el CAM equivocado?': 'The envelope in the {photo} photo says {read} ({db}): photo under the wrong CAM?',
   'Las fotos d y v muestran sobres distintos: el modelo pudo leer alas de dos mariposas.':
     "The d and v photos show different envelopes: the model may have read two butterflies' wings.",
-  'El modelo (Supported) y la base coinciden.': 'The model (Supported) and the database agree.',
-  'El modelo no está seguro (no es una llamada Supported): no se marca como error.': 'The model is not sure (not a Supported call): not marked as an error.',
+  'El modelo (alta confianza) y la base coinciden.': 'The model (high confidence) and the database agree.',
+  'El modelo no está seguro (predicción sin respaldo): no se marca como error.': 'The model is not sure (not a high-confidence prediction): not marked as an error.',
   'El modelo no pudo leer las alas de estas fotos.': 'The model could not read the wings in these photos.',
   'Nada que comparar.': 'Nothing to compare.',
   '{sign} {p} % · no fiable en esta especie': '{sign} {p} % · unreliable for this species',

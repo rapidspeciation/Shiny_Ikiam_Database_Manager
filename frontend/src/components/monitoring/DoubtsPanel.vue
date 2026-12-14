@@ -127,15 +127,18 @@ const router = useRouter()
 const canReview = computed(() => ['reviewer', 'admin'].includes(session.user?.role || ''))
 
 const data = ref<{ changes: Change[]; doubts: Doubt[]; walks: WalkCount[]; projects?: Record<string, Project> } | null>(null)
+const loadError = ref(false)
 const loading = ref(false)
 const busy = ref(false)
 async function load() {
+  loadError.value = false
   loading.value = true
   try {
     data.value = await api('monitoring/rematch')
     sexZ.value = Object.fromEntries(Object.entries(sexZ.value).filter(([, z]) => z !== 'error'))
     estimateAll()
   } catch (e) {
+    loadError.value = true
     notify(errorText(e), 'error')
   } finally {
     loading.value = false
@@ -668,7 +671,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           :options="[{ value: '', label: $t('Todos') }, ...collectors.map(c => ({ value: c, label: c }))]"
         />
       </label>
-      <p class="hint pb-2">
+      <p v-if="data" class="hint pb-2">
         {{ $t('{n} puntos dudosos en {walks} recorridos del mapa', { n: total, walks: groups.length - waitingWalks })
         }}<template v-if="waitingWalks"
           >; {{ $t('{n} recorridos por revisar para emparejar a mano', { n: waitingWalks }) }}</template
@@ -715,7 +718,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     </div>
 
     <div class="space-y-3 p-3 sm:p-4">
-      <p v-if="loading && !data" class="hint">{{ $t('Emparejando los recorridos con la hoja…') }}</p>
+      <div v-if="loadError" role="alert" class="flex flex-wrap items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3">
+        {{ $t('No se pudieron cargar los datos.') }}
+        <button class="btn min-h-11" @click="load">{{ $t('Reintentar') }}</button>
+      </div>
+      <p v-if="loading && !data"  class="hint">{{ $t('Emparejando los recorridos con la hoja…') }}</p>
 
       <!-- Matching every stored walk again: what would change (reviewers apply it). -->
       <section v-if="data?.changes.length" class="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm">

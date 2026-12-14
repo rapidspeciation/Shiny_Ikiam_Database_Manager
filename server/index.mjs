@@ -43,7 +43,8 @@ import {
   storeReviewedWalk,
 } from './monitoring.mjs';
 import { freshCorrections, monitoringRowsCsv, pointsCsv, walksGpx } from './monitoring-export.mjs';
-import { idSuggestions, insectaryGaps, insectaryStart, tableChanges, tableRevision, tableText } from './grid.mjs';
+import { research } from './research.mjs';
+import { specimenIndex, idSuggestions, insectaryGaps, insectaryStart, tableChanges, tableRevision, tableText } from './grid.mjs';
 import { holdId, releaseHold } from './holds.mjs';
 import { searchRange } from './search.mjs';
 import { serveOfflineId } from './offline-id.mjs';
@@ -419,6 +420,7 @@ export function configFromEnv(env = process.env) {
     // gives its memory back (server/worker-slot.mjs IDLE_MS by default; 0: never).
     workerIdleMs: env.WORKER_IDLE_MINUTES !== undefined && env.WORKER_IDLE_MINUTES !== '' ? Number(env.WORKER_IDLE_MINUTES) * 60_000 : undefined,
     googleCredentialsFile: env.GOOGLE_CREDENTIALS_FILE,
+    researchDir: env.ITHOMIINI_RESEARCH_DIR,
     setupToken: env.SETUP_TOKEN,
     localMode: env.LOCAL_MODE === '1',
     // Emergidos and Clutches keep their changes in the app until «Guardar en Google Sheets» (server/staged.mjs),
@@ -1093,7 +1095,7 @@ export async function createApp(config = {}, options = {}) {
       // open the import screen and let the person share again.
       if (method === 'POST' && path === '/share-target') {
         req.resume();
-        res.writeHead(303, { location: `${config.basePath === '/' ? '' : config.basePath}/#/monitoreo?vista=importar&compartido=0` });
+        res.writeHead(303, { location: `${config.basePath === '/' ? '' : config.basePath}/monitoreo?vista=importar&compartido=0` });
         return res.end();
       }
       if (path === '/rename-app' || path.startsWith('/rename-app/')) return serveRenameApp(req, res, path.slice('/rename-app'.length), config.renameAppRoot);
@@ -1329,11 +1331,22 @@ export async function createApp(config = {}, options = {}) {
             language: 'es',
             // The lab's offline copy (LOCAL_MODE) has no sheet of its own: no link to the team's.
             sheetUrl: store.localMode ? null : workbookUrl(store.sheets.spreadsheetId),
+            ...(config.researchDir ? { research: true } : {}),
             localMode: store.localMode,
             basePath: config.basePath,
             stagedSaving: config.stagedSaving !== false,
           },
         });
+      if (path.startsWith('/api/research/')) {
+        res.setHeader('Cache-Control', 'no-store');
+        const result = research(config.researchDir, path, method, body, user);
+        if (Buffer.isBuffer(result)) {
+          res.setHeader('Content-Type', 'image/jpeg');
+          res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+          return res.end(result);
+        }
+        return json(res, 200, result);
+      }
       if (method === 'GET' && path === '/api/records')
         return json(res, 200, store.searchRecords({ ...query, filters: parseFilters(query.filters) }));
       if (method === 'GET' && /^\/api\/records\/[^/]+$/.test(path)) {
@@ -1454,6 +1467,7 @@ export async function createApp(config = {}, options = {}) {
       // The Buscador: a text in every sheet, with the rows around each sheet's match; more rows by range.
       if (method === 'GET' && path === '/api/search') return json(res, 200, await search.all(query));
       if (method === 'GET' && path === '/api/search/rows') return json(res, 200, searchRange(store, query));
+      if (method === 'GET' && path === '/api/specimens') return json(res, 200, specimenIndex(store));
       if (method === 'GET' && path === '/api/ids') return json(res, 200, idSuggestions(store, query));
       // The runs of free pre-made Insectary IDs, newest first: Emergidos' «Siguiente ID».
       if (method === 'GET' && path === '/api/ids/gaps') return json(res, 200, insectaryGaps(store));
@@ -2384,28 +2398,73 @@ function serveRenameApp(req, res, path, root = renameAppRoot) {
   createReadStream(file).pipe(res);
 }
 
+const indexCache = new Map();
+/** Reads index.html and injects `<base href="${home}" />` so relative assets and API calls resolve from deep SPA routes. */
+function indexHtml(file, home) {
+  const { mtimeMs, size } = statSync(file);
+  const key = `${file}\0${home}`;
+  const cached = indexCache.get(key);
+  if (cached && cached.mtimeMs === mtimeMs && cached.size === size) return cached;
+  const raw = readFileSync(file, 'utf8');
+  const html = /<base\b/i.test(raw)
+    ? raw
+    : /<head\b[^>]*>/i.test(raw)
+      ? raw.replace(/<head\b[^>]*>/i, match => `${match}\n    <base href="${home}" />`)
+      : raw;
+  const buf = Buffer.from(html, 'utf8');
+  const entry = { mtimeMs, size, buf, br: null };
+  if (indexCache.size > 32) indexCache.clear();
+  indexCache.set(key, entry);
+  return entry;
+}
+
 /** The built page from `root` (web/; config.webRoot for tests). */
 function serveStatic(req, res, path, base, frameSrc = '', root = webRoot) {
   if (req.method !== 'GET' && req.method !== 'HEAD') throw fail('METHOD_NOT_ALLOWED', 'Method not allowed', 405);
-  const clean = decodeURIComponent(path).replace(/^\/+/, ''),
+  const clean = decodePart(path).replace(/^\/+/, ''),
     target = resolve(root, clean || 'index.html');
   if (!target.startsWith(root + '/') && target !== root) throw fail('NOT_FOUND', 'File not found', 404);
   const found = existsSync(target) && statSync(target).isFile();
-  // A missing script or style (a page opened before a deploy asks for the old build's files) is a 404,
-  // not the page itself: served as HTML it broke the page instead of letting it reload.
-  // The same for an icon (an older manifest's name).
-  if (!found && /(^|\/)(assets|icons)\/|\.png$/.test(clean)) throw fail('NOT_FOUND', 'File not found', 404);
-  // A page's address typed without its # (…/propuestas/<id>), or the base without its slash: the page
-  // loads its files relative to its address, so it is sent to the app's own (#/propuestas/<id>).
   const { pathname, search } = new URL(req.url, 'http://localhost');
   const home = base === '/' ? '/' : `${base}/`;
-  const page = !found && clean && !/\.\w+$/.test(clean) ? `#/${encodeURI(clean.replace(/\/+$/, ''))}` : '';
-  if (page || (base !== '/' && pathname === base)) {
-    res.writeHead(302, { location: page ? `${home}${page}${search}` : `${home}${search}` });
+  // The base without its trailing slash (e.g. /ithomiini -> /ithomiini/).
+  if (base !== '/' && pathname === base) {
+    res.writeHead(302, { location: `${home}${search}` });
     return res.end();
   }
-  const file = found ? target : join(root, 'index.html');
+  // A missing script, style, icon, font or any file with an extension is a 404,
+  // never the SPA shell: served as HTML it broke the page instead of letting it reload.
+  if (!found && (/(^|\/)(assets|icons|fonts)\//.test(clean) || /\.[a-z0-9]+$/i.test(clean)))
+    throw fail('NOT_FOUND', 'File not found', 404);
+  // Explicit non-HTML Accept headers asking for an unknown route also get 404, not index.html.
+  const accept = String(req.headers.accept || '');
+  if (!found && accept && !/\btext\/html\b|\*\/\*/i.test(accept))
+    throw fail('NOT_FOUND', 'File not found', 404);
+  const indexFile = join(root, 'index.html');
+  const file = found ? target : indexFile;
   if (!existsSync(file)) throw fail('NOT_FOUND', 'Frontend is not built', 404);
+  const csp = `default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; img-src 'self' data: blob: https:; connect-src 'self'; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; frame-src 'self'${frameSrc ? ` ${frameSrc}` : ''}`;
+  if (file === indexFile) {
+    const page = indexHtml(file, home);
+    const br = accepts(req, 'br') && page.buf.length >= 1024;
+    if (br && !page.br) {
+      page.br = brotliCompressSync(page.buf, {
+        params: { [zlib.BROTLI_PARAM_QUALITY]: 4, [zlib.BROTLI_PARAM_SIZE_HINT]: page.buf.length },
+      });
+    }
+    const body = br ? page.br : page.buf;
+    res.writeHead(200, {
+      'content-type': mime['.html'],
+      'content-length': body.length,
+      vary: 'accept-encoding',
+      ...(br ? { 'content-encoding': 'br' } : {}),
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': csp,
+      'cache-control': 'no-cache',
+    });
+    if (req.method === 'HEAD') return res.end();
+    return res.end(body);
+  }
   // Scripts, styles and fonts come with a copy compressed at brotli's highest level beside them (the
   // build makes it: frontend/vite.config.ts), a fifth smaller than what the proxy compresses on the fly.
   const compressed = existsSync(`${file}.br`);
@@ -2416,7 +2475,7 @@ function serveStatic(req, res, path, base, frameSrc = '', root = webRoot) {
     ...(br ? { 'content-encoding': 'br', 'content-length': statSync(`${file}.br`).size } : {}),
     'x-content-type-options': 'nosniff',
     // 'wasm-unsafe-eval': WebAssembly only (not JS eval), for the sex estimate of Monitoreo → Dudas (onnxruntime-web).
-    'content-security-policy': `default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; img-src 'self' data: blob: https:; connect-src 'self'; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; frame-src 'self'${frameSrc ? ` ${frameSrc}` : ''}`,
+    'content-security-policy': csp,
     // Built scripts and styles, and the app's icons, carry a content hash in their name: a new build or
     // icon gets new names. The manifest is checked each time: installed apps compare it to update their icon.
     'cache-control': /(index\.html|\.webmanifest)$/.test(file)

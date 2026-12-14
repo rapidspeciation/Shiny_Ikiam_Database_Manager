@@ -333,6 +333,11 @@ test('"Preparar propuesta" makes one proposal of the agreed fixes; a fix changed
   assert.equal(agreed.stale[0].issueId, species.id);
   const made = await assistant.handle({ method: 'POST', path: '/api/chat/proposals/from-review', user: ana, body: {} });
   assert.equal(made.status, 201);
+  assert.equal(agreedFixes(store).fixes.length, 0);
+  assert.equal(
+    (await assistant.handle({ method: 'POST', path: '/api/chat/proposals/from-review', user: ana, body: {} })).status,
+    409,
+  );
   const pending = await assistant.handle({ method: 'GET', path: '/api/chat/proposals', user: ana, query: {} });
   assert.equal(pending.body.proposals[0].source, 'Revisión de datos');
   assert.deepEqual(pending.body.proposals[0].changes[0].values, { Sex: 'male' });

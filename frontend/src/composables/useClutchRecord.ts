@@ -31,7 +31,7 @@ export function useClutchRecord(recordId: Ref<string>, day: ClutchDay) {
   const data = ref<ClutchRecord | null>(null)
   async function load() {
     const id = recordId.value
-    if (!id) return
+    if (!id || id.startsWith('staged:')) return
     try {
       const out = await api<ClutchRecord>(`clutches/events?recordId=${encodeURIComponent(id)}`)
       if (id === recordId.value) data.value = out

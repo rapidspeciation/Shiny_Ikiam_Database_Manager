@@ -633,7 +633,7 @@ const shown = (c: { na: boolean; terms: number[] }) => (c.na ? 'NA' : c.terms.le
       <button v-if="stage && canPhoto" type="button" class="act-btn border-stone-300 text-stone-800" @click="emit('photo')">
         <Camera :size="18" /> {{ $t('Foto') }}<span v-if="grouped && oneGroup !== null" class="text-xs font-normal">({{ nameOf(oneGroup) }})</span>
       </button>
-      <button v-if="stage" type="button" class="act-btn border-stone-300 text-stone-800" @click="emit('note')"><NotebookPen :size="18" /> {{ $t('Nota de hoy') }}</button>
+      <button v-if="stage && canPhoto" type="button" class="act-btn border-stone-300 text-stone-800" @click="emit('note')"><NotebookPen :size="18" /> {{ $t('Nota de hoy') }}</button>
     </div>
 
     <!-- +: how many, and (larvae) the day they hatched and the eggs they came from. -->

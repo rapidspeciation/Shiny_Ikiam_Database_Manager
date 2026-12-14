@@ -164,6 +164,6 @@ onBeforeUnmount(() => {
     :style="{ left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` }"
     :aria-hidden="!shown"
   >
-    <iframe ref="frame" :src="SRC" class="h-full w-full border-0" :title="$t('Renombrar fotos')" @load="say({ type: 'hello' })" />
+    <iframe ref="frame" :src="SRC" class="h-full w-full border-0" :title="$t('Fotos')" @load="say({ type: 'hello' })" />
   </div>
 </template>

@@ -198,7 +198,7 @@ export function createInvitations(store, mailer, { send = sendMail } = {}) {
   const byToken = token => db.prepare('SELECT * FROM invitations WHERE token_hash=?').get(digest(String(token ?? '')));
 
   async function deliver(row, token, inviter) {
-    const link = `${mailer.publicUrl}/#/activar?t=${token}`;
+    const link = `${mailer.publicUrl}/activar?t=${token}`;
     try {
       await send(mailer, { to: row.email, ...message(row, link, inviter) });
       db.prepare('UPDATE invitations SET sent_at=?, send_error=NULL WHERE id=?').run(now(), row.id);

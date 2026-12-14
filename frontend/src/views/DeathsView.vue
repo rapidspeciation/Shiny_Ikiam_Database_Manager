@@ -15,9 +15,10 @@ import { useSheet } from '../composables/useSheet'
 import { isBlank } from '../lib/cells'
 import { dayLabel, formatSerial, serialFromIso } from '../lib/dates'
 import { notify } from '../lib/notice'
-import { deathCells, type ChoiceField as DeathField, type DeathChoice } from '../lib/deaths'
+import { buildIndex, searchKey, deathCells, type ChoiceField as DeathField, type DeathChoice } from '../lib/deaths'
 import { applyToAll, cardOf } from '../lib/deathsCart'
-import { fillIfBlank, orderColumns, rowsById } from '../lib/rows'
+import { fillIfBlank, orderColumns } from '../lib/rows'
+import { useSession } from '../stores/session'
 import { usePending } from '../stores/pending'
 import { t } from '../lib/i18n'
 
@@ -34,6 +35,7 @@ import { t } from '../lib/i18n'
  */
 const MODULE = 'Insectary_data'
 const module = ref(MODULE)
+const session = useSession()
 const pending = usePending()
 const { table, ready, options, listColumn } = useSheet(module)
 /** People's initials for the notes they add ("FCH - Franz Chandi"). */
@@ -49,7 +51,7 @@ const everywhere = <F extends DeathField>(field: F, own: WritableComputedRef<Dea
     get: () => own.value,
     set: v => {
       own.value = v
-      cards.value = applyToAll(cards.value, field, v)
+      if (v !== '') cards.value = applyToAll(cards.value, field, v)
     },
   })
 const date = everywhere('date', state.date)
@@ -65,7 +67,8 @@ const ids = computed(() => {
   for (const row of table.value.rows) if (row.observed && row.values.Insectary_ID) out.push(String(row.values.Insectary_ID))
   return [...new Set(out)].reverse()
 })
-const chosenRows = computed(() => (table.value ? rowsById(table.value.rows, 'Insectary_ID', picked.value) : []))
+const byMark = computed(() => new Map(buildIndex(table.value?.rows ?? []).map(e => [e.key, e.row])))
+const chosenRows = computed(() => picked.value.flatMap(id => byMark.value.get(searchKey(id)) ?? []))
 /** The latest recorded deaths, newest death date first, so the tab never opens empty. */
 const recentDeaths = computed(() => {
   if (!table.value) return []
@@ -95,7 +98,7 @@ const dateError = computed(() =>
 
 /** A butterfly already recorded dead is probably a mistyped ID (B9 of 2022 instead of B9D). */
 function warn(id: string): string | null {
-  const row = table.value ? rowsById(table.value.rows, 'Insectary_ID', [id])[0] : undefined
+  const row = byMark.value.get(searchKey(id))
   const death = row?.values.Death_date
   return typeof death === 'number'
     ? t('{id} ya murió el {date} ({cause})', {
@@ -141,6 +144,7 @@ function write() {
   <DeathsCards v-if="mode === 'cards'" v-model:mode="mode" :table="table" :ready="ready" :options="options" :collectors="collectors" />
   <div v-else class="flex h-full flex-col">
     <div class="toolbar">
+      <template v-if="session.canEdit">
       <IdPicker v-model="picked" :options="ids" :loading="!ready" :warn="warn" label="Insectary IDs" />
       <label>
         <span class="field-label">{{ $t('Fecha de muerte') }}</span>
@@ -162,7 +166,7 @@ function write() {
         class="flex max-w-64 items-center gap-2 pb-1.5 text-xs"
         :title="
           $t(
-            'Para causas distintas de Killed_Preserved y filas sin CAM ni tubo: CAM, tubos, Preservation_date, Location_body y Preserved_Dead_Alive en NA; tejidos y medios en NOT_COLLECTED. Sin marcar, solo fecha y causa: el CAM y el tubo van en Tubos o en las tarjetas.',
+            'Para muertes no sacrificadas y filas sin CAM ID ni tubo: deja vacíos los campos de muestra (NA / NOT_COLLECTED). Sin seleccionar, solo escribe fecha y causa: el CAM ID y el tubo se completan en Tubos o en las tarjetas.',
           )
         "
       >
@@ -181,6 +185,7 @@ function write() {
         <PenLine :size="15" /> {{ $t('Escribir fecha y causa')
         }}<template v-if="chosenRows.length"> ({{ chosenRows.length }})</template>
       </button>
+      </template>
       <button class="btn ml-auto" :title="$t('Historial de Muertes')" @click="showHistory = true">
         <History :size="15" /> {{ $t('Historial') }}
       </button>

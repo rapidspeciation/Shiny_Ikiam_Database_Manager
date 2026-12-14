@@ -60,8 +60,8 @@ test('an admin invites someone by email; the link creates their account once and
     // Who invited them and the address they may sign in with.
     assert.ok(sent[0].text.includes('La Jefa'));
     assert.ok(sent[0].text.includes('ana@example.org'));
-    const token = /#\/activar\?t=([\w-]+)/.exec(sent[0].text)[1];
-    assert.ok(sent[0].html.includes(`https://app.example.org/ithomiini/#/activar?t=${token}`));
+    const token = /\/activar\?t=([\w-]+)/.exec(sent[0].text)[1];
+    assert.ok(sent[0].html.includes(`https://app.example.org/ithomiini/activar?t=${token}`));
 
     // Anyone with the link sees who it is for; nothing else is exposed.
     const lookup = await call(`/invitations/lookup?t=${token}`);
@@ -149,7 +149,8 @@ test('a failed email still gives the administrator the link to share by hand', a
     const out = await response.json();
     assert.equal(out.invitation.sentAt, null);
     assert.equal(out.invitation.sendError, 'invalid_grant');
-    assert.match(out.link, /#\/activar\?t=/);
+    assert.match(out.link, /\/activar\?t=/);
+    assert.doesNotMatch(out.link, /#\//);
   } finally {
     await app.close();
   }
@@ -190,7 +191,7 @@ async function start() {
   /** Invites someone; returns the invitation and its link's token. */
   const invite = async (email, role = 'editor') => {
     const out = await call('/admin/invitations', { method: 'POST', ...as, body: { email, displayName: 'Paula', role } });
-    return { invitation: out.body.invitation, token: /#\/activar\?t=([\w-]+)/.exec(out.body.link)[1] };
+    return { invitation: out.body.invitation, token: /\/activar\?t=([\w-]+)/.exec(out.body.link)[1] };
   };
   /** The invitation past its 7 days. */
   const age = id => store.db.prepare('UPDATE invitations SET expires_at=? WHERE id=?').run('2026-01-01T00:00:00.000Z', id);
@@ -207,7 +208,8 @@ test('the invitation email: the link does not expire, a code after 7 days, sign 
     assert.match(subject, /Ithomiini database/);
     for (const part of ['La Jefa', 'paula@example.org', '6-digit code', '6 cifras', "Ikiam's Wi-Fi", 'Wi-Fi de Ikiam'])
       assert.ok(text.includes(part), part);
-    assert.match(text, /#\/activar\?t=/);
+    assert.match(text, /\/activar\?t=/);
+    assert.doesNotMatch(text, /#\/activar/);
     assert.match(html, /<strong>Ithomiini database<\/strong>/);
     assert.doesNotMatch(text, /single use|una sola vez/);
   } finally {
@@ -314,7 +316,7 @@ test('a revoked invitation never works, with or without a code; resending makes 
     const resent = await call(`/admin/invitations/${invitation.id}/resend`, { method: 'POST', ...as, body: {} });
     assert.equal(resent.body.invitation.status, 'pending');
     assert.ok(resent.body.invitation.expiresAt > new Date(Date.now() + 6 * 864e5).toISOString());
-    const fresh = /#\/activar\?t=([\w-]+)/.exec(resent.body.link)[1];
+    const fresh = /\/activar\?t=([\w-]+)/.exec(resent.body.link)[1];
     assert.equal((await call('/invitations/accept', { method: 'POST', body })).status, 404, 'the old link stopped working');
     assert.equal((await call('/invitations/accept', { method: 'POST', body: { ...body, token: fresh } })).status, 201);
 
@@ -417,7 +419,7 @@ test('invite_person from a chat: administrators only, a preview first, sent on c
     const resent = await boss('invite_person', { email: 'paula@example.org', name: 'Paula', role: 'editor', confirmed: true });
     assert.equal(resent.sent, false);
     assert.equal(resent.sendError, 'invalid_grant');
-    assert.match(resent.link, /#\/activar\?t=/);
+    assert.match(resent.link, /\/activar\?t=/);
     assert.equal(invitations.list().length, 1);
 
     // An address with an account: nothing to send.

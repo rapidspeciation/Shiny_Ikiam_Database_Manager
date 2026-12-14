@@ -960,6 +960,8 @@ const openGroups = (store, recordId, field) =>
   store.db.prepare('SELECT * FROM clutch_groups WHERE record_id = ? AND field = ? AND ended_at IS NULL ORDER BY position').all(recordId, field);
 /** Runs `fn` in one transaction. */
 function inTransaction(store, fn) {
+  // A staged count and its events share the caller's transaction.
+  if (store.db.isTransaction) return fn();
   store.db.exec('BEGIN IMMEDIATE');
   try {
     const out = fn();
@@ -1002,7 +1004,7 @@ export function addClutchStep(store, body, user) {
   const clutch = clutchText(values['CLUTCH NUMBER']) || null;
   const stagedEntry = stagedEntryOf(store, body);
   return inTransaction(store, () => {
-    const data = { events: [], log: [], fields: {}, created: [], adopted: [] };
+    const data = { events: [], log: [], fields: {}, created: [], adopted: [], stagedEntry };
     const keys = new Map();
     for (const g of groups) {
       const field = String(g?.field ?? '');

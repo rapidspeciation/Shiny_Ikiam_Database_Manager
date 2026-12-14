@@ -85,7 +85,7 @@ export function chatOptions(follow: ChatScope | null, chats: ChatEntry[], fixed?
     out.push({ value: c.id, label: `${titled(c.title)} (${c.pending})` })
   }
   const outside = chats.find(c => c.id === 'app')
-  if (outside) out.push({ value: 'app', label: t('Fuera de los chats de T3 ({n})', { n: outside.pending }) })
+  if (outside) out.push({ value: 'app', label: t('Fuera de los chats del Asistente ({n})', { n: outside.pending }) })
   out.push({ value: 'all', label: t('Todos los chats ({n})', { n: chats.reduce((n, c) => n + c.pending, 0) }) })
   return out
 }
