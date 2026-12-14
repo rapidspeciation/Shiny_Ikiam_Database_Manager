@@ -30,8 +30,8 @@ const calls = () => vi.mocked(api).mock.calls.slice(1).map(([path, opts]) => {
   return opts?.body
 })
 let unmount = () => {}
-async function mount(answers = {}) {
-  vi.mocked(api).mockResolvedValueOnce({ candidates, answers }).mockImplementation(async (_, options) => {
+async function mount(answers = {}, rows: unknown[] = candidates) {
+  vi.mocked(api).mockResolvedValueOnce({ candidates: rows, answers }).mockImplementation(async (_, options) => {
     const body = options?.body as { revision: number }
     return { ...body, revision: body.revision + 1 }
   })
@@ -262,4 +262,46 @@ it('stays on the reviewed card with automatic advance off even in Pending, then 
   await key('j')
   expect(card()).toBe(candidates[1].cam)
   expect(document.querySelectorAll('aside button')).toHaveLength(3)
+})
+
+it('replaces the sex comparison, flags the outlier and keeps the epithet decision distinct', async () => {
+  const sex = { db: 'female', ocr: 'male', ocrText: '♂', model: 'female', modelProb: .986 }
+  await mount({}, [
+    { ...candidates[0], sex },
+    { ...candidates[1], field: 'form/epithet', recorded: 'alba', predicted: 'flava', sex: { ...sex, ocr: 'female', model: 'male' } },
+    candidates[2],
+  ])
+  expect(document.querySelectorAll('article dl')).toHaveLength(1)
+  expect(get('[data-source=db]').textContent).toContain('hembra')
+  expect(get('[data-source=ocr]').textContent).toContain('«♂»')
+  expect(get('[data-source=ocr] [data-differs]').textContent).toContain('Difiere')
+  expect(get('[data-source=model]').textContent).toContain('99%')
+  await key('ArrowRight')
+  expect(get('article dl').textContent).toContain('flava')
+  expect(get('[data-source=model] [data-differs]')).toBeTruthy()
+  expect(document.querySelectorAll('[data-differs]')).toHaveLength(1)
+  await key('ArrowRight')
+  expect(get('[data-sex]')).toBeNull()
+  expect(get('article dl').textContent).toContain('Registrado')
+})
+
+it('distinguishes absent and uncertain OCR from known conflicting readings in both languages', async () => {
+  await mount({}, [
+    { ...candidates[0], sex: { db: 'male', ocr: 'none', model: 'male', modelProb: 0 } },
+    { ...candidates[1], sex: { db: 'female', ocr: 'unclear', model: 'male' } },
+    { ...candidates[2], sex: { db: null, ocr: null } },
+  ])
+  expect(get('[data-differs]')).toBeNull()
+  expect(get('[data-sex]').textContent).toContain('sin marca')
+  expect(get('[data-sex]').textContent).toContain('0%')
+  await key('ArrowRight')
+  expect(get('[data-source=ocr]').textContent).toContain('dudoso')
+  expect(document.querySelectorAll('[data-differs]')).toHaveLength(2)
+  locale.value = 'en'
+  await nextTick()
+  for (const label of ['Database', 'Envelope OCR', 'Model (photo)', 'Differs'])
+    expect(get('[data-sex]').textContent).toContain(label)
+  await key('ArrowRight')
+  expect(get('[data-differs]')).toBeNull()
+  expect(get('[data-sex]').textContent?.match(/—/g)).toHaveLength(3)
 })

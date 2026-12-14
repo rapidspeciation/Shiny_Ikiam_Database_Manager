@@ -8,7 +8,15 @@ import { api } from '../lib/api'
 import { errorText } from '../lib/notice'
 import { t } from '../lib/i18n'
 
+type Sex = 'male' | 'female'
 interface Candidate {
+  sex?: {
+    db?: Sex | null
+    ocr?: Sex | 'none' | 'unclear' | null
+    ocrText?: string | null
+    model?: Sex | null
+    modelProb?: number | null
+  }
   id: string
   cam: string
   species: string
@@ -69,6 +77,23 @@ const comment = computed({
 })
 const dirty = computed(() => comment.value !== (answer.value?.comment ?? ''))
 const value = (s: string) => s === 'female' ? t('hembra') : s === 'male' ? t('macho') : s
+const sexColumns = computed(() => {
+  const sex = current.value?.sex
+  if (!sex) return []
+  const known = [sex.db, sex.ocr, sex.model].filter(v => v === 'male' || v === 'female')
+  const columns = [
+    { key: 'db', label: t('Base de datos'), result: sex.db },
+    { key: 'ocr', label: t('OCR del sobre'), result: sex.ocr },
+    { key: 'model', label: t('Modelo (foto)'), result: sex.model },
+  ]
+  return columns.map(({ key, label, result }) => ({
+    key, label,
+    text: result === 'none' ? t('sin marca') : result === 'unclear' ? t('dudoso') : value(result ?? '—'),
+    // With just two opposing readings, neither has a majority.
+    differs: (result === 'male' || result === 'female') && known.length > 1 &&
+      known.filter(v => v === result).length === 1,
+  }))
+})
 watch([field, filter, query], () => { selected.value = '' }, { flush: 'sync' })
 watch(current, () => { draft.value = undefined }, { flush: 'sync' })
 watch(current, () => {
@@ -230,10 +255,25 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <p class="mb-1 text-xs text-fg-muted">{{ $t(fields[current.field]) }} · {{ current.screen === 'Gallery' ? $t('Galería') : current.screen.includes('+') ? $t('Cuatro vistas y galería') : $t('Cuatro vistas') }}</p>
-            <dl class="grid grid-cols-2 divide-x divide-border-strong overflow-hidden rounded-lg border border-border-strong">
+            <dl v-if="current.field !== 'sex' || !current.sex" class="grid grid-cols-2 divide-x divide-border-strong overflow-hidden rounded-lg border border-border-strong">
               <div v-for="key in (['recorded','predicted'] as const)" :key="key" class="px-3 py-1.5" :class="{'bg-brand-soft': key === 'predicted'}">
                 <dt class="text-xs text-fg-muted">{{ key === 'recorded' ? $t('Registrado') : $t('Predicción') }}</dt>
                 <dd class="font-semibold [overflow-wrap:anywhere]" :class="{italic: current.field !== 'sex'}">{{ value(current[key]) }}</dd>
+              </div>
+            </dl>
+            <dl v-if="current.sex" :aria-label="$t('Sexo')" data-sex
+              class="grid grid-cols-3 divide-x divide-border-strong overflow-hidden rounded-lg border border-border-strong"
+              :class="{ 'mt-1 text-sm': current.field !== 'sex' }">
+              <div v-for="col in sexColumns" :key="col.key" :data-source="col.key"
+                class="min-w-0 px-1.5 py-1 sm:px-3"
+                :class="{ 'bg-amber-50 text-amber-950 ring-1 ring-inset ring-amber-600': col.differs }">
+                <dt class="text-[11px] leading-4 sm:text-xs" :class="{ 'text-fg-muted': !col.differs }">{{ col.label }}</dt>
+                <dd class="flex flex-wrap items-baseline gap-x-1 font-semibold">
+                  {{ col.text }}
+                  <span v-if="col.key === 'model' && current.sex.modelProb != null" class="rounded bg-black/10 px-1 text-xs tabular-nums dark:bg-white/15">{{ Math.round(current.sex.modelProb * 100) }}%</span>
+                  <span v-if="col.differs" data-differs class="text-[11px] leading-4">≠ {{ $t('Difiere') }}</span>
+                </dd>
+                <dd v-if="col.key === 'ocr' && current.sex.ocrText" class="truncate text-xs text-fg-muted" :title="current.sex.ocrText">«{{ current.sex.ocrText }}»</dd>
               </div>
             </dl>
             <SangerPhotos v-if="current.views" ref="photos" :cam="current.cam" :next-cam="nextPhoto?.views ? nextPhoto.cam : undefined" :views="current.views" />

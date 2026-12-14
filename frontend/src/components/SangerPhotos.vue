@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { nextTick, ref, watch, type ObjectDirective } from 'vue'
-import { Expand, X, ZoomIn, ZoomOut } from 'lucide-vue-next'
+import { ref, watch, type ObjectDirective } from 'vue'
+import { Expand, X, Minus, Plus } from 'lucide-vue-next'
+import { IDENTITY, MAX_SCALE, panBy, pinch, toggleAt, wheel, zoomAt, type View } from '../lib/zoomPan'
 import { apiRoot } from '../lib/api'
 import { cropStyle, type Box } from '../lib/review'
 
@@ -14,6 +15,7 @@ const source = (side: Side, cam = props.cam) => `${apiRoot}api/research/photos/$
 const pairs = new Map<string, Record<Side, HTMLImageElement>>()
 function photo(cam: string, side: Side) {
   const img = new Image()
+  img.draggable = false
   img.src = source(side, cam)
   void img.decode?.().catch(() => {})
   return img
@@ -48,65 +50,156 @@ const vWing: ObjectDirective<HTMLElement, Side> = {
 }
 const dialog = ref<HTMLDialogElement>()
 const frame = ref<HTMLElement>()
-const side = ref<Side>('d')
 const panels = { ...sides, label: 'Etiqueta' }
 type Panel = keyof typeof panels
 const panel = ref<Panel>('d')
-const fittedWidth = ref('')
-const zoom = ref(false)
 const opened = ref(false)
-// The label is part of the full dorsal photograph, not a third file.
-const detail = ref(false)
+const view = ref<View>(IDENTITY)
+const dragging = ref(false)
+let opener: HTMLElement | null = null
+let insetX = 0
+let insetY = 0
+const size = () => frame.value!.getBoundingClientRect()
+
+// zoomPan bounds the transformed frame. Also exclude the letterbox margins
+// so dragging on a portrait phone cannot move the whole photograph offscreen.
+function apply(v: View) {
+  const { width, height } = size()
+  const bound = (offset: number, length: number, inset: number) => {
+    const center = length * (1 - v.s) / 2
+    const travel = Math.max(0, (length - 2 * inset) * v.s - length) / 2
+    return Math.max(center - travel, Math.min(center + travel, offset))
+  }
+  view.value = { s: v.s, x: bound(v.x, width, insetX), y: bound(v.y, height, insetY) }
+}
+
+function initialView(img: HTMLImageElement) {
+  view.value = IDENTITY
+  insetX = insetY = 0
+  const { width: w, height: h } = size()
+  if (!img.naturalWidth || !img.naturalHeight || !w || !h) return
+  const fit = Math.min(w / img.naturalWidth, h / img.naturalHeight)
+  const iw = img.naturalWidth * fit
+  const ih = img.naturalHeight * fit
+  insetX = (w - iw) / 2
+  insetY = (h - ih) / 2
+  const box = panel.value !== 'label' && props.views[panel.value]
+  if (!box) return
+  const [left, top, right, bottom] = box
+  const s = Math.min(MAX_SCALE, Math.max(1, Math.min(w / (iw * (right - left)), h / (ih * (bottom - top)))))
+  apply({ s, x: w / 2 - s * (insetX + iw * (left + right) / 2),
+    y: h / 2 - s * (insetY + ih * (top + bottom) / 2) })
+}
+
+// Borrow the decoded node from its thumbnail, including when the label
+// and dorsal tabs share a photo. The thumbnail's crop stays on the node.
+let restore: (() => void) | undefined
+const vPhoto: ObjectDirective<HTMLElement, Panel> = {
+  mounted(el, { value }) {
+    const img = pairs.get(props.cam)![value === 'label' ? 'd' : value]
+    const home = img.parentElement!
+    el.append(img)
+    const fit = () => initialView(img)
+    fit()
+    img.addEventListener('load', fit)
+    const observer = new ResizeObserver(fit)
+    observer.observe(frame.value!)
+    restore = () => {
+      observer.disconnect()
+      img.removeEventListener('load', fit)
+      home.append(img)
+    }
+  },
+  beforeUnmount() { restore?.() },
+}
 function show(key: Panel) {
-  if (!opened.value || panel.value !== key) fittedWidth.value = ''
+  if (!dialog.value?.open) {
+    opener = document.activeElement as HTMLElement
+    dialog.value?.showModal()
+  }
+  resetGesture()
   opened.value = true
   panel.value = key
-  side.value = key === 'label' ? 'd' : key
-  detail.value = key !== 'label' && !!props.views[side.value]
-  zoom.value = detail.value
-  if (!dialog.value?.open) dialog.value?.showModal()
+}
+function closed() {
+  if (dialog.value?.open) return
+  opened.value = false
+  resetGesture()
+  opener?.focus({ preventScroll: true })
+  opener = null
 }
 defineExpose({ open: () => show('d') })
+function zoomBy(k: number) {
+  const { width: w, height: h } = size()
+  apply(zoomAt(view.value, view.value.s * k, w / 2, h / 2, w, h))
+}
 function onKey(e: KeyboardEvent) {
-  if (!dialog.value?.open || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.isComposing) return
+  if (!dialog.value?.open || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return
   const key = e.key.toLowerCase()
   const order = Object.keys(panels) as Panel[]
   if (key === 'arrowleft' || key === 'arrowright') {
     show(order[(order.indexOf(panel.value) + (key === 'arrowleft' ? -1 : 1) + order.length) % order.length])
-  } else if (key === 'escape' || key === ' ' || key === 'z') {
-    if (!e.repeat) dialog.value?.close()
+  } else if (key === '+' || key === '=') zoomBy(1.5)
+  else if (key === '-') zoomBy(1 / 1.5)
+  else if (key === '0') view.value = IDENTITY
+  else if (key === 'escape' || key === ' ' || key === 'z') {
+    if (!e.repeat) dialog.value.close()
   } else return
   e.preventDefault()
   e.stopPropagation()
 }
-async function focusPhoto(event: Event) {
-  const box = props.views[side.value]
-  const el = frame.value
-  if (!el) return
-  if (!detail.value || !box) { el.scrollTo(0, 0); return }
-  const img = event.target as HTMLImageElement
-  // Fit both axes of the wing crop in the viewport, including on wide monitors.
-  const width = Math.min(el.clientWidth / (box[2] - box[0]),
-    el.clientHeight * img.naturalWidth / img.naturalHeight / (box[3] - box[1]))
-  fittedWidth.value = width + 'px'
-  await nextTick()
-  el.scrollTo(el.scrollWidth * (box[0] + box[2]) / 2 - el.clientWidth / 2,
-    el.scrollHeight * (box[1] + box[3]) / 2 - el.clientHeight / 2)
+function onWheel(e: WheelEvent) {
+  const r = size()
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1
+  apply(wheel(view.value, e.deltaY * unit, e.clientX - r.left, e.clientY - r.top, r.width, r.height))
 }
-function photoWidth() {
-  const box = props.views[side.value]
-  if (detail.value && box) return fittedWidth.value || 100 / (box[2] - box[0]) + '%'
-  return zoom.value ? 'max(150%, 1400px)' : '100%'
+function toggle(e: MouseEvent) {
+  const r = size()
+  apply(toggleAt(view.value, e.clientX - r.left, e.clientY - r.top, r.width, r.height))
 }
-async function toggleZoom(e?: MouseEvent) {
-  detail.value = false
-  const el = frame.value!
-  const bounds = (e?.currentTarget as HTMLElement | undefined)?.getBoundingClientRect()
-  const x = bounds && e?.detail ? (e.clientX - bounds.left) / bounds.width : .5
-  const y = bounds && e?.detail ? (e.clientY - bounds.top) / bounds.height : .5
-  zoom.value = !zoom.value
-  await nextTick()
-  el.scrollTo(el.scrollWidth * x - el.clientWidth / 2, el.scrollHeight * y - el.clientHeight / 2)
+
+const pointers = new Map<number, PointerEvent>()
+let tapStart: PointerEvent | null = null
+let lastTap: PointerEvent | null = null
+const distance = (a: PointerEvent, b: PointerEvent) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+function resetGesture() {
+  pointers.clear()
+  dragging.value = false
+  tapStart = lastTap = null
+}
+function down(e: PointerEvent) {
+  if (e.button !== 0 || pointers.size >= 2) return
+  frame.value?.setPointerCapture?.(e.pointerId)
+  pointers.set(e.pointerId, e)
+  dragging.value = true
+  tapStart = pointers.size === 1 && e.pointerType === 'touch' ? e : null
+  if (!tapStart) lastTap = null
+}
+function move(e: PointerEvent) {
+  const prev = pointers.get(e.pointerId)
+  if (!prev) return
+  if (tapStart && distance(tapStart, e) > 8) tapStart = lastTap = null
+  const { width: w, height: h, left, top } = size()
+  const dx = e.clientX - prev.clientX
+  const dy = e.clientY - prev.clientY
+  const other = [...pointers.values()].find(p => p.pointerId !== e.pointerId)
+  pointers.set(e.pointerId, e)
+  if (other) {
+    const scaled = pinch(view.value, distance(prev, other), distance(e, other),
+      (prev.clientX + other.clientX) / 2 - left, (prev.clientY + other.clientY) / 2 - top, w, h)
+    apply(panBy(scaled, dx / 2, dy / 2, w, h))
+  } else apply(panBy(view.value, dx, dy, w, h))
+}
+function up(e: PointerEvent) {
+  if (!pointers.delete(e.pointerId)) return
+  dragging.value = pointers.size > 0
+  if (e.type === 'pointerup' && tapStart && distance(tapStart, e) <= 8) {
+    if (lastTap && e.timeStamp - lastTap.timeStamp < 320 && distance(lastTap, e) < 30) {
+      toggle(e)
+      lastTap = null
+    } else lastTap = e
+  } else lastTap = null
+  tapStart = null
 }
 </script>
 
@@ -121,18 +214,26 @@ async function toggleZoom(e?: MouseEvent) {
     </button>
   </div>
   <button class="btn-ghost w-full text-sm" @click="show('label')">{{ $t('Ver foto completa y etiqueta') }}</button>
-  <dialog ref="dialog" class="m-auto h-dvh max-h-none w-screen max-w-none bg-black p-0 text-white backdrop:bg-black/90" :aria-label="cam" @keydown="onKey" @close="opened = false; dialog?.blur()">
+  <dialog ref="dialog" class="m-auto h-dvh max-h-none w-screen max-w-none bg-black p-0 text-white backdrop:bg-black/90" :aria-label="cam" @keydown="onKey" @close="closed">
     <div v-if="opened" class="flex h-full flex-col">
-      <div class="flex flex-wrap items-center justify-center gap-1 p-1 text-sm">
-        <strong class="mr-auto px-1 text-xs sm:text-base">{{ cam }}</strong>
-        <button v-for="(name,key) in panels" :key="key" :aria-pressed="panel === key" class="min-h-11 rounded-md px-2 aria-pressed:bg-white aria-pressed:text-black" @click="show(key)">{{ $t(name) }}</button>
-        <button class="grid size-11 place-items-center" :aria-label="zoom ? $t('Reducir') : $t('Ampliar')" @click="toggleZoom()"><ZoomOut v-if="zoom"/><ZoomIn v-else/></button>
-        <button class="grid size-11 place-items-center" :aria-label="$t('Cerrar')" @click="dialog?.close()"><X /></button>
+      <div class="grid grid-cols-[1fr_auto] items-center gap-1 p-1 text-sm sm:flex">
+        <strong class="mr-auto px-2 text-xs sm:text-base">{{ cam }}</strong>
+        <div class="col-span-2 row-start-2 flex justify-center gap-1">
+          <button v-for="(name,key) in panels" :key="key" :aria-pressed="panel === key" class="min-h-11 rounded-md px-3 aria-pressed:bg-white aria-pressed:text-black" @click="show(key)">{{ $t(name) }}</button>
+        </div>
+        <div class="flex items-center">
+          <button class="grid size-11 place-items-center disabled:opacity-40" :disabled="view.s <= 1" :aria-label="$t('Reducir')" @click="zoomBy(1 / 1.5)"><Minus /></button>
+          <button class="min-h-11 min-w-20 tabular-nums" @click="view = IDENTITY">{{ $t('Ajustar') }} {{ +view.s.toFixed(1) }}×</button>
+          <button class="grid size-11 place-items-center disabled:opacity-40" :disabled="view.s >= MAX_SCALE" :aria-label="$t('Ampliar')" @click="zoomBy(1.5)"><Plus /></button>
+          <button class="grid size-11 place-items-center" :aria-label="$t('Cerrar')" @click="dialog?.close()"><X /></button>
+        </div>
       </div>
-      <div ref="frame" class="min-h-0 flex-1 overflow-auto overscroll-contain">
-        <button class="mx-auto flex min-h-full items-center justify-center" :style="{ width: photoWidth() }" :class="zoom ? 'cursor-zoom-out' : 'h-full cursor-zoom-in'" @click="toggleZoom">
-          <img :key="panel" @load="focusPhoto" :src="source(side)" :alt="cam + ' · ' + $t(sides[side])" class="w-full object-contain" :class="zoom ? 'h-auto' : 'h-full'"/>
-        </button>
+      <div ref="frame" class="min-h-0 flex-1 touch-none overflow-hidden overscroll-contain select-none"
+        :class="view.s > 1 ? (dragging ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-zoom-in'"
+        @wheel.prevent="onWheel" @dblclick="toggle" @pointerdown.prevent="down" @pointermove="move"
+        @pointerup="up" @pointercancel="up" @lostpointercapture="up">
+        <div :key="panel" v-photo="panel" class="photo h-full origin-top-left"
+          :style="{ transform: 'translate(' + view.x + 'px, ' + view.y + 'px) scale(' + view.s + ')' }" />
       </div>
     </div>
   </dialog>
@@ -142,5 +243,13 @@ async function toggleZoom(e?: MouseEvent) {
 /* Preserve the original proportions even when a wide wing pair hits the column edge. */
 .wing-frame {
   width: min(100cqw, calc(100cqh * var(--crop-aspect)));
+}
+.photo :deep(img) {
+  position: static !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-height: none;
+  object-fit: contain;
+  pointer-events: none;
 }
 </style>
