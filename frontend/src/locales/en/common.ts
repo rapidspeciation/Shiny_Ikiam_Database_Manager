@@ -9,6 +9,7 @@ export default {
   Emergidos: 'Emerged',
   Clutches: 'Clutches',
   Historial: 'History',
+  Guías: 'Guides',
   Asistente: 'Assistant',
   Fotos: 'Photos',
   Revisión: 'Review',

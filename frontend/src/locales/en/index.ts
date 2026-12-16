@@ -14,6 +14,7 @@ import deaths from './deaths'
 import emerged from './emerged'
 import entry from './entry'
 import google from './google'
+import guides from './guides'
 import history from './history'
 import identify from './identify'
 import home from './home'
@@ -40,6 +41,7 @@ export const en: Record<string, string> = Object.assign(
   census,
   emerged,
   google,
+  guides,
   tubes,
   racks,
   clutches,

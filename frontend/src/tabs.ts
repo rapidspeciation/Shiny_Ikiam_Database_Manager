@@ -26,6 +26,8 @@ export const tabs = [
   // The offline butterfly identifier: a page of its own (cross-origin isolated for its models, server/offline-id.mjs);
   // this route only goes there. `tester`: shown to the tester only until IDENTIFY_FOR_EVERYONE. `open`: also without an account.
   { path: '/identificar', name: 'identify', label: 'Identificar', open: true, tester: true, component: () => import('./views/IdentifyRedirect.vue') },
+  // The 74-card bilingual Confirmar field-ID guides browser: open to visitors and team members alike.
+  { path: '/guias', name: 'guides', label: 'Guías', open: true, component: () => import('./views/GuidesView.vue') },
   // The wing photos: named after the ID on their envelope on the person's computer, then listed in Photo_links and on the sites.
   { path: '/fotos', name: 'rename', label: 'Fotos', editors: true, component: () => import('./views/RenameView.vue') },
   { path: '/asistente', name: 'assistant', label: 'Asistente', component: () => import('./views/AssistantView.vue') },
