@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, Check, MessageSquare, SkipForward, Undo2, X } from 'lucide-vue-next'
-import SangerPhotos from '../components/SangerPhotos.vue'
+import SangerPhotos, { type SangerEnvelope } from '../components/SangerPhotos.vue'
 import { useSangerAnswers, type Answer, type ResponseText } from '../composables/useSangerAnswers'
 import type { Box } from '../lib/review'
 import { api } from '../lib/api'
@@ -25,6 +25,7 @@ interface Candidate {
   predicted: string
   screen: string
   views?: Record<'d' | 'v', Box | null>
+  envelope?: SangerEnvelope | null
 }
 const { confirmed, answers, outstanding, failed, enqueue, retry } = useSangerAnswers()
 const rows = ref<Candidate[]>([])
@@ -173,6 +174,7 @@ function onKey(e: KeyboardEvent) {
   }
   if (el?.closest('input, textarea, select, [contenteditable], [role="dialog"], dialog[open]') ||
       document.querySelector('dialog[open], [aria-modal="true"]')) return
+  if (e.key === ' ' && el?.closest('[data-sanger-photos] button')) return
   if (e.ctrlKey || e.metaKey) {
     if (e.key === 'Enter' && dirty.value && !e.repeat) { e.preventDefault(); saveComment() }
     return
@@ -217,7 +219,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="h-full overflow-y-auto bg-surface-sunken">
-    <section class="mx-auto max-w-5xl px-3 py-1 sm:px-6 sm:py-3">
+    <section class="mx-auto max-w-[88rem] px-3 py-1 sm:px-6 sm:py-1.5">
       <header class="mb-2 flex items-center justify-between gap-2">
         <h1 class="text-lg font-semibold sm:text-xl">{{ $t('Revisión de Sanger') }}</h1>
         <div v-if="rows.length" class="text-xs font-semibold tabular-nums text-brand-text sm:text-sm">
@@ -285,7 +287,7 @@ onBeforeUnmount(() => {
                 <dd v-if="col.key === 'ocr' && ocrQuote" class="truncate text-xs" :class="col.differs ? 'opacity-80' : 'text-fg-muted'" :title="ocrQuote">«{{ ocrQuote }}»</dd>
               </div>
             </dl>
-            <SangerPhotos v-if="current.views" ref="photos" :cam="current.cam" :next-cam="nextPhoto?.views ? nextPhoto.cam : undefined" :views="current.views" />
+            <SangerPhotos v-if="current.views" ref="photos" :cam="current.cam" :next-cam="nextPhoto?.views ? nextPhoto.cam : undefined" :views="current.views" :envelope="current.envelope" />
             <p v-else class="py-2" role="alert">{{ $t('Sin foto') }}</p>
             <fieldset class="mt-2.5" :disabled="failed?.id === current.id">
               <legend class="mb-1.5 text-sm font-medium">{{ $t('¿Estás de acuerdo con la predicción?') }}</legend>

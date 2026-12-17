@@ -1339,7 +1339,7 @@ export async function createApp(config = {}, options = {}) {
         });
       if (path.startsWith('/api/research/')) {
         res.setHeader('Cache-Control', 'no-store');
-        const result = research(config.researchDir, path, method, body, user);
+        const result = research(config.researchDir, path, method, body, user, store);
         if (Buffer.isBuffer(result)) {
           res.setHeader('Content-Type', 'image/jpeg');
           res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');

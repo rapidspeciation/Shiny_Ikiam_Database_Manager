@@ -327,3 +327,68 @@ it('uses CSV sex values for partial enrichment, tints the prediction and caps ne
   expect(model().textContent).toContain('>99%')
   expect(get('[data-source=ocr]').textContent).toContain('«solo CAM»')
 })
+
+it('shows the envelope crop panel with zero extra photo fetches, translates labels and resets flip on card change', async () => {
+  const images: HTMLImageElement[] = []
+  const NativeImage = window.Image
+  vi.stubGlobal('Image', class extends NativeImage {
+    constructor() { super(); images.push(this) }
+  })
+  const rows = candidates.slice(0, 3).map(c => ({
+    ...c,
+    envelope: { side: 'd', box: [0.05, 0.15, 0.35, 0.72], turned: 0 },
+  }))
+  try {
+    await mount({}, rows)
+    expect(images).toHaveLength(4)
+    expect(get('[data-sanger-envelope]')).toBeTruthy()
+    expect(get('[data-sanger-envelope]').textContent).toContain('Sobre')
+    expect(get('[data-envelope-flip]').textContent).toContain('Girar')
+    get('[data-envelope-flip]').click()
+    await nextTick()
+    expect(get('[data-envelope-flip]').getAttribute('aria-pressed')).toBe('true')
+    locale.value = 'en'
+    await nextTick()
+    expect(get('[data-sanger-envelope]').textContent).toContain('Envelope')
+    expect(get('[data-envelope-flip]').textContent).toContain('Rotate')
+    await key('ArrowRight')
+    expect(images).toHaveLength(6)
+    expect(get('[data-envelope-flip]').getAttribute('aria-pressed')).toBe('false')
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('lets Space activate focused Girar and Sobre buttons natively while Z and unfocused Space still open Dorsal', async () => {
+  const rows = candidates.slice(0, 2).map(c => ({
+    ...c,
+    envelope: { side: 'd', box: [0.05, 0.15, 0.35, 0.72], turned: 0 },
+  }))
+  await mount({}, rows)
+  for (const selector of ['[data-envelope-flip]', '[data-envelope-open]']) {
+    const btn = get(selector)
+    btn.focus()
+    const ev = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    btn.dispatchEvent(ev)
+    await nextTick()
+    expect(ev.defaultPrevented).toBe(false)
+    expect(get('dialog[open]')).toBeNull()
+  }
+  // Z still opens Dorsal even when a button is focused
+  get('[data-envelope-flip]').focus()
+  await key('z')
+  expect(get('dialog[open]')).toBeTruthy()
+  expect(get('dialog [aria-pressed=true]').textContent).toBe('Dorsal')
+  await key('Escape')
+  // Focused verdict button + Space must still open Dorsal without recording an accidental answer
+  get('[data-answer=agree]').focus()
+  await key(' ')
+  expect(get('dialog[open]')).toBeTruthy()
+  expect(get('dialog [aria-pressed=true]').textContent).toBe('Dorsal')
+  expect(calls()).toHaveLength(0)
+  await key('Escape')
+  // Unfocused Space still opens Dorsal
+  ;(document.activeElement as HTMLElement)?.blur()
+  await key(' ')
+  expect(get('dialog[open]')).toBeTruthy()
+  expect(get('dialog [aria-pressed=true]').textContent).toBe('Dorsal')
+  await key('Escape')
+})

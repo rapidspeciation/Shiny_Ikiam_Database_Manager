@@ -1,6 +1,8 @@
 export default {
   'Hay una versión nueva. Guarda tus cambios antes de recargar.': 'An update is available. Save your changes before reloading.',
   'Ver foto completa y etiqueta': 'View full photograph and label',
+  'Girar 180°': 'Rotate 180°',
+  'Girar': 'Rotate',
   'Ampliar': 'Zoom in',
   'Reducir': 'Zoom out',
   'Secuenciación y ToLIDs': 'Sequencing & ToLID matching',
