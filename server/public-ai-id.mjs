@@ -323,7 +323,11 @@ export function createMetadataReader(
   return function readMetadata() {
     if (!identifierDir) return null;
     const headMetaPath = join(identifierDir, 'offline', 'head_slot1_v3_26_int8.json');
-    const headOnnxPath = join(identifierDir, 'offline', 'head_slot1_v3_26_mmi.onnx');
+    const mode = (env ?? process.env).SERVER_CLS_MODE;
+    const folder = join(identifierDir, 'server_3m');
+    const three = mode === '3m_fp32' || (mode === undefined && existsSync(folder));
+    if (!three && mode !== undefined && mode !== 'm3_legacy') return null;
+    const headOnnxPath = three ? join(folder, '3m_s1701_manifest.json') : join(identifierDir, 'offline', 'head_slot1_v3_26_mmi.onnx');
     const w1cAttnPath = join(identifierDir, 'onnx', 'w1c_pre384_attn_fp32.onnx');
     const w1cLegacyPath = join(identifierDir, 'onnx', 'w1c_pre384_fp32.onnx');
     const w1dPath = join(identifierDir, 'onnx', 'w1d_pre384_fp32.onnx');
@@ -335,7 +339,7 @@ export function createMetadataReader(
     try {
       metaStat = statSync(headMetaPath, { bigint: true });
       onnxStat = statSync(headOnnxPath, { bigint: true });
-      w1dStat = statSync(w1dPath, { bigint: true });
+      w1dStat = three ? null : statSync(w1dPath, { bigint: true });
     } catch {
       return null;
     }
@@ -355,7 +359,7 @@ export function createMetadataReader(
         return '0';
       }
     });
-    const key = `${metaStat.dev}:${metaStat.ino}:${metaStat.size}:${metaStat.mtimeNs}:${metaStat.ctimeNs}|${onnxStat.dev}:${onnxStat.ino}:${onnxStat.size}:${onnxStat.mtimeNs}:${onnxStat.ctimeNs}|${w1cAttnStat}|${w1cLegacyStat}|${w1dStat.size}|${hasWingSeg}|${lifeStageStat}|${lifeStageSha256}|${immatureEnabled}|${attnRecropEnabled}|${w1cAttnBytes}|${w1cAttnSha256}|${immStats.join(',')}`;
+    const key = `${metaStat.dev}:${metaStat.ino}:${metaStat.size}:${metaStat.mtimeNs}:${metaStat.ctimeNs}|${onnxStat.dev}:${onnxStat.ino}:${onnxStat.size}:${onnxStat.mtimeNs}:${onnxStat.ctimeNs}|${w1cAttnStat}|${w1cLegacyStat}|${w1dStat?.size}|${hasWingSeg}|${lifeStageStat}|${lifeStageSha256}|${immatureEnabled}|${attnRecropEnabled}|${w1cAttnBytes}|${w1cAttnSha256}|${immStats.join(',')}`;
     if (memo?.key === key) return memo.value;
     let hasAttnRecrop = false;
     if (attnRecropEnabled && w1cAttnStat !== '0') {
@@ -463,6 +467,29 @@ export function createMetadataReader(
       leaf_distribution_complete: true,
       leaf_merges_count: Object.keys(merges).length,
     };
+    if (three) {
+      try {
+        const bytes = readFileSync(headOnnxPath);
+        const digest = createHash('sha256').update(bytes).digest('hex');
+        if (digest !== 'c2c985e9e994e164b3f1041d789285698c770edbce56efbb3c25802b41a43f41') return null;
+        const spec = JSON.parse(bytes);
+        if (headMetaSha256 !== spec.shared_sha256['head_slot1_v3_26_int8.json']) return null;
+        if (!Object.values(spec.files).every(file => statSync(join(folder, file.name)).size === file.bytes)) return null;
+        const [a, b, c] = spec.beta;
+        Object.assign(value, {
+          model: 'BioCLIP 2.5-H + DINOv2-S/14 + DINOv2-L/14-reg4 LoRA',
+          attribution: 'BioCLIP 2.5 and DINOv2',
+          head: '3m_bio_d2s_d2l_eq_s1701',
+          pipeline_revision: '3m-fp32-s1701-20261217',
+          head_sha256: digest,
+          head_meta_sha256: digest,
+          classifier_files: spec.files,
+          beta_calibration: { method: 'smooth_beta_3m_s1701', species: { a, b, c }, genus: { a: 1, b: 1, c: 0 } },
+        });
+      } catch {
+        return null;
+      }
+    }
     memo = { key, value };
     return value;
   };
@@ -838,6 +865,7 @@ export function createPublicAiId({
             leaves: out.leaves,
             full_leaves: out.full_leaves,
             leaf_distribution_complete: out.leaf_distribution_complete === true,
+            ...(out.head ? { head: out.head } : {}),
             pipeline_revision: out.pipeline_revision ?? PIPELINE_REVISION,
             display_confidence: out.display_confidence ?? null,
             beta_calibration: out.beta_calibration ?? null,

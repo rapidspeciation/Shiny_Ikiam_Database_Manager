@@ -4,7 +4,7 @@ The same pipeline as the identifier's Space (WingsClassificator/hf-space, crop o
 the photo upright by its EXIF tag, the nano wing detector (V5N retrained, wing_seg_s2, since 5 Nov 2026) at 640 px (as ONNX with its one-to-one
 head, the head the Space's PyTorch model runs), the wings cropped (the central 90 % when nothing is
 found) and padded to a 224 px square, BioCLIP 2.5-H's image encoder (ONNX, dynamic int8), then either
-the server-only Slot 1 3-backbone fusion (BioCLIP 2.5-H + DINOv2-S w1c + Meta DINOv3-S w1d with
+the three-branch server_3m classifier with DINOv2-S and DINOv2-L, the rollback Slot 1 fusion (BioCLIP 2.5-H + DINOv2-S w1c + Meta DINOv3-S w1d with
 head_slot1_3bb_dist_rel_7d54b54f.pt when all three fusion assets are present under --dir) or the legacy
 hierarchical head (head_hier_6fa6ab78.pt, automatic fallback when any fusion asset is absent; 15,347 names).
 Optionally the Space's geographic prior: names not recorded on that side of the Andes in Ecuador weigh 2 %.
@@ -43,6 +43,7 @@ Files under --dir (shared/identifier on the server, tools/identifier/setup.sh):
   app/assets/wing_seg_s2.pt, wing_seg_s2.onnx, field_wingtip_override_v1.json, head_hier_6fa6ab78.pt
   app/assets/region_checklist.json               (optional: the geographic prior)
   onnx/bioclip25h_visual_int8.onnx
+  server_3m/ (default when installed, SERVER_CLS_MODE=m3_legacy restores Slot 1)
   field_sex/                                     (optional: the general sex line of «En línea», field_sex.py)
 
 The general sex line (11 Nov 2026, experimental, field_sex.py): an online photo whose answer names a species of the
@@ -66,6 +67,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I leaves the worker's own folder out
 import sex_crops  # noqa: E402
+import server_3m  # noqa: E402
 
 HEAD_SHA256 = "6fa6ab78c6c3b76566a15d322061d2a5bec95c7dd705797c75c95799e1603552"
 # Its own file name (5 Nov 2026: alias recipe retrained on V5N serving crops with label fixes, WingsClassificator
@@ -552,8 +554,18 @@ class Identifier:
         self.t_disp = 0.97
         self.beta_display_cal = None
 
-        onnx_items, onnx_present, onnx_missing = _fusion_onnx_assets(root)
-        fusion_items, fusion_present, fusion_missing = _fusion_assets(root)
+        self.three = None
+        use_three = server_3m.enabled(root)
+        if use_three:
+            onnx_items = [
+                ("head_meta", os.path.join(root, FUSION_ONNX_META_FILE), FUSION_ONNX_META_SHA256),
+                ("w1c", os.path.join(root, W1C_ATTN_ONNX), W1C_ATTN_SHA256),
+                ("bio", os.path.join(root, encoder), "bf27f8e52aa74c295fb725b98fb6bd2fd467f7d4a9e1e2e7f04c610f1245cca1"),
+            ]
+            onnx_present, onnx_missing = [], []
+        else:
+            onnx_items, onnx_present, onnx_missing = _fusion_onnx_assets(root)
+        fusion_items, fusion_present, fusion_missing = ([], [], []) if use_three else _fusion_assets(root)
         raw_sp_vocab = None
         raw_ge_vocab = None
         raw_leaf2sp = None
@@ -588,12 +600,17 @@ class Identifier:
             raw_ge_idx = {g: i for i, g in enumerate(raw_ge_vocab)}
             raw_leaf2ge = [raw_ge_idx[raw_sp_vocab[int(s)].split()[0]] for s in raw_leaf2sp]
             so_head = _make_ort_options(ort, 1)
-            self.head_onnx_sess = base(onnx_paths["head_onnx"], so_head, providers=["CPUExecutionProvider"])
             self.w1c_sess = base(onnx_paths["w1c"], so, providers=["CPUExecutionProvider"])
-            self.w1d_sess = base(onnx_paths["w1d"], so, providers=["CPUExecutionProvider"])
             self.fusion = True
-            self.fusion_backend = "onnx_int8"
-            self.head_id = FUSION_ONNX_HEAD_ID
+            if use_three:
+                self.fusion_backend = "3m_fp32"
+                self.head_id = server_3m.HEAD
+                self.beta_display_cal = server_3m.CALIBRATION
+            else:
+                self.head_onnx_sess = base(onnx_paths["head_onnx"], so_head, providers=["CPUExecutionProvider"])
+                self.w1d_sess = base(onnx_paths["w1d"], so, providers=["CPUExecutionProvider"])
+                self.fusion_backend = "onnx_int8"
+                self.head_id = FUSION_ONNX_HEAD_ID
             del meta
         elif not fusion_missing:
             if any(k in onnx_present for k in ("head_onnx", "head_meta")):
@@ -690,6 +707,8 @@ class Identifier:
             np,
             strict=True,
         )
+        if use_three:
+            self.three = server_3m.ThreeModel(root, base, so, so_head, space, merges)
         self._merge_leaf_probs = leaf_merges.merge_leaf_probs
         self.old_to_new = space["old_to_new"]
         self.leaves = space["leaves"]
@@ -768,6 +787,8 @@ class Identifier:
         x01 = rgb_u8.astype(np.float32).transpose(2, 0, 1) / 255.0
         x224 = ((x01 - self.imn_mean) / self.imn_std)[None]
         f_w1c = self.w1c_sess.run(getattr(self, "w1c_pre384_output", None), {"pixel_values": x224})[0]
+        if getattr(self, "three", None) is not None:
+            return f_w1c, self.three.encode(x224)
         xt = self.torch.from_numpy(x01)[None]
         x208_01 = self.F.interpolate(xt, size=(208, 208), mode="bilinear", align_corners=False, antialias=False).numpy()[0]
         x208 = ((x208_01 - self.imn_mean) / self.imn_std)[None]
@@ -824,8 +845,9 @@ class Identifier:
         feat = self.encoder.run(None, {"pixel_values": x})[0]
         feat_bio = feat / np.linalg.norm(feat, axis=1, keepdims=True)
         if getattr(self, "fusion", False):
-            f_w1c, f_w1d = self._encode_dino(rgb_u8)
-            return {"bio": feat_bio, "w1c": f_w1c, "w1d": f_w1d}, prov
+            f_w1c, third = self._encode_dino(rgb_u8)
+            key = "d2l" if getattr(self, "three", None) is not None else "w1d"
+            return {"bio": feat_bio, "w1c": f_w1c, key: third}, prov
         return feat_bio, prov
 
     def _combine_features(self, feat_list):
@@ -835,8 +857,9 @@ class Identifier:
             fb = np.concatenate([f["bio"] for f in feat_list]).mean(0, keepdims=True)
             fb = fb / np.linalg.norm(fb)
             fc = np.concatenate([f["w1c"] for f in feat_list]).mean(0, keepdims=True)
-            fd = np.concatenate([f["w1d"] for f in feat_list]).mean(0, keepdims=True)
-            return {"bio": fb, "w1c": fc, "w1d": fd}
+            key = "d2l" if "d2l" in feat_list[0] else "w1d"
+            fd = np.concatenate([f[key] for f in feat_list]).mean(0, keepdims=True)
+            return {"bio": fb, "w1c": fc, key: fd}
         f = np.concatenate(feat_list).mean(0, keepdims=True)
         return f / np.linalg.norm(f)
 
@@ -844,7 +867,9 @@ class Identifier:
         np = self.np
         if getattr(self, "fusion", False) and isinstance(feat, dict):
             head_onnx = getattr(self, "head_onnx_sess", None)
-            if head_onnx is not None:
+            if getattr(self, "three", None) is not None:
+                raw = self.three.score(feat)
+            elif head_onnx is not None:
                 zb, zc, zd = head_onnx.run(
                     ["logits_bio", "logits_w1c", "logits_w1d"],
                     {
@@ -895,12 +920,12 @@ class Identifier:
             return None
         beta_sp, beta_ge = beta_cal
         return {
-            "method": BETA_METHOD,
+            "method": server_3m.METHOD if getattr(self, "three", None) is not None else BETA_METHOD,
             "species": {"a": float(beta_sp[0]), "b": float(beta_sp[1]), "c": float(beta_sp[2])},
             "genus": {"a": float(beta_ge[0]), "b": float(beta_ge[1]), "c": float(beta_ge[2])},
         }
 
-    def _display_confidence(self, sp, ge, sp_order=None, ge_order=None):
+    def _display_confidence(self, sp, ge, sp_order=None, ge_order=None, pool=None):
         beta_cal = getattr(self, "beta_display_cal", None)
         if beta_cal is None or len(sp) == 0 or len(ge) == 0:
             return None
@@ -918,16 +943,16 @@ class Identifier:
             self.ge_vocab.index(top_sp_genus) if top_sp_genus in self.ge_vocab else top_ge_idx
         )
         return {
-            "species": round(_eval_beta_display(sp[top_sp_idx], beta_sp), 4),
+            "species": round(_eval_beta_display((pool if pool is not None else sp)[top_sp_idx], beta_sp), 4),
             "genus": round(_eval_beta_display(ge[sp_ge_idx], beta_ge), 4),
             "genera": {
                 self.ge_vocab[int(j)]: round(_eval_beta_display(ge[int(j)], beta_ge), 4)
                 for j in ge_order[:3]
             },
-            "method": BETA_METHOD,
+            "method": server_3m.METHOD if pool is not None else BETA_METHOD,
         }
 
-    def _display_confidence_from_probs(self, probs):
+    def _display_confidence_from_probs(self, probs, pool=None):
         if getattr(self, "beta_display_cal", None) is None:
             return None
         np = self.np
@@ -935,7 +960,7 @@ class Identifier:
         np.add.at(sp, self.leaf2sp, probs)
         ge = np.zeros(len(self.ge_vocab), dtype=np.float64)
         np.add.at(ge, self.leaf2ge, probs)
-        return self._display_confidence(sp, ge)
+        return self._display_confidence(sp, ge, pool=pool)
 
     def _life_stage_detail(self, feat):
         """Run the tiny life-stage MLP once -> (rounded display dict, (unrounded 6-class probs, threshold))."""
@@ -1005,7 +1030,8 @@ class Identifier:
             "top": [self.leaves[order[0]], round(float(probs[order[0]]), 4)],
             "prior": side if prior and side in ("East", "West") else ("Ecuador" if prior else None),
         }
-        disp = self._display_confidence(sp, ge, sp_order=sp_order, ge_order=ge_order)
+        disp = self._display_confidence(sp, ge, sp_order=sp_order, ge_order=ge_order,
+                                        pool=feat.get("pool") if isinstance(feat, dict) else None)
         if disp is not None:
             out["displayConfidence"] = disp
         if higher and self.higher:
@@ -1018,6 +1044,8 @@ class Identifier:
         if name not in self.sp_index:
             return 0.0
         probs = self._merged_probs(feat) if merged_probs is None else merged_probs
+        if getattr(self, "three", None) is not None:
+            return _eval_beta_display(feat["pool"][self.sp_index[name]], server_3m.BETA)
         return float(probs[self.leaf2sp == self.sp_index[name]].sum())
 
     def field_sex_block(self, feat, crop, name, merged_probs=None):
@@ -1046,7 +1074,11 @@ class Identifier:
             extra["fieldSex"] = self.field_sex_block(
                 feat, geometry.get("status"), (out["species"] or [[None]])[0][0], merged_probs=merged_probs
             )
-        immature_id = self._immature_id_from(raw, feat)
+        if getattr(self, "three", None) is not None:
+            extra["life_stage"], ls_raw = self._life_stage_detail(feat)
+            immature_id = self._immature_id_from(raw, feat, ls_raw=ls_raw)
+        else:
+            immature_id = self._immature_id_from(raw, feat)
         return {
             **out,
             **extra,
@@ -1077,8 +1109,8 @@ class Identifier:
             "leaves": [[self.leaves[int(i)], round(float(probs[int(i)]), 5)] for i in order],
             "full_leaves": [[name, float(prob)] for name, prob in zip(self.leaves, probs)],
             "leaf_distribution_complete": True,
-            "pipeline_revision": PIPELINE_REVISION if getattr(self, "fusion_backend", None) == "onnx_int8" else getattr(self, "head_id", HEAD_FILE[:-3]),
-            "display_confidence": self._display_confidence_from_probs(probs),
+            "pipeline_revision": server_3m.REVISION if getattr(self, "three", None) is not None else PIPELINE_REVISION if getattr(self, "fusion_backend", None) == "onnx_int8" else getattr(self, "head_id", HEAD_FILE[:-3]),
+            "display_confidence": self._display_confidence_from_probs(probs, feat.get("pool") if isinstance(feat, dict) else None),
             "beta_calibration": self._beta_calibration_info(),
             "sex_prediction": None,
             "life_stage": life_stage,

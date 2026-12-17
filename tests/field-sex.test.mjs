@@ -178,7 +178,7 @@ test('the worker starts and answers without field_sex.py, and loads no field sex
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const dir = mkdtempSync(join(tmpdir(), 'worker-no-field-sex-'));
-  for (const f of ['worker.py', 'sex_crops.py']) copyFileSync(join(TOOLS, f), join(dir, f));
+  for (const f of ['worker.py', 'sex_crops.py', 'server_3m.py']) copyFileSync(join(TOOLS, f), join(dir, f));
   const root = join(dir, 'ident');
   mkdirSync(join(root, 'field_sex'), { recursive: true });
   // the module loads (no import of field_sex at the top) and answers a ping on its protocol

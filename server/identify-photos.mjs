@@ -301,6 +301,7 @@ export async function identifyUpload({ identifier, body, scratch, sides = async 
         ms: Number(out.ms) || null,
         ...(typeof out.head === 'string' && out.head ? { head: out.head } : {}),
         ...(displayConfidence ? { displayConfidence } : {}),
+        ...(out.life_stage ? { life_stage: out.life_stage } : {}),
         // Only when there is one (one of the general sex line's species): other answers stay as they were.
         ...(fieldSex ? { fieldSex } : {}),
         immature_id,
