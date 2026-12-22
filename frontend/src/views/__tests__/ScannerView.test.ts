@@ -6,7 +6,7 @@ import { ApiError, api } from '../../lib/api'
 import { askClaude } from '../../lib/askClaude'
 import { t, tn } from '../../lib/i18n'
 import type { FrameBox, LiveRackSnapshot } from '../../lib/scan/live'
-import { clearLookupCache } from '../../lib/scan/store'
+import { clearLookupCache, clearScanMemory } from '../../lib/scan/store'
 import { useSession } from '../../stores/session'
 import ScannerView from '../ScannerView.vue'
 
@@ -75,11 +75,13 @@ beforeEach(() => {
   vi.stubGlobal('createImageBitmap', async () => ({ width: 10, height: 10, close() {} }))
   vi.stubGlobal('OffscreenCanvas', class {})
 })
-afterEach(() => {
+afterEach(async () => {
   unmount()
   vi.useRealTimers()
+  await new Promise(r => setTimeout(r, 0))
   Reflect.deleteProperty(HTMLVideoElement.prototype, 'videoWidth')
   clearLookupCache()
+  clearScanMemory()
   document.body.innerHTML = ''
   vi.unstubAllGlobals()
   vi.clearAllMocks()

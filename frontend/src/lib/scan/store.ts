@@ -49,6 +49,7 @@ const newest = (scans: ScanRecord[]) => scans.sort((a, b) => b.updated.localeCom
 
 // The page's one copy when there is no IndexedDB: the tab closed and opened again still finds its scans.
 const memory = new Map<string, Kept>()
+export const clearScanMemory = () => void memory.clear()
 const memoryStore = (): ScanStore => ({
   persistent: false,
   list: async () => newest([...memory.values()].filter(k => k.scope === fieldScope()).map(k => k.scan)),
