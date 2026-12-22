@@ -592,13 +592,22 @@ it('photos: which one is being read, and a blank one is counted as not read even
 
 it('a tube photographed on its own is kept with its box, also in a list', async () => {
   await mount('list')
-  const box = { ...boxAt(600, 340, 'solved', T(1)), frameWidth: 1280, frameHeight: 720 }
-  reader.reads = [{ result: { status: 'accepted', tubeId: T(1), candidateId: T(1), rackCode: null, source: 'bottom', isMirrored: false, hint: 'ok', box } }]
+  // A 45°-tilted thin barcode quad centered at (600, 340): bounding box spans (510..690, 250..430), while the empty
+  // top-right corner (680, 260) lies inside the bounding rect but well outside the tilted polygon.
+  const quad = [[510, 265], [675, 430], [690, 415], [525, 250]] as const
+  const box = { x: 510, y: 250, w: 180, h: 180, quad, status: 'solved' as const, id: T(1), frameWidth: 1280, frameHeight: 720 }
+  reader.reads = [{ result: { status: 'accepted', tubeId: T(1), candidateId: T(1), rackCode: null, source: 'side', isMirrored: false, hint: 'ok', box } }]
   await photos(1)
   await vi.waitFor(() => expect($('[data-photo]')).toBeTruthy())
   await press('[data-photo]')
   expect(viewer('[data-box="solved"]')!.textContent).toBe('1')
+  expect(viewer('[data-box="solved"] polygon')!.getAttribute('points')).toBe('510.0,265.0 675.0,430.0 690.0,415.0 525.0,250.0')
+  expect(viewer('[data-box="solved"] rect')).toBeNull()
   expect(viewer('[data-legend]')!.textContent).toBe('TubosSin leer')
+  await tapAt(680, 260)
+  expect(viewer('[data-photo-info]')).toBeNull()
+  await tapAt(600, 340)
+  expect(viewer('[data-photo-info]')!.textContent).toContain(T(1))
   await key('Escape')
 })
 

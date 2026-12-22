@@ -27,12 +27,14 @@ import {
   fillOrder,
   findSquares,
   fitLattice,
+  flipGrayX,
   flipMapping,
   grayFromRgba,
   homography,
   invert,
   isTubeId,
   key,
+  looksLikeDataMatrix,
   mergeReadings,
   move,
   normalizeId,
@@ -71,6 +73,7 @@ export {
   homography,
   invert,
   isTubeId,
+  looksLikeDataMatrix,
   mergeReadings,
   move,
   normalizeId,
@@ -211,7 +214,7 @@ export async function decodeAround(img, cx, cy, half, { sizes = [300, 450, 200, 
             const p = r.position;
             const mx = (p.topLeft.x + p.topRight.x + p.bottomLeft.x + p.bottomRight.x) / 4;
             const my = (p.topLeft.y + p.topRight.y + p.bottomLeft.y + p.bottomRight.y) / 4;
-            return { text: r.text.trim(), x: c.x0 + mx * k, y: c.y0 + my * k };
+            return { text: r.text.trim(), x: c.x0 + mx * k, y: c.y0 + my * k, isMirrored: !!r.isMirrored };
           });
         }
       }
@@ -228,14 +231,31 @@ export async function decodeAround(img, cx, cy, half, { sizes = [300, 450, 200, 
 export async function readOne(img) {
   let squares = findSquares(img, 1000);
   if (squares.length < 20) squares = findSquares(img, 2000);
+  const hits = [];
   for (const s of squares) {
     const [hit] = await decodeAround(img, s.x, s.y, s.size);
-    s.text = hit?.text ?? null;
+    s.text = null;
+    if (hit) hits.push({ s, hit, off: Math.hypot(hit.x - s.x, hit.y - s.y) / s.size });
+  }
+  // A code goes to the square it is in, once: a blob beside a tube (an edge, glare) can give that tube's code too.
+  // The same ID read in another place stays: two wells with one ID are for the person to see.
+  const isIn = (s, hit) => Math.hypot(hit.x - s.x, hit.y - s.y) <= s.size;
+  for (const { s, hit } of hits.sort((a, b) => a.off - b.off)) {
+    if (squares.some(q => q.text === hit.text && isIn(q, hit))) continue;
+    let at = isIn(s, hit) ? s : squares.find(q => !q.text && isIn(q, hit));
+    if (!at) squares.push((at = { x: hit.x, y: hit.y, size: s.size }));
+    at.text = hit.text;
+  }
+  // A mirrored photo is turned back, as the browser does: its grid is then the one of a plain photo.
+  if (hits.length >= 4 && hits.filter(h => h.hit.isMirrored).length > hits.length / 2) {
+    img = flipGrayX(img);
+    for (const s of squares) s.x = img.width - 1 - s.x;
   }
   // A code shaped like a rack's ID is the rack's, wherever it sits (a photo of part of the rack).
   const rackSquare = squares.find(s => RACK_ID.test(s.text ?? ''));
   if (rackSquare) squares = squares.filter(s => s !== rackSquare);
-  const lattice = fitLattice(squares);
+  const readSizes = squares.filter(s => s.text).map(s => s.size).sort((a, b) => a - b);
+  const lattice = fitLattice(squares, s => looksLikeDataMatrix(img, s, readSizes[readSizes.length >> 1]));
   if (!lattice) {
     // Too few for a grid (a photo of one tube, or of a few): the codes read, without places; the whole photo too.
     // A tube's side barcode (Code 128, the same ID) is read too.
@@ -276,22 +296,23 @@ export async function readOne(img) {
   }
   const tubes = new Map();
   const seen = new Set();
+  const decodedSizes = [...nodes.values()].filter(p => p.text).map(p => p.size).sort((a, b) => a - b);
+  const allSizes = [...nodes.values()].map(p => p.size).sort((a, b) => a - b);
+  const side = decodedSizes[decodedSizes.length >> 1] || allSizes[allSizes.length >> 1] || pitch * 0.36;
   for (const [k, p] of nodes)
     if (p.text) tubes.set(k, p.text);
-    else seen.add(k);
+    else if (looksLikeDataMatrix(img, p, side)) seen.add(k);
   // The nodes inside the tubes' extent not read: a second, harder look where the grid says the code is (a
   // square seen first; nodes with nothing seen, a hole or glare, only when few: each costs ~60 decodes).
-  const coords = [...nodes.keys()].map(unkey);
+  const coords = [...(tubes.size || seen.size ? [...tubes.keys(), ...seen] : nodes.keys())].map(unkey);
   const lo = [Math.min(...coords.map(c => c[0])), Math.min(...coords.map(c => c[1]))];
   const hi = [Math.max(...coords.map(c => c[0])), Math.max(...coords.map(c => c[1]))];
-  const sizes = [...nodes.values()].map(p => p.size).sort((a, b) => a - b);
-  const side = sizes[sizes.length >> 1] || pitch * 0.36;
   const holes = [];
   for (let i = lo[0]; i <= hi[0]; i++) for (let j = lo[1]; j <= hi[1]; j++) if (!tubes.has(key(i, j)) && !seen.has(key(i, j))) holes.push(key(i, j));
   for (const k of [...seen, ...(holes.length <= 12 ? holes : [])]) {
     const [x, y] = apply(H, unkey(k));
     const [hit] = await decodeAround(img, x, y, side, { sizes: [250, 350, 500, 700], halves: [0.7, 0.9, 1.2, 1.6] });
-    if (!hit) continue;
+    if (!hit || Math.hypot(hit.x - x, hit.y - y) > side) continue;
     seen.delete(k);
     // The rack's code read only now, on a node of its own beyond the tubes.
     if (RACK_ID.test(hit.text)) {
@@ -313,6 +334,29 @@ export async function readOne(img) {
   // The rack's code: beyond a corner of the extent, one pitch out along either side.
   const ids = new Set(tubes.values());
   if (rackSquare) rack = { text: rackSquare.text, at: apply(invert(H), [rackSquare.x, rackSquare.y]), corner: cornerOf(apply(invert(H), [rackSquare.x, rackSquare.y])) };
+  if (!rack) {
+    // Undecoded detected square ~1 pitch beyond a corner (excluded from lattice.nodes by 12x8 bounds).
+    const Hi = invert(H);
+    const cornerSites = [
+      [lo[0] - 0.95, lo[1]],
+      [hi[0] + 0.95, hi[1]],
+      [hi[0] + 0.95, lo[1]],
+      [lo[0] - 0.95, hi[1]],
+      [lo[0], lo[1] - 0.95],
+      [hi[0], hi[1] + 0.95],
+      [hi[0], lo[1] - 0.95],
+      [lo[0], hi[1] + 0.95],
+    ];
+    for (const s of squares) {
+      if (s.text) continue;
+      const at = apply(Hi, [s.x, s.y]);
+      if (!Number.isFinite(at[0]) || !Number.isFinite(at[1])) continue;
+      if (cornerSites.some(([si, sj]) => Math.hypot(at[0] - si, at[1] - sj) <= 0.35)) {
+        rack = { text: null, at, corner: cornerOf(at), x: s.x, y: s.y, size: s.size };
+        break;
+      }
+    }
+  }
   // The rack's code where its square is (printed on the rack, often less sharp than the tubes').
   if (rack && !rack.text) {
     // Its print is blurrier than the tubes': the square's centre nudged a little each way too.

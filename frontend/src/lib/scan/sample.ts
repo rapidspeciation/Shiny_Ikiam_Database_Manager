@@ -3,6 +3,8 @@
 
 import type { GrayImage } from '../rack/squares.ts'
 
+export { flipGrayX } from '../rack/squares.ts'
+
 export interface ImageDataLike {
   width: number
   height: number
@@ -309,17 +311,6 @@ export function prepareCenterCrop(img: GrayImage, fracW: number, fracH: number, 
   return { width: dw, height: dh, data, x0, y0, kx: cw / dw, ky: ch / dh }
 }
 
-/** Mirror a grayscale image horizontally (used when camera stream is mirrored). */
-export function flipGrayX(img: GrayImage): GrayImage {
-  const { width, height, data } = img
-  const out = new Uint8Array(width * height)
-  for (let y = 0; y < height; y++) {
-    const row = y * width
-    for (let x = 0; x < width; x++) out[row + x] = data[row + (width - 1 - x)]
-  }
-  return { width, height, data: out }
-}
-
 /** Rotate a grayscale image 90 degrees clockwise (turns vertical side barcodes horizontal). */
 export function rotateGray90(img: GrayImage): GrayImage {
   const { width, height, data } = img
@@ -330,4 +321,199 @@ export function rotateGray90(img: GrayImage): GrayImage {
     for (let x = 0; x < width; x++) out[x * height + dx] = data[sRow + x]
   }
   return { width: height, height: width, data: out }
+}
+
+/** One dominant bar-orientation peak found in the central area of a grayscale frame. */
+export interface BarcodeOrientation {
+  /** Gradient direction in radians (barcode scanline is along `angle` or `angle + pi/2`). */
+  angle: number
+  cx: number
+  cy: number
+}
+
+/** A rotated side-barcode strip with its exact inverse mapping back to source-frame pixels. */
+export type RotatedStrip = ImageDataLike & { toFrame: (x: number, y: number) => [number, number] }
+
+/**
+ * Estimates up to 2 dominant high-coherence stripe orientations in the center of `img` (~1 ms).
+ * Uses overlapping tiles filtered by edge density and anisotropy so fingers and curved backgrounds
+ * do not pull the estimated tilt angle away from a 1D barcode's parallel bars.
+ */
+export function estimateBarcodeOrientations(img: GrayImage): BarcodeOrientation[] {
+  const { width: w, height: h, data } = img
+  if (w < 40 || h < 40) return []
+  const rx0 = Math.max(2, Math.floor(w * 0.12))
+  const ry0 = Math.max(2, Math.floor(h * 0.12))
+  const rx1 = Math.min(w - 3, Math.ceil(w * 0.88))
+  const ry1 = Math.min(h - 3, Math.ceil(h * 0.88))
+  const tile = Math.max(16, Math.round(Math.min(w, h) * 0.04))
+  const step = Math.max(8, tile >> 1)
+  const skip = Math.max(2, tile >> 4) // as many samples of a tile on a large frame as on a small one
+  const BINS = 36 // 5 deg per bin over [0, 180)
+  const bins = Array.from({ length: BINS }, () => ({ w: 0, jxx: 0, jyy: 0, jxy: 0, cx: 0, cy: 0 }))
+
+  for (let by = ry0; by + tile <= ry1; by += step) {
+    for (let bx = rx0; bx + tile <= rx1; bx += step) {
+      let jxx = 0
+      let jyy = 0
+      let jxy = 0
+      let strong = 0
+      let total = 0
+      for (let y = by; y < by + tile; y += skip) {
+        const row = y * w
+        const up = (y - 1) * w
+        const dn = (y + 1) * w
+        for (let x = bx; x < bx + tile; x += skip) {
+          // Scharr: a plain central difference pulls the tilt of narrow bars towards 45 degrees.
+          const main = data[dn + x + 1] - data[up + x - 1]
+          const anti = data[dn + x - 1] - data[up + x + 1]
+          const gx = (3 * (main - anti) + 10 * (data[row + x + 1] - data[row + x - 1])) / 16
+          const gy = (3 * (main + anti) + 10 * (data[dn + x] - data[up + x])) / 16
+          total++
+          if (gx * gx + gy * gy > 1200) strong++
+          jxx += gx * gx
+          jyy += gy * gy
+          jxy += gx * gy
+        }
+      }
+      const density = strong / (total || 1)
+      if (density < 0.25) continue
+      const trace = jxx + jyy
+      const coh = Math.hypot(jxx - jyy, 2 * jxy) / (trace || 1)
+      if (coh < 0.55) continue
+      const score = coh * coh * coh * density * trace
+      let ang = 0.5 * Math.atan2(2 * jxy, jxx - jyy)
+      if (ang < 0) ang += Math.PI
+      const idx = Math.min(BINS - 1, Math.floor((ang / Math.PI) * BINS))
+      const slot = bins[idx]!
+      slot.w += score
+      slot.jxx += jxx * coh
+      slot.jyy += jyy * coh
+      slot.jxy += jxy * coh
+      slot.cx += (bx + tile / 2) * score
+      slot.cy += (by + tile / 2) * score
+    }
+  }
+
+  const scored = bins
+    .map((b, i) => ({ i, s: b.w + 0.5 * bins[(i + BINS - 1) % BINS]!.w + 0.5 * bins[(i + 1) % BINS]!.w }))
+    .filter(x => x.s > 0)
+    .sort((a, b) => b.s - a.s)
+  if (!scored.length) return []
+
+  const refine = (center: number): BarcodeOrientation => {
+    let sxx = 0
+    let syy = 0
+    let sxy = 0
+    let sw = 0
+    let cx = 0
+    let cy = 0
+    for (const d of [-1, 0, 1]) {
+      const slot = bins[(center + d + BINS) % BINS]!
+      sxx += slot.jxx
+      syy += slot.jyy
+      sxy += slot.jxy
+      sw += slot.w
+      cx += slot.cx
+      cy += slot.cy
+    }
+    return { angle: 0.5 * Math.atan2(2 * sxy, sxx - syy), cx: cx / sw, cy: cy / sw }
+  }
+
+  const first = scored[0]!
+  const out = [refine(first.i)]
+  const second = scored.find(x => Math.min(Math.abs(x.i - first.i), BINS - Math.abs(x.i - first.i)) >= 3)
+  if (second) out.push(refine(second.i))
+  return out
+}
+
+function sampleBicubic(data: GrayImage['data'], iw: number, ih: number, fx: number, fy: number): number {
+  const ix = Math.floor(fx)
+  const iy = Math.floor(fy)
+  const tx = fx - ix
+  const ty = fy - iy
+  const t2x = tx * tx
+  const t3x = t2x * tx
+  const t2y = ty * ty
+  const t3y = t2y * ty
+  const wx0 = -0.5 * t3x + t2x - 0.5 * tx
+  const wx1 = 1.5 * t3x - 2.5 * t2x + 1
+  const wx2 = -1.5 * t3x + 2 * t2x + 0.5 * tx
+  const wx3 = 0.5 * t3x - 0.5 * t2x
+  const wy0 = -0.5 * t3y + t2y - 0.5 * ty
+  const wy1 = 1.5 * t3y - 2.5 * t2y + 1
+  const wy2 = -1.5 * t3y + 2 * t2y + 0.5 * ty
+  const wy3 = 0.5 * t3y - 0.5 * t2y
+  const maxX = iw - 1
+  const maxY = ih - 1
+  const x0 = Math.min(maxX, Math.max(0, ix - 1))
+  const x1 = Math.min(maxX, Math.max(0, ix))
+  const x2 = Math.min(maxX, Math.max(0, ix + 1))
+  const x3 = Math.min(maxX, Math.max(0, ix + 2))
+  const y0 = Math.min(maxY, Math.max(0, iy - 1)) * iw
+  const y1 = Math.min(maxY, Math.max(0, iy)) * iw
+  const y2 = Math.min(maxY, Math.max(0, iy + 1)) * iw
+  const y3 = Math.min(maxY, Math.max(0, iy + 2)) * iw
+  const r0 = data[y0 + x0]! * wx0 + data[y0 + x1]! * wx1 + data[y0 + x2]! * wx2 + data[y0 + x3]! * wx3
+  const r1 = data[y1 + x0]! * wx0 + data[y1 + x1]! * wx1 + data[y1 + x2]! * wx2 + data[y1 + x3]! * wx3
+  const r2 = data[y2 + x0]! * wx0 + data[y2 + x1]! * wx1 + data[y2 + x2]! * wx2 + data[y2 + x3]! * wx3
+  const r3 = data[y3 + x0]! * wx0 + data[y3 + x1]! * wx1 + data[y3 + x2]! * wx2 + data[y3 + x3]! * wx3
+  return r0 * wy0 + r1 * wy1 + r2 * wy2 + r3 * wy3
+}
+
+/**
+ * Extracts a leveled strip along `angleRad` centered at `(cx, cy)` using Catmull-Rom bicubic sampling,
+ * 1D scanline sharpening, and `scaleX` horizontal upscaling. Caps sampled length/height so high-res
+ * phone photos stay fast while keeping full coverage and dense vertical scanlines.
+ */
+export function prepareRotatedSideStrip(
+  img: GrayImage,
+  cx: number,
+  cy: number,
+  lenPx: number,
+  thickPx: number,
+  angleRad: number,
+  gain = 1.4,
+  scaleX = 4,
+): RotatedStrip {
+  const { width: iw, height: ih, data } = img
+  const uStep = Math.max(1, lenPx / 1400)
+  const vStep = Math.max(0.5, thickPx / 260)
+  const w = Math.max(8, Math.round(lenPx / uStep))
+  const h = Math.max(8, Math.round(thickPx / vStep))
+  const cos = Math.cos(angleRad)
+  const sin = Math.sin(angleRad)
+  const duX = cos * uStep
+  const duY = sin * uStep
+  const outW = w * scaleX
+  const out = new Uint8ClampedArray(outW * h * 4)
+  const raw = new Float32Array(w + 3)
+  const sharp = new Float32Array(w + 1)
+  const halfGain = gain * 0.5
+  const invS = 1 / scaleX
+
+  for (let v = 0; v < h; v++) {
+    const dv = (v - h / 2) * vStep
+    const bx = cx - dv * sin - (w / 2 + 1) * duX
+    const by = cy + dv * cos - (w / 2 + 1) * duY
+    for (let i = 0; i <= w + 2; i++) raw[i] = sampleBicubic(data, iw, ih, bx + i * duX, by + i * duY)
+    for (let i = 0; i <= w; i++) sharp[i] = (1 + gain) * raw[i + 1]! - halfGain * (raw[i]! + raw[i + 2]!)
+    let o = v * outW * 4
+    for (let i = 0; i < w; i++) {
+      const a0 = sharp[i]!
+      const da = sharp[i + 1]! - a0
+      for (let r = 0; r < scaleX; r++, o += 4) {
+        const val = a0 + da * (r * invS)
+        out[o] = out[o + 1] = out[o + 2] = val
+        out[o + 3] = 255
+      }
+    }
+  }
+
+  const toFrame = (x: number, y: number): [number, number] => {
+    const u = (x / scaleX - w / 2) * uStep
+    const dv = (y - h / 2) * vStep
+    return [cx + u * cos - dv * sin, cy + u * sin + dv * cos]
+  }
+  return { width: outW, height: h, data: out, toFrame }
 }

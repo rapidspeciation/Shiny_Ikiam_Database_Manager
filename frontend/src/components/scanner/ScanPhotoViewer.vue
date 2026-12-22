@@ -95,12 +95,31 @@ function labelAt(b: FrameBox, text: string) {
   return { font, w, h, y: down ? below : above, x: Math.max(0, Math.min(frameWidth - w, b.x + b.w / 2 - w / 2)) }
 }
 
+const pointsOf = (quad: NonNullable<FrameBox['quad']>) => quad.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ')
+
+/** Distance from point (px, py) to a convex/simple 4-corner polygon (0 when inside). */
+function distToQuad(px: number, py: number, q: NonNullable<FrameBox['quad']>): number {
+  let inside = false
+  let best = Infinity
+  for (let i = 0, j = q.length - 1; i < q.length; j = i++) {
+    const [xi, yi] = q[i]!
+    const [xj, yj] = q[j]!
+    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside
+    const dx = xj - xi
+    const dy = yj - yi
+    const len2 = dx * dx + dy * dy
+    const t = len2 > 0 ? Math.max(0, Math.min(1, ((px - xi) * dx + (py - yi) * dy) / len2)) : 0
+    best = Math.min(best, Math.hypot(px - (xi + t * dx), py - (yi + t * dy)))
+  }
+  return inside ? 0 : best
+}
+
 /** The box under a finger, or the nearest one a fingertip away. */
 function tap(x: number, y: number) {
   if (!boxesShown.value) return
   const [u, v] = [(x - view.value.x) / view.value.s, (y - view.value.y) / view.value.s]
   const [bx, by] = [(u - fit.value.x) / fit.value.k, (v - fit.value.y) / fit.value.k]
-  const away = (b: FrameBox) => Math.hypot(Math.max(b.x - bx, 0, bx - b.x - b.w), Math.max(b.y - by, 0, by - b.y - b.h))
+  const away = (b: FrameBox) => (b.quad ? distToQuad(bx, by, b.quad) : Math.hypot(Math.max(b.x - bx, 0, bx - b.x - b.w), Math.max(b.y - by, 0, by - b.y - b.h)))
   const near = boxes.value.map(b => ({ b, d: away(b) })).sort((p, q) => p.d - q.d)[0]
   const b = near && near.d <= px.value * 16 ? near.b : null
   picked.value = b
@@ -156,11 +175,13 @@ const legend = computed(() => [
           <img :key="photo.id" :src="photo.url" alt="" class="absolute inset-0 size-full object-contain" draggable="false" />
           <svg v-if="boxesShown" class="absolute inset-0 size-full overflow-visible" :viewBox="`0 0 ${photo.frameWidth} ${photo.frameHeight}`" :style="{ '--px': px }" role="img" :aria-label="summary" data-boxes>
             <g v-for="(b, k) in plain" :key="k" :class="['box', `is-${b.status}`, { 'is-picked': picked === b, 'is-cached': b.cached }]" :data-box="b.status" :data-id="b.id">
-              <rect :x="b.x" :y="b.y" :width="b.w" :height="b.h" />
+              <polygon v-if="b.quad" :points="pointsOf(b.quad)" />
+              <rect v-else :x="b.x" :y="b.y" :width="b.w" :height="b.h" />
               <text v-if="placeOf(b)" :x="b.x + b.w / 2" :y="b.y - lettersOf(b) * 0.3" :font-size="lettersOf(b)" text-anchor="middle">{{ placeOf(b) }}</text>
             </g>
             <g v-for="m in marked" :key="m.kind + m.text" :class="['box', `is-${m.kind}`, { 'is-picked': picked === m.box, 'is-cached': m.box.cached }]" :data-box="m.kind" :data-id="m.box.id">
-              <rect :x="m.box.x" :y="m.box.y" :width="m.box.w" :height="m.box.h" />
+              <polygon v-if="m.box.quad" :points="pointsOf(m.box.quad)" />
+              <rect v-else :x="m.box.x" :y="m.box.y" :width="m.box.w" :height="m.box.h" />
               <rect class="plate" :x="m.x" :y="m.y" :width="m.w" :height="m.h" :rx="m.h / 4" />
               <text class="on-plate" :x="m.x + m.w / 2" :y="m.y + m.h * 0.7" :font-size="m.font" text-anchor="middle">{{ m.text }}</text>
             </g>

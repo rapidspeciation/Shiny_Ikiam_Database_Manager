@@ -25,6 +25,8 @@ export interface FrameBox {
   y: number
   w: number
   h: number
+  /** Exact 4 corners [tl, tr, br, bl] when the code may be rotated (single-tube barcodes). */
+  quad?: readonly [Point2D, Point2D, Point2D, Point2D]
   status: 'solved' | 'unread' | 'rack'
   id?: string
   /** Not read in this picture: `id` is what the pictures before gave for its well. */

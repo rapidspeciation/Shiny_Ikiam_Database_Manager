@@ -20,7 +20,7 @@ export {
 } from './wells.ts'
 export type { CornerWell, Mapping } from './wells.ts'
 
-export { boxBlur, components, findSquares, grayFromRgba, otsu } from './squares.ts'
+export { boxBlur, components, findSquares, flipGrayX, grayFromRgba, looksLikeDataMatrix, otsu } from './squares.ts'
 export type { Component, GrayImage, Square } from './squares.ts'
 
 export { apply, fitLattice, homography, invert, rotate } from './lattice.ts'

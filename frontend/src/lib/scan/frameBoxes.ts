@@ -78,17 +78,36 @@ export type ToFrame = (x: number, y: number) => [number, number]
 /** The box round a code read in a crop of the picture; undefined when the reader did not say where it was. */
 export function boxOfCode(position: DecodedBarcode['position'], toFrame: ToFrame, frame: { width: number; height: number }, status: FrameBox['status'], id?: string): FramedBox | undefined {
   if (!position) return undefined
-  const at = [position.topLeft, position.topRight, position.bottomRight, position.bottomLeft].map(p => toFrame(p.x, p.y))
-  const span = (k: 0 | 1, limit: number): [number, number] => {
-    const all = at.map(p => p[k])
-    return [Math.max(0, Math.min(...all)), Math.min(limit, Math.max(...all))]
+  const clamp = ([x, y]: Point2D): Point2D => [Math.max(0, Math.min(frame.width, x)), Math.max(0, Math.min(frame.height, y))]
+  let quad: [Point2D, Point2D, Point2D, Point2D] = [
+    toFrame(position.topLeft.x, position.topLeft.y),
+    toFrame(position.topRight.x, position.topRight.y),
+    toFrame(position.bottomRight.x, position.bottomRight.y),
+    toFrame(position.bottomLeft.x, position.bottomLeft.y),
+  ]
+  const [tl, tr, br, bl] = quad
+  const [ux, uy] = [(tr[0] - tl[0] + br[0] - bl[0]) / 2, (tr[1] - tl[1] + br[1] - bl[1]) / 2]
+  const lu = Math.hypot(ux, uy)
+  // How far apart the first and last lines read are, across them.
+  const lv = lu && Math.abs(ux * (bl[1] - tl[1] + br[1] - tr[1]) - uy * (bl[0] - tl[0] + br[0] - tr[0])) / 2 / lu
+  // Corners measured are kept as they are, however thin; a side barcode found on one single line has no height at all,
+  // and gets some.
+  if (lu > 1 && lv < 0.05) {
+    const [cx, cy] = [(tl[0] + tr[0] + br[0] + bl[0]) / 4, (tl[1] + tr[1] + br[1] + bl[1]) / 4]
+    const half = Math.max(6, lu * 0.15) / 2
+    const [nx, ny] = [(-uy / lu) * half, (ux / lu) * half]
+    quad = [
+      [cx - ux / 2 - nx, cy - uy / 2 - ny],
+      [cx + ux / 2 - nx, cy + uy / 2 - ny],
+      [cx + ux / 2 + nx, cy + uy / 2 + ny],
+      [cx - ux / 2 + nx, cy - uy / 2 + ny],
+    ]
   }
-  let [x0, x1] = span(0, frame.width)
-  let [y0, y1] = span(1, frame.height)
-  // A side barcode is found along a few lines only: its box is given some height, so it can be seen.
-  const thin = Math.max(x1 - x0, y1 - y0) * 0.15
-  if (x1 - x0 < thin) [x0, x1] = [Math.max(0, (x0 + x1 - thin) / 2), Math.min(frame.width, (x0 + x1 + thin) / 2)]
-  if (y1 - y0 < thin) [y0, y1] = [Math.max(0, (y0 + y1 - thin) / 2), Math.min(frame.height, (y0 + y1 + thin) / 2)]
+  const clamped: [Point2D, Point2D, Point2D, Point2D] = [clamp(quad[0]), clamp(quad[1]), clamp(quad[2]), clamp(quad[3])]
+  const xs = clamped.map(p => p[0])
+  const ys = clamped.map(p => p[1])
+  const [x0, x1] = [Math.min(...xs), Math.max(...xs)]
+  const [y0, y1] = [Math.min(...ys), Math.max(...ys)]
   if (!(x1 > x0 && y1 > y0)) return undefined
-  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, status, ...(id ? { id } : {}), frameWidth: frame.width, frameHeight: frame.height }
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, quad: clamped, status, ...(id ? { id } : {}), frameWidth: frame.width, frameHeight: frame.height }
 }

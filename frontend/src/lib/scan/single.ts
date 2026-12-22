@@ -3,8 +3,8 @@
 
 import { RACK_ID, isTubeId, normalizeId } from '../rack/wells.ts'
 import type { GrayImage } from '../rack/squares.ts'
-import { flipGrayX, prepareCenterCrop, prepareSideStrip, rotateGray90 } from './sample.ts'
-import type { CropRect, DecodeFn, DecodedBarcode, PlacedCrop } from './sample.ts'
+import { estimateBarcodeOrientations, flipGrayX, prepareCenterCrop, prepareRotatedSideStrip, prepareSideStrip, rotateGray90 } from './sample.ts'
+import type { BarcodeOrientation, CropRect, DecodeFn, DecodedBarcode, PlacedCrop } from './sample.ts'
 import { boxOfCode } from './frameBoxes.ts'
 import type { FramedBox, ToFrame } from './frameBoxes.ts'
 
@@ -47,10 +47,24 @@ const C128_OPTS = {
 /** Frames without a read that a side barcode still waiting for its second one survives. */
 const MAX_MISSED = 2
 
-/** The ways a side barcode is looked for: along the guide, a tighter strip, a tube held upright, a mirrored picture. */
-type SideCrop = 'strip' | 'tight' | 'upright' | 'mirrored'
+/** The ways a side barcode is looked for: along the guide, leveled to any tilt, upright, or tighter. */
+type SideCrop = 'strip' | 'angled' | 'tight' | 'upright'
+/**
+ * The one other than 'strip' tried on each frame, in turn. Any four frames have two 'angled' turns, so the five tries of
+ * a photo (useScanner.ts) see both ANGLED_TRIES and have one left to confirm. A mirrored barcode needs no turn: the
+ * reader reads each line both ways.
+ */
+const FALLBACKS = ['angled', 'upright', 'angled', 'tight'] as const
+/**
+ * Which orientation found (0 the strongest) and how many degrees from it, on alternate angled turns; each try costs a
+ * decode. Bars too fine for their own tilt leave that of the label's edge, across them and a few degrees off.
+ */
+const ANGLED_TRIES = [
+  [[0, 0], [0, 90], [1, 0]],
+  [[0, 86], [0, 94], [1, 90]],
+] as const
 type Hit = { text: string; isMirrored: boolean; position?: DecodedBarcode['position']; toFrame: ToFrame }
-type SideHit = Hit & { crop: SideCrop }
+type SideHit = Hit & { crop: SideCrop; angled?: BarcodeOrientation }
 
 const inCrop = ({ x0, y0, kx, ky }: PlacedCrop): ToFrame => (x, y) => [x0 + x * kx, y0 + y * ky]
 
@@ -80,6 +94,8 @@ export class SingleTubeDecoder {
   private pendingSideCount = 0
   /** Where the side barcode waiting for its second read was found: the next frames look there first. */
   private pendingCrop: SideCrop | null = null
+  private pendingAngled: BarcodeOrientation | null = null
+  private angledTurn = 0
   private missed = 0
   private mirrored = false
   private frameIndex = 0
@@ -93,6 +109,7 @@ export class SingleTubeDecoder {
     this.pendingSideId = null
     this.pendingSideCount = 0
     this.pendingCrop = null
+    this.pendingAngled = null
     this.missed = 0
   }
 
@@ -100,6 +117,7 @@ export class SingleTubeDecoder {
     this.forgetSide()
     this.mirrored = false
     this.frameIndex = 0
+    this.angledTurn = 0
   }
 
   async decodeFrame(frame: GrayImage): Promise<SingleDecodeResult> {
@@ -167,8 +185,8 @@ export class SingleTubeDecoder {
         this.pendingSideId = sideHit.text
         this.pendingSideCount = 1
       }
-      // A mirrored picture is turned before it is read from now on: then the plain strip finds the same code.
-      this.pendingCrop = sideHit.crop === 'mirrored' ? 'strip' : sideHit.crop
+      this.pendingCrop = sideHit.crop
+      this.pendingAngled = sideHit.angled ?? null
       this.missed = 0
       if (this.pendingSideCount >= this.requiredSideFrames) {
         const accepted = this.pendingSideId
@@ -226,28 +244,56 @@ export class SingleTubeDecoder {
   }
 
   private async trySide(img: GrayImage, idx: number): Promise<SideHit | null> {
-    // The guide strip on every frame and one of the others in turn, to keep latency low; the crop a barcode was just
+    // The guide strip on every frame and one fallback in turn, to keep latency low; the crop a barcode was just
     // read in goes first, or its second read would wait for that crop's turn.
-    const crops = new Set<SideCrop>([...(this.pendingCrop ? [this.pendingCrop] : []), 'strip', (['mirrored', 'tight', 'upright'] as const)[idx % 3]])
+    if (this.pendingAngled) {
+      const hit = await this.readAngled(img, this.pendingAngled)
+      if (hit) return hit
+    }
+    const crops = new Set<SideCrop>([...(this.pendingCrop && !this.pendingAngled ? [this.pendingCrop] : []), 'strip', FALLBACKS[idx % 4]!])
     for (const crop of crops) {
+      if (crop === 'angled') {
+        const hit = await this.tryAngledSide(img, this.pendingAngled ? 2 : 3)
+        if (hit) return hit
+        continue
+      }
       const strip = this.sideCrop(img, crop)
       const hit = pickValid(await this.decode(strip, { ...C128_OPTS, formats: [...C128_OPTS.formats] }))
       if (!hit) continue
       const there = inCrop(strip)
-      // Back from the picture turned for this crop (rotateGray90, flipGrayX).
+      // Back from the picture turned for this crop (rotateGray90).
       const toFrame: ToFrame = (x, y) => {
         const [u, v] = there(x, y)
-        return crop === 'upright' ? [v, img.height - u] : crop === 'mirrored' ? [img.width - u, v] : [u, v]
+        return crop === 'upright' ? [v, img.height - u] : [u, v]
       }
-      return { ...hit, isMirrored: crop === 'mirrored' || hit.isMirrored, crop, toFrame }
+      return { ...hit, crop, toFrame }
     }
     return null
   }
 
+  /** At most `most` strips (their decodes are what an unreadable frame costs): levels tilted side barcodes using local bar orientation so any angle (including 45°) decodes cleanly. */
+  private async tryAngledSide(img: GrayImage, most: number): Promise<SideHit | null> {
+    const peaks = estimateBarcodeOrientations(img)
+    if (!peaks.length) return null
+    for (const [k, deg] of ANGLED_TRIES[this.angledTurn++ % ANGLED_TRIES.length]!.slice(0, most)) {
+      const peak = peaks[k]
+      const hit = peak && (await this.readAngled(img, { ...peak, angle: peak.angle + (deg * Math.PI) / 180 }))
+      if (hit) return hit
+    }
+    return null
+  }
+
+  private async readAngled(img: GrayImage, at: BarcodeOrientation): Promise<SideHit | null> {
+    const shortSide = Math.min(img.width, img.height)
+    const strip = prepareRotatedSideStrip(img, at.cx, at.cy, shortSide * 0.72, shortSide * 0.16, at.angle, 1.4, 4)
+    const hit = pickValid(await this.decode(strip, { ...C128_OPTS, formats: [...C128_OPTS.formats] }))
+    return hit && { ...hit, crop: 'angled', angled: at, toFrame: strip.toFrame }
+  }
+
   /** A crop with 1D horizontal sharpen + 4x horizontal upscale: 50% width x 20% height, or a tighter, sharper one. */
-  private sideCrop(img: GrayImage, crop: SideCrop): PlacedCrop {
+  private sideCrop(img: GrayImage, crop: Exclude<SideCrop, 'angled'>): PlacedCrop {
     if (crop === 'tight') return prepareSideStrip(img, centerRect(img.width, img.height, 0.34, 0.18), 1.2, 4)
-    const from = crop === 'upright' ? rotateGray90(img) : crop === 'mirrored' ? flipGrayX(img) : img
+    const from = crop === 'upright' ? rotateGray90(img) : img
     return prepareSideStrip(from, centerRect(from.width, from.height, 0.5, 0.2), 1.0, 4)
   }
 }

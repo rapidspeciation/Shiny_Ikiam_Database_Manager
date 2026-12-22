@@ -6,6 +6,7 @@ import { apply, fitLattice, invert } from '../rack/lattice.ts'
 import type { LatticeFit, Point2D } from '../rack/lattice.ts'
 import { alignFrame, flipMapping, key, move, unkey } from '../rack/merge.ts'
 import type { FrameAlignment } from '../rack/merge.ts'
+import { looksLikeDataMatrix } from '../rack/squares.ts'
 import type { GrayImage, Square } from '../rack/squares.ts'
 import { CORNER_WELLS, RACK_ID, isTubeId, normalizeId } from '../rack/wells.ts'
 import type { Mapping } from '../rack/wells.ts'
@@ -167,15 +168,26 @@ export class LiveRackSession {
     let squares = detectSquares(work, opts.detectSide, opts.fallbackSide)
     const medSize = medianOf(squares.map(s => s.size))
     const dotX = (x: number) => (this.mirrored ? rawFrame.width - 1 - x : x)
+    // Whether a square not read is a tube's (its code's texture shows), not an empty hole: as large as the tubes read,
+    // or by its own size when none was.
+    const tubeSize = () => medianOf(squares.filter(s => s.text && isTubeId(s.text)).map(s => s.size))
+    const isTube = (sq: Square) => looksLikeDataMatrix(work, sq, tubeSize() || undefined)
+    const fitTubes = () => {
+      const size = tubeSize() || undefined
+      return fitLattice(squares.filter(s => s !== state.rackSquare && (!s.text || isTubeId(s.text))), sq => looksLikeDataMatrix(work, sq, size))
+    }
     const rawOverlay = (rackSq: Square | null) =>
-      squares.map(s => ({ x: dotX(s.x), y: s.y, status: (s === rackSq ? 'rack' : s.text ? 'solved' : 'unread') as OverlayDot['status'] }))
+      squares
+        .filter(s => s === rackSq || s.text || isTube(s))
+        .map(s => ({ x: dotX(s.x), y: s.y, status: (s === rackSq ? 'rack' : s.text ? 'solved' : 'unread') as OverlayDot['status'] }))
 
     const markOf = (sq: Square | null): Mark | null => (sq?.text ? { x: sq.x, y: sq.y, size: sq.size, text: sq.text } : null)
-    const keepBoxes = (rack: Mark | null, found: Mark[] = [], known?: Map<Square, string>, isWell?: (sq: Square) => boolean) => {
+    const keepBoxes = (rack: Mark | null, found: Mark[] = [], known?: Map<Square, string>, isWell = isTube) => {
       const boxes = frameBoxes({ frame: rawFrame, squares, mirrored: this.mirrored, found, known, rack, isWell })
       this.lastFrame = { width: rawFrame.width, height: rawFrame.height, boxes }
     }
 
+    const state = { rackSquare: null as Square | null, mirroredCount: 0, decodedCount: 0 }
     if (squares.length < 6) {
       keepBoxes(null)
       this.lastHint = 'closer'
@@ -185,12 +197,12 @@ export class LiveRackSession {
 
     const primaryRecipe = opts.recipes[0]
     const isFirst = this.votes.size === 0
-    const state = { rackSquare: null as Square | null, mirroredCount: 0, decodedCount: 0 }
 
     const decodeOne = async (sq: Square, recipes: readonly SquareRecipe[]) => {
       for (const r of recipes) {
         const hit = await decodeSquareWithRecipe(work, sq.x, sq.y, sq.size, r, this.decode)
-        if (!hit) continue
+        // A crop round a blob beside a tube can take in that tube: its code is not this square's.
+        if (!hit || (isTubeId(hit.text) && Math.hypot(hit.x - sq.x, hit.y - sq.y) > sq.size)) continue
         if (RACK_ID.test(hit.text) || isTubeId(hit.text)) {
           sq.text = hit.text
           sq.isMirrored = hit.isMirrored
@@ -217,7 +229,7 @@ export class LiveRackSession {
         state.decodedCount = 0
         for (const sq of squares) await decodeOne(sq, opts.recipes)
       }
-      lattice = fitLattice(squares.filter(s => s !== state.rackSquare && (!s.text || isTubeId(s.text))))
+      lattice = fitTubes()
       if (lattice) {
         const coords = [...lattice.nodes.keys()].map(unkey)
         const spanX = Math.max(...coords.map(c => c[0])) - Math.min(...coords.map(c => c[0]))
@@ -233,7 +245,7 @@ export class LiveRackSession {
           if (sq.text && anchors.has(sq.text)) knownHits++
         }
         if (state.decodedCount >= 10 && knownHits >= 5) {
-          const fit = fitLattice(squares.filter(s => s !== state.rackSquare && (!s.text || isTubeId(s.text))))
+          const fit = fitTubes()
           if (fit) {
             const ft = new Map<string, string>()
             for (const [k, sq] of fit.nodes) if (sq.text && isTubeId(sq.text)) ft.set(k, sq.text)
@@ -272,6 +284,7 @@ export class LiveRackSession {
     const frameSeenOut = new Set<string>()
     const tried = new Set<Square>()
     const readNodes = async (nodes: LatticeFit['nodes'], at: FrameAlignment | { turn: number; shift: Point2D }) => {
+      const refSize = tubeSize() || medSize
       for (const [k, sq] of nodes) {
         const ck = key(...move(at, unkey(k)))
         if (sq.text && isTubeId(sq.text)) {
@@ -283,15 +296,19 @@ export class LiveRackSession {
         tried.add(sq)
         if (sq.text === undefined) await decodeOne(sq, opts.recipes)
         else if (opts.recipes.length > 1) await decodeOne(sq, opts.recipes.slice(1))
-        if (sq.text && isTubeId(sq.text)) frameTubesOut.set(ck, sq.text)
-        else frameSeenOut.add(ck)
+        if (sq.text && isTubeId(sq.text)) {
+          frameTubesOut.set(ck, sq.text)
+          frameSeenOut.delete(ck)
+        } else if (!sq.text && looksLikeDataMatrix(work, sq, refSize)) {
+          frameSeenOut.add(ck)
+        }
       }
     }
     await readNodes(lattice.nodes, align)
     // The few tubes read first are near the middle: stretched from them, the lattice can miss the rack's far corners.
     // With the rest read it is fitted again, and the squares it left out are read too.
     if (!isFirst && lattice.nodes.size < squares.length) {
-      const wider = fitLattice(squares.filter(s => s !== state.rackSquare && (!s.text || isTubeId(s.text))))
+      const wider = fitTubes()
       if (wider && wider.nodes.size > lattice.nodes.size) {
         const read = new Map([...wider.nodes].flatMap(([k, sq]) => (sq.text && isTubeId(sq.text) ? [[k, sq.text] as const] : [])))
         const matched = alignFrame(read, buildAnchorMap(this.votes), { minAgree: 3, requireNonCollinear: true })
@@ -303,15 +320,21 @@ export class LiveRackSession {
       }
     }
 
-    const side = medSize || lattice.pitch * 0.36
+    const refSize = tubeSize() || medSize
+    const side = refSize || lattice.pitch * 0.36
     const holes: Mark[] = []
     const holeRecipes = opts.deep ? DEEP_RECIPES : opts.recipes
-    for (const ck of missingCanonicalCells(this.votes, frameTubesOut).slice(0, opts.deep ? 24 : 16)) {
+    const missing = missingCanonicalCells(this.votes, frameTubesOut)
+    const probeCells = [
+      ...[...frameSeenOut].filter(ck => !frameTubesOut.has(ck)),
+      ...missing.filter(ck => !frameSeenOut.has(ck)),
+    ].slice(0, opts.deep ? 24 : 16)
+    for (const ck of probeCells) {
       const [px, py] = apply(lattice.H, invMove(align, unkey(ck)))
       if (px < 0 || py < 0 || px >= work.width || py >= work.height) continue
       for (const r of holeRecipes) {
         const hit = await decodeSquareWithRecipe(work, px, py, side, r, this.decode)
-        if (hit && isTubeId(hit.text)) {
+        if (hit && isTubeId(hit.text) && Math.hypot(hit.x - px, hit.y - py) <= side) {
           holes.push({ x: hit.x, y: hit.y, size: side, text: hit.text })
           frameTubesOut.set(ck, hit.text)
           frameSeenOut.delete(ck)
@@ -342,6 +365,40 @@ export class LiveRackSession {
           }
         }
       }
+      if (!detectedRack) {
+        // Check undecoded detected squares sitting ~1 pitch outside a corner of the fitted lattice
+        // (excluded from lattice.nodes by the 12x8 rack-bound guard) at their exact detected centroid.
+        const extCoords = [...lattice.nodes.keys()].map(unkey)
+        if (extCoords.length) {
+          const lo: Point2D = [Math.min(...extCoords.map(c => c[0])), Math.min(...extCoords.map(c => c[1]))]
+          const hi: Point2D = [Math.max(...extCoords.map(c => c[0])), Math.max(...extCoords.map(c => c[1]))]
+          const cornerSites: Point2D[] = [
+            [lo[0] - 0.95, lo[1]],
+            [hi[0] + 0.95, hi[1]],
+            [hi[0] + 0.95, lo[1]],
+            [lo[0] - 0.95, hi[1]],
+            [lo[0], lo[1] - 0.95],
+            [hi[0], hi[1] + 0.95],
+            [hi[0], lo[1] - 0.95],
+            [lo[0], hi[1] + 0.95],
+          ]
+          const Hi = invert(lattice.H)
+          for (const sq of squares) {
+            if (sq.text) continue
+            const [a, b] = apply(Hi, [sq.x, sq.y])
+            if (!Number.isFinite(a) || !Number.isFinite(b)) continue
+            if (!cornerSites.some(([si, sj]) => Math.hypot(a - si, b - sj) <= 0.35)) continue
+            for (const r of markerRecipes) {
+              const hit = await decodeSquareWithRecipe(work, sq.x, sq.y, sq.size || side, r, this.decode)
+              if (hit && RACK_ID.test(hit.text)) {
+                detectedRack = { text: hit.text, at: move(align, [a, b]), x: sq.x, y: sq.y }
+                break
+              }
+            }
+            if (detectedRack) break
+          }
+        }
+      }
       if (!detectedRack) detectedRack = await probeRackMarker(work, lattice, align, side, markerRecipes, this.decode)
     }
     // A square not tried because its well is settled: not one that glare hides, nor one read in this picture (`cached`).
@@ -351,7 +408,13 @@ export class LiveRackSession {
       if (sq.text === undefined && this.isCorroborated(ck)) known.set(sq, this.votes.get(ck)!.keys().next().value!)
     }
     const rackSize = squares.find(s => s.x === detectedRack?.x && s.y === detectedRack.y)?.size ?? side
-    keepBoxes(detectedRack && { x: detectedRack.x, y: detectedRack.y, size: rackSize, text: detectedRack.text }, holes, known, atWell(lattice, align, [...this.votes.keys(), ...frameTubesOut.keys()]))
+    const inWell = atWell(lattice, align, [...this.votes.keys(), ...frameTubesOut.keys()])
+    keepBoxes(
+      detectedRack && { x: detectedRack.x, y: detectedRack.y, size: rackSize, text: detectedRack.text },
+      holes,
+      known,
+      sq => inWell(sq) && looksLikeDataMatrix(work, sq, refSize),
+    )
     if (detectedRack && this.primaryRackId() && detectedRack.text !== this.primaryRackId()) {
       this.otherRackDetected = detectedRack.text
       return this.snapshot()
@@ -377,14 +440,15 @@ export class LiveRackSession {
       }
     }
 
-    const overlay: OverlayDot[] = [...lattice.nodes].map(([k, sq]) => ({
-      x: dotX(sq.x),
-      y: sq.y,
-      status: this.votes.has(key(...move(align!, unkey(k)))) ? 'solved' : 'unread',
-    }))
+    const overlay: OverlayDot[] = [...lattice.nodes].flatMap(([k, sq]) => {
+      const solved = this.votes.has(key(...move(align!, unkey(k))))
+      if (!solved && !looksLikeDataMatrix(work, sq, refSize)) return []
+      return [{ x: dotX(sq.x), y: sq.y, status: solved ? 'solved' : 'unread' }]
+    })
+    // Of the tubes in the picture, not of its squares: empty holes and the rack's code are not left to read.
+    this.lastHint = medSize < 18 ? 'closer' : overlay.filter(o => o.status === 'solved').length < overlay.length * 0.5 ? 'tilt' : 'ok'
     if (detectedRack) overlay.push({ x: dotX(detectedRack.x), y: detectedRack.y, status: 'rack' })
     this.lastOverlay = overlay
-    this.lastHint = medSize < 18 ? 'closer' : overlay.filter(o => o.status === 'solved').length < squares.length * 0.5 ? 'tilt' : 'ok'
     return this.snapshot()
   }
 

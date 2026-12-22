@@ -7,7 +7,8 @@
 .box {
   cursor: pointer;
 }
-.box rect {
+.box rect,
+.box polygon {
   fill: transparent;
   stroke-width: calc(var(--px) * 2px);
 }
@@ -19,32 +20,39 @@
   stroke-linejoin: round;
   paint-order: stroke;
 }
-.box.is-solved rect {
+.box.is-solved rect,
+.box.is-solved polygon {
   stroke: #10b981;
 }
 /* Known from a photo before, not read in this one. */
-.box.is-cached rect:not(.plate) {
+.box.is-cached rect:not(.plate),
+.box.is-cached polygon {
   stroke-dasharray: calc(var(--px) * 2px) calc(var(--px) * 3px);
 }
-.box.is-solved.is-cached rect {
+.box.is-solved.is-cached rect,
+.box.is-solved.is-cached polygon {
   stroke: #6ea892;
 }
 .box.is-solved.is-cached text {
   fill: rgb(255 255 255 / 0.75);
 }
-.box.is-unread rect {
+.box.is-unread rect,
+.box.is-unread polygon {
   stroke: #f59e0b;
   stroke-dasharray: calc(var(--px) * 5px) calc(var(--px) * 3px);
 }
-.box.is-rack rect {
+.box.is-rack rect,
+.box.is-rack polygon {
   stroke: #06b6d4;
   stroke-width: calc(var(--px) * 3.5px);
 }
-.box.is-a1 rect {
+.box.is-a1 rect,
+.box.is-a1 polygon {
   stroke: #a855f7;
   stroke-width: calc(var(--px) * 3.5px);
 }
-.box.is-picked rect:not(.plate) {
+.box.is-picked rect:not(.plate),
+.box.is-picked polygon {
   fill: rgb(255 255 255 / 0.28);
   stroke-width: calc(var(--px) * 4px);
 }

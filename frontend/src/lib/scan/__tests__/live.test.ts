@@ -10,7 +10,7 @@ import { boxOfCode, frameBoxes } from '../frameBoxes.ts'
 import { LiveRackSession } from '../live.ts'
 import type { FrameBox, LiveRackSnapshot } from '../live.ts'
 import type { DecodeFn, DecodedBarcode, DecodeOptions, ImageDataLike } from '../sample.ts'
-import { flipGrayX, rotateGray90 } from '../sample.ts'
+import { estimateBarcodeOrientations, flipGrayX, rotateGray90 } from '../sample.ts'
 import { SingleTubeDecoder } from '../single.ts'
 import { ScanWorkerClient } from '../workerClient.ts'
 import type { WorkerLike } from '../workerClient.ts'
@@ -24,6 +24,85 @@ const HAS_WORK_FIXTURES = existsSync(resolve(WORK_FIXTURES, 'rack_bottom_1.png')
 const inside = (b: FrameBox, frame: { width: number; height: number }) =>
   b.w > 0 && b.h > 0 && b.x >= 0 && b.y >= 0 && b.x + b.w <= frame.width && b.y + b.h <= frame.height
 const centre = (b: FrameBox) => [b.x + b.w / 2, b.y + b.h / 2] as const
+
+async function loadRealZxing(): Promise<DecodeFn> {
+  const wasmBytes = readFileSync(resolve(REPO_ROOT, 'server/vendor/zxing-wasm/reader/zxing_reader.wasm'))
+  await prepareZXingModule({ overrides: { wasmBinary: wasmBytes }, fireImmediately: true })
+  return async (image: ImageDataLike, options: DecodeOptions) => readBarcodes(image, options)
+}
+
+function rotateDeg(img: GrayImage, deg: number): GrayImage {
+  const { width: w, height: h, data } = img
+  const out = new Uint8Array(w * h)
+  const rad = (deg * Math.PI) / 180
+  const [cos, sin] = [Math.cos(rad), Math.sin(rad)]
+  const [cx, cy] = [w / 2, h / 2]
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const sx = cx + (x - cx) * cos + (y - cy) * sin
+      const sy = cy - (x - cx) * sin + (y - cy) * cos
+      const ix = Math.floor(sx)
+      const iy = Math.floor(sy)
+      if (ix < 0 || iy < 0 || ix >= w - 1 || iy >= h - 1) {
+        out[y * w + x] = 40
+        continue
+      }
+      const [tx, ty] = [sx - ix, sy - iy]
+      const o = iy * w + ix
+      const a = data[o]! + (data[o + 1]! - data[o]!) * tx
+      const b = data[o + w]! + (data[o + w + 1]! - data[o + w]!) * tx
+      out[y * w + x] = Math.round(a + (b - a) * ty)
+    }
+  }
+  return { width: w, height: h, data: out }
+}
+
+/** FS50849233 in Code 128, as bar and space widths in modules: start B, F, S, code C, 50, 84, 92, 33, checksum, stop. */
+const CODE128 = ['211214', '132311', '213113', '113141', '231131', '124112', '111143', '111323', '214121', '2331112']
+
+/** A picture of `CODE128` at a tilt, `length` px long, a fifth of that high, on a white label on a dark table. */
+function tiltedCode(width: number, height: number, length: number, deg: number): GrayImage {
+  const dark: boolean[] = []
+  for (const symbol of CODE128) for (const [k, n] of [...symbol].entries()) for (let i = 0; i < +n; i++) dark.push(k % 2 === 0)
+  const module = length / dark.length
+  const rad = (deg * Math.PI) / 180
+  const [cos, sin] = [Math.cos(rad), Math.sin(rad)]
+  const data = new Uint8Array(width * height).fill(60)
+  const reach = Math.ceil(length * 0.7)
+  for (let y = height / 2 - reach; y < height / 2 + reach; y++) {
+    for (let x = width / 2 - reach; x < width / 2 + reach; x++) {
+      if (x < 0 || y < 0 || x >= width || y >= height) continue
+      let sum = 0
+      for (let s = 0; s < 16; s++) {
+        const [dx, dy] = [x + ((s & 3) - 1.5) / 4 - width / 2, y + ((s >> 2) - 1.5) / 4 - height / 2]
+        const [u, v] = [dx * cos + dy * sin, dy * cos - dx * sin]
+        if (Math.abs(u) > length / 2 + 10 * module || Math.abs(v) > length / 10) sum += 60
+        else sum += dark[Math.floor((u + length / 2) / module)] ? 35 : 215
+      }
+      data[y * width + x] = sum / 16
+    }
+  }
+  return { width, height, data }
+}
+
+/** Degrees between a quad's top side and a barcode's tilt; a barcode read backwards has the same tilt. */
+function tiltError(quad: NonNullable<FrameBox['quad']>, deg: number): number {
+  const [tl, tr] = quad
+  const off = (((Math.atan2(tr[1] - tl[1], tr[0] - tl[0]) * 180) / Math.PI - deg) % 180 + 180) % 180
+  return Math.min(off, 180 - off)
+}
+
+/** The five tries a photo gets (useScanner.ts, readSingle), after `before` frames with nothing on them. */
+async function readPhoto(decode: DecodeFn, photo: GrayImage, before = 0) {
+  const decoder = new SingleTubeDecoder(decode)
+  const blank: GrayImage = { width: 64, height: 64, data: new Uint8Array(64 * 64).fill(128) }
+  for (let k = 0; k < before; k++) await decoder.decodeFrame(blank)
+  for (let k = 0; k < 5; k++) {
+    const res = await decoder.decodeFrame(photo)
+    if (res.status === 'accepted') return res
+  }
+  return null
+}
 
 describe('boxes on the picture read', () => {
   const frame = { width: 400, height: 200 }
@@ -55,6 +134,34 @@ describe('boxes on the picture read', () => {
     expect(box).toMatchObject({ x: 100, w: 100, h: 15, frameWidth: 400, frameHeight: 200 })
     expect(centre(box)[1]).toBe(50)
     expect(boxOfCode(undefined, (x, y) => [x, y], frame, 'solved')).toBeUndefined()
+  })
+  it('keeps the four corners measured, and gives height only to a single line, across its tilt', () => {
+    const at = (x: number, y: number) => ({ x, y })
+    // The corners the reader gave for the real side tube, in a strip four times as wide.
+    const measured = { topLeft: at(862, 39), topRight: at(1321, 39), bottomRight: at(1321, 55), bottomLeft: at(859, 55) }
+    const box = boxOfCode(measured, (x, y) => [x / 4 - 100, y + 60], frame, 'solved')!
+    expect(box.quad).toEqual([[115.5, 99], [230.25, 99], [230.25, 115], [114.75, 115]])
+    expect(box).toMatchObject({ x: 114.75, y: 99, w: 115.5, h: 16 })
+
+    // The same corners in a strip leveled from 30 degrees: turned, not redrawn.
+    const [cos, sin] = [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)]
+    const turned = (x: number, y: number): [number, number] => [100 + x * cos - y * sin, 40 + x * sin + y * cos]
+    const thin = { topLeft: at(0, 0), topRight: at(100, 0), bottomRight: at(101, 3), bottomLeft: at(-1, 3) }
+    expect(boxOfCode(thin, turned, frame, 'solved')!.quad).toEqual([turned(0, 0), turned(100, 0), turned(101, 3), turned(-1, 3)])
+
+    // Lines measured less than two pixels apart are measured all the same.
+    for (const high of [0.5, 1]) {
+      const strip = { topLeft: at(0, 0), topRight: at(100, 0), bottomRight: at(100, high), bottomLeft: at(0, high) }
+      expect(boxOfCode(strip, turned, frame, 'solved')!.quad, `${high} px`).toEqual([turned(0, 0), turned(100, 0), turned(100, high), turned(0, high)])
+    }
+
+    // One line only, also with its ends askew along it: 15 high, across the tilt.
+    for (const slip of [0, 4]) {
+      const line = { topLeft: at(0, 0), topRight: at(100, 0), bottomRight: at(100 + slip, 0), bottomLeft: at(slip, 0) }
+      const quad = boxOfCode(line, turned, frame, 'solved')!.quad!
+      const want = [turned(slip / 2, -7.5), turned(100 + slip / 2, -7.5), turned(100 + slip / 2, 7.5), turned(slip / 2, 7.5)]
+      for (const [k, p] of quad.entries()) for (const c of [0, 1] as const) expect(p[c]).toBeCloseTo(want[k]![c], 6)
+    }
   })
 })
 
@@ -128,11 +235,31 @@ describe('SingleTubeDecoder (synthetic)', () => {
       }
       return out
     }
-    expect(await read('ooooo')).toEqual(['none', 'none', 'candidate', 'accepted', 'none'])
-    expect(await read('oooxxo')).toEqual(['none', 'none', 'candidate', 'none', 'none', 'accepted'])
-    // Three without it: it starts again.
-    expect(await read('oooxxxooo').then(s => s.slice(6))).toEqual(['none', 'none', 'candidate'])
+    expect(await read('oooo')).toEqual(['none', 'candidate', 'accepted', 'none'])
+    expect(await read('ooxxo')).toEqual(['none', 'candidate', 'none', 'none', 'accepted'])
+    // Three without it: it starts again (next upright turn is idx 5 = 1 mod 4).
+    expect(await read('ooxxxoo').then(s => s.slice(5))).toEqual(['candidate', 'accepted'])
   })
+})
+
+describe('tilted side barcodes (drawn here, read by the real reader)', () => {
+  it.each([
+    [1280, 720, 220],
+    [2560, 1920, 220],
+    [2560, 1920, 280],
+  ])('reads any tilt on a %ix%i picture, the code %i px long, and outlines it at that tilt', async (width, height, length) => {
+    const decode = await loadRealZxing()
+    for (const deg of [20, 45, 70, 135]) {
+      const photo = tiltedCode(width, height, length, deg)
+      const [peak] = estimateBarcodeOrientations(photo)
+      expect(Math.abs((((peak!.angle * 180) / Math.PI - deg + 270) % 180) - 90), `tilt found at ${deg} deg`).toBeLessThan(2)
+      const read = await readPhoto(decode, photo)
+      expect(read?.tubeId, `${deg} deg`).toBe('FS50849233')
+      expect(tiltError(read!.box!.quad!, deg), `outline at ${deg} deg`).toBeLessThan(4)
+      const [x, y] = centre(read!.box!)
+      expect(Math.hypot(x - width / 2, y - height / 2), `centre at ${deg} deg`).toBeLessThan(length * 0.1)
+    }
+  }, 30_000)
 })
 
 describe('LiveRackSession orientation & state machine (synthetic)', () => {
@@ -369,12 +496,6 @@ describe('ScanWorkerClient backpressure and epoch cancellation', () => {
 describe.skipIf(!HAS_WORK_FIXTURES)('Real-fixture regression (FK00274230 + FS50849233)', () => {
   const execFileAsync = promisify(execFile)
 
-  async function loadRealZxing(): Promise<DecodeFn> {
-    const wasmBytes = readFileSync(resolve(REPO_ROOT, 'server/vendor/zxing-wasm/reader/zxing_reader.wasm'))
-    await prepareZXingModule({ overrides: { wasmBinary: wasmBytes }, fireImmediately: true })
-    return async (image: ImageDataLike, options: DecodeOptions) => readBarcodes(image, options)
-  }
-
   async function loadPngGray(filename: string): Promise<GrayImage> {
     const { stdout } = await execFileAsync(
       'ffmpeg',
@@ -524,4 +645,52 @@ describe.skipIf(!HAS_WORK_FIXTURES)('Real-fixture regression (FK00274230 + FS508
         expect(accepted).toBeLessThanOrEqual(5)
       }
   }, 60_000)
+
+  it('decodes tilted side barcodes (45° and 135°) and returns a matching tilted quad', async () => {
+    const decode = await loadRealZxing()
+    const orig = await loadPngGray('tube_side_FS50849233.png')
+    for (const deg of [45, 135]) {
+      const tilted = rotateDeg(orig, deg)
+      const accepted = await readPhoto(decode, tilted)
+      expect(accepted?.tubeId, `${deg} deg`).toBe('FS50849233')
+      expect(accepted?.box?.quad).toHaveLength(4)
+      expect(tiltError(accepted!.box!.quad!, deg), `${deg} deg`).toBeLessThan(8)
+    }
+  }, 30_000)
+
+  it('reads a mirrored 45° picture in the five tries of a photo, whichever turn they start at', async () => {
+    const decode = await loadRealZxing()
+    const mirrored = flipGrayX(rotateDeg(await loadPngGray('tube_side_FS50849233.png'), 45))
+    for (const before of [0, 1, 2, 3]) expect((await readPhoto(decode, mirrored, before))?.tubeId, `after ${before} frames`).toBe('FS50849233')
+  }, 30_000)
+
+  it('does not stall on a soft 45° picture it cannot read', async () => {
+    const real = await loadRealZxing()
+    const sharp = rotateDeg(await loadPngGray('tube_side_FS50849233.png'), 45)
+    const soft: GrayImage = { ...sharp, data: sharp.data.slice() }
+    const { width, height } = sharp
+    for (let y = 1; y < height - 1; y++) {
+      for (let x = 1; x < width - 1; x++) {
+        let sum = 0
+        for (const dy of [-1, 0, 1]) for (const dx of [-1, 0, 1]) sum += sharp.data[(y + dy) * width + x + dx]!
+        soft.data[y * width + x] = sum / 9
+      }
+    }
+    let calls = 0
+    const decoder = new SingleTubeDecoder((image, options) => (calls++, real(image, options)))
+    const perFrame: number[] = []
+    const ms: number[] = []
+    for (let k = 0; k < 12; k++) {
+      calls = 0
+      const t0 = performance.now()
+      expect((await decoder.decodeFrame(soft)).status).toBe('none')
+      ms.push(performance.now() - t0)
+      perFrame.push(calls)
+    }
+    // Two for the bottom, the guide strip and at most three tilted ones; the other turns stay at the four they had.
+    expect(Math.max(...perFrame)).toBeLessThanOrEqual(6)
+    expect(perFrame.filter((_, k) => k % 2).every(n => n <= 4)).toBe(true)
+    // Calls are what is held; the time is a guard against a stall only, wide for a busy computer.
+    expect(ms.sort((a, b) => a - b)[6]!).toBeLessThan(250)
+  }, 30_000)
 })
