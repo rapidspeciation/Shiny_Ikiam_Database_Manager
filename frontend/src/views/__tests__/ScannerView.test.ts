@@ -458,3 +458,34 @@ it('finishing stops the camera’s reads; a revision nobody saw here is asked ab
   await nextTick()
   expect($('[data-item="0"]')!.textContent).toContain(T(5))
 })
+
+it('pasting an image via Ctrl+V or the Paste button decodes it locally; pasting plain text does not', async () => {
+  await mount('rack')
+  reader.reads = [seen({ A1: T(1), B1: T(2) })]
+  const img = new File([new Uint8Array([1, 2, 3])], 'clip.png', { type: 'image/png' })
+  const pasteEv = Object.assign(new Event('paste', { cancelable: true }), {
+    clipboardData: { items: [{ kind: 'file', type: 'image/png', getAsFile: () => img }], files: [img] },
+  })
+  window.dispatchEvent(pasteEv)
+  expect(pasteEv.defaultPrevented).toBe(true)
+  await vi.waitFor(() => expect(well('A1').title).toContain(T(1)))
+
+  // Plain text paste is ignored (does not preventDefault).
+  const textEv = Object.assign(new Event('paste', { cancelable: true }), {
+    clipboardData: { items: [{ kind: 'string', type: 'text/plain', getAsFile: () => null }], files: [] },
+  })
+  window.dispatchEvent(textEv)
+  expect(textEv.defaultPrevented).toBe(false)
+
+  // Clicking the Paste button reads from navigator.clipboard.read when available.
+  reader.reads = [seen({ A1: T(1), B1: T(2), C1: T(3) })]
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: {
+      writeText: vi.fn(async () => {}),
+      read: vi.fn(async () => [{ types: ['image/png'], getType: async () => new Blob([new Uint8Array([4, 5])], { type: 'image/png' }) }]),
+    },
+  })
+  await press('[data-paste-image]')
+  await vi.waitFor(() => expect(well('C1').title).toContain(T(3)))
+})

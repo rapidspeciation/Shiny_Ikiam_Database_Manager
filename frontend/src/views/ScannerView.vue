@@ -301,10 +301,30 @@ function onKey(event: KeyboardEvent) {
     else selected.value = null
   }
 }
+function onPaste(event: ClipboardEvent) {
+  if (!scan.value || finishing.value || reading.value) return
+  const data = event.clipboardData
+  if (!data) return
+  const images: File[] = []
+  for (const item of Array.from(data.items ?? [])) {
+    if (item.kind === 'file' && item.type.startsWith('image/')) {
+      const file = item.getAsFile()
+      if (file) images.push(file)
+    }
+  }
+  if (!images.length) {
+    for (const file of Array.from(data.files ?? [])) {
+      if (file.type.startsWith('image/')) images.push(file)
+    }
+  }
+  if (!images.length) return
+  event.preventDefault()
+  void photos(images)
+}
 const online = () => tubeLookup.retry()
 // Both hooks: kept alive, the tab is mounted once and shown many times (the same listener is added once).
-const listen = () => (window.addEventListener('keydown', onKey), window.addEventListener('online', online))
-const unlisten = () => (window.removeEventListener('keydown', onKey), window.removeEventListener('online', online))
+const listen = () => (window.addEventListener('keydown', onKey), window.addEventListener('paste', onPaste), window.addEventListener('online', online))
+const unlisten = () => (window.removeEventListener('keydown', onKey), window.removeEventListener('paste', onPaste), window.removeEventListener('online', online))
 onMounted(() => (listen(), session.refresh()))
 onActivated(listen)
 onDeactivated(unlisten)
@@ -350,7 +370,7 @@ onBeforeUnmount(() => {
             <button type="button" :class="{ 'is-on': capture === 'rack' }" :aria-pressed="capture === 'rack'" data-mode="rack" @click="capture = 'rack'">{{ $t('Rack completo') }}</button>
             <button type="button" :class="{ 'is-on': capture === 'single' }" :aria-pressed="capture === 'single'" data-mode="single" @click="capture = 'single'">{{ $t('Tubo a tubo') }}</button>
           </div>
-          <ScanCamera v-if="section" :scanner="scanner" :mode="mode" :prefix="prefix" @typed="typed" @files="photos" />
+          <ScanCamera v-if="section" :scanner="scanner" :mode="mode" :prefix="prefix" @typed="typed" @files="photos" @notice="said = { text: $event, bad: true }" />
           <p v-if="said" role="status" class="rounded-md px-3 py-2 text-sm font-medium" :class="said.bad ? 'bg-amber-100 text-amber-950' : 'bg-brand-soft font-mono text-brand-text'" data-said>{{ said.text }}</p>
           <SpecimenCard v-if="last && lastPlace && !selected && mode === 'single'" :id="last" :state="tubeLookup.states.get(last)" :here="lastPlace.here" />
           <div v-if="section?.kind === 'rack' && selected" class="hidden lg:block"><WellBar :section="section" :well="selected" :states="tubeLookup.states" :moving="moving" :target="target" :prefix="prefix" @run="run" @move="moving = $event; target = null" @swap="move(target)" @close="selected = null" /></div>

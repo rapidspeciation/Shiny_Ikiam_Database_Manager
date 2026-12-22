@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Camera, CameraOff, Flashlight, ImageUp, Loader2, Pause, Play, Plus, ScanLine, SwitchCamera, Volume2, VolumeX, ZoomIn } from 'lucide-vue-next'
+import { Camera, CameraOff, ClipboardPaste, Flashlight, ImageUp, Loader2, Pause, Play, Plus, ScanLine, SwitchCamera, Volume2, VolumeX, ZoomIn } from 'lucide-vue-next'
 import type { Scanner } from '../../composables/useScanner'
 import type { ScanMode } from '../../lib/scan/worker'
 import { isTubeId } from '../../lib/rack/wells'
@@ -13,7 +13,7 @@ import { t } from '../../lib/i18n'
  * box to type an ID, which also takes a USB reader's.
  */
 const props = defineProps<{ scanner: Scanner; mode: ScanMode; prefix: string }>()
-const emit = defineEmits<{ typed: [id: string]; files: [files: File[]] }>()
+const emit = defineEmits<{ typed: [id: string]; files: [files: File[]]; notice: [message: string] }>()
 const { video, stream, devices, problem, state, stopped, hint, overlay, frameSize, reading, decoderFailed, torch, zoomed, sound } = props.scanner
 
 const element = ref<HTMLVideoElement>()
@@ -128,6 +128,28 @@ function chosen(event: Event) {
   if (input.files?.length) emit('files', [...input.files])
   input.value = ''
 }
+async function pasteImage() {
+  if (reading.value) return
+  if (!navigator.clipboard?.read) {
+    emit('notice', t('Pulsa Ctrl+V para pegar una imagen'))
+    return
+  }
+  try {
+    const items = await navigator.clipboard.read()
+    const files: File[] = []
+    for (const item of items) {
+      const type = item.types.find(kind => kind.startsWith('image/'))
+      if (!type) continue
+      const blob = await item.getType(type)
+      const ext = type.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'png'
+      files.push(new File([blob], `clipboard-${files.length + 1}.${ext}`, { type }))
+    }
+    if (files.length) emit('files', files)
+    else emit('notice', t('No hay ninguna imagen en el portapapeles'))
+  } catch {
+    emit('notice', t('Pulsa Ctrl+V para pegar una imagen'))
+  }
+}
 </script>
 
 <template>
@@ -156,13 +178,17 @@ function chosen(event: Event) {
         <button type="button" class="btn min-h-11" :disabled="reading" @click="picker?.click()">
           <Loader2 v-if="reading" :size="18" class="animate-spin" /><ImageUp v-else :size="18" /> {{ $t('Subir foto') }}
         </button>
+        <button type="button" class="btn min-h-11" :disabled="reading" :title="$t('Pegar imagen (Ctrl+V)')" :aria-label="$t('Pegar imagen (Ctrl+V)')" data-paste-image @click="pasteImage">
+          <ClipboardPaste :size="18" /><span class="hidden sm:inline">{{ $t('Pegar') }}</span>
+        </button>
       </template>
       <template v-else>
         <button type="button" class="btn min-h-11 max-sm:px-2" data-camera-off @click="scanner.stopCamera()"><CameraOff :size="18" /> {{ $t('Apagar') }}</button>
         <button v-if="state === 'paused'" type="button" class="btn-primary min-h-11 max-sm:px-2" @click="scanner.startCamera()"><Play :size="18" /> {{ $t('Seguir') }}</button>
         <button v-else type="button" class="btn min-h-11 max-sm:px-2" :disabled="state !== 'live'" @click="scanner.pauseCamera()"><Pause :size="18" /> {{ $t('Pausar') }}</button>
         <button type="button" class="btn min-h-11 max-sm:px-2" :disabled="reading || state === 'starting'" :title="$t('Lee esta imagen con todos los métodos')" @click="scanner.sharpPhoto()"><ScanLine :size="18" /> {{ $t('Foto nítida') }}</button>
-        <button type="button" class="icon ml-auto" :aria-label="$t('Subir foto')" :title="$t('Subir foto')" :disabled="reading" @click="picker?.click()"><ImageUp :size="20" /></button>
+        <button type="button" class="icon ml-auto" :aria-label="$t('Pegar imagen (Ctrl+V)')" :title="$t('Pegar imagen (Ctrl+V)')" :disabled="reading" data-paste-image @click="pasteImage"><ClipboardPaste :size="20" /></button>
+        <button type="button" class="icon" :aria-label="$t('Subir foto')" :title="$t('Subir foto')" :disabled="reading" @click="picker?.click()"><ImageUp :size="20" /></button>
       </template>
       <input ref="picker" type="file" accept="image/*" multiple class="hidden" data-photos @change="chosen" />
     </div>

@@ -164,4 +164,8 @@ export default {
   'La cámara ve el código junto a {well}': 'The camera sees the code beside {well}',
   'Está bien así': 'It is right as it is',
   'Añade un rack o una lista': 'Add a rack or a list',
+  Pegar: 'Paste',
+  'Pegar imagen (Ctrl+V)': 'Paste image (Ctrl+V)',
+  'No hay ninguna imagen en el portapapeles': 'There is no image in the clipboard',
+  'Pulsa Ctrl+V para pegar una imagen': 'Press Ctrl+V to paste an image',
 }
