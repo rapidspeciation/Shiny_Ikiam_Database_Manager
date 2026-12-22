@@ -29,6 +29,9 @@ const UPSERT_RECORD = `INSERT INTO records(id,sheet,row_num,values_json,formulas
 const WRITE_ROWS = 1000;
 const error = (code, message, status = 400, details) => Object.assign(new Error(message), { code, status, details });
 
+/** A saved scan of the Escáner tab by its ID (also on the assistant's workers' own connection: server/scans.mjs). */
+export const readScan = (db, id) => db.prepare('SELECT * FROM scans WHERE id = ?').get(String(id ?? '')) ?? null;
+
 /**
  * A counter that grows with every row written to the local copy (records) or to its history (actions,
  * changes, and the names it shows, users), by whatever connection writes it (the app, a script): views
@@ -75,6 +78,8 @@ export class Store {
       CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS audit(id TEXT PRIMARY KEY, kind TEXT NOT NULL, detail_json TEXT NOT NULL, created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS inserted_rows(action_id TEXT NOT NULL, record_id TEXT NOT NULL, sheet TEXT NOT NULL, PRIMARY KEY(action_id, record_id));
+      CREATE TABLE IF NOT EXISTS scans(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, owner_name TEXT NOT NULL, name TEXT NOT NULL, rev INTEGER NOT NULL DEFAULT 1, doc_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS scans_owner ON scans(owner_id, updated_at);
     `);
     if (
       !this.db
@@ -1476,6 +1481,35 @@ export class Store {
       user,
       { source: 'ai_approved', outbox },
     );
+  }
+  /** A person's saved scans (Escáner), newest first. */
+  listScans(ownerId, limit = 50) {
+    return this.db.prepare('SELECT * FROM scans WHERE owner_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT ?').all(ownerId, limit);
+  }
+  getScan(id) {
+    return readScan(this.db, id);
+  }
+  /**
+   * Saves a scan: made at revision 1 when there is none with this ID (its owner from then on), else replaced only
+   * while `expectedRev` is its revision. Another revision: { conflict: true, server }, nothing written. A save sent
+   * again with what is already there (its answer was lost) gives the scan as it is.
+   */
+  saveScan({ id, owner_id, owner_name, name, expectedRev, doc_json }) {
+    const at = now();
+    const made = this.db
+      .prepare('INSERT INTO scans(id,owner_id,owner_name,name,rev,doc_json,created_at,updated_at) VALUES(?,?,?,?,1,?,?,?) ON CONFLICT(id) DO NOTHING RETURNING *')
+      .get(id, owner_id, owner_name, name, doc_json, at, at);
+    if (made) return made;
+    const saved = this.db
+      .prepare('UPDATE scans SET name = ?, doc_json = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND rev = ? RETURNING *')
+      .get(name, doc_json, at, id, Number.isInteger(expectedRev) ? expectedRev : 0);
+    if (saved) return saved;
+    const server = this.getScan(id);
+    return server.name === name && server.doc_json === doc_json ? server : { conflict: true, server };
+  }
+  /** Whether there was a scan to delete. */
+  deleteScan(id) {
+    return this.db.prepare('DELETE FROM scans WHERE id = ?').run(id).changes > 0;
   }
   getAttachment(id) {
     const r = this.db.prepare('SELECT * FROM attachments WHERE id=?').get(id);

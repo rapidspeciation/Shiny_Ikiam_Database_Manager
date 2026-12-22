@@ -322,6 +322,22 @@ function save(dir, owner, name, body) {
   return token;
 }
 
+/** A rack reading kept as `ownerId`'s, as rack_read_photos keeps its own (a scan's: server/scans.mjs): its token. */
+export function saveReading(config, ownerId, reading) {
+  const dir = reportsDir(config);
+  if (!dir) throw new Error('This app has no folder for rack readings (rackReportsDir).');
+  return save(dir, ownerId ?? null, 'reading.json', JSON.stringify(reading));
+}
+
+/** An .xlsx kept for `user` and served to them at /api/rack-reports: { file, token, download, markdown } or { error }. */
+export function saveReport(config, user, file, body) {
+  const dir = reportsDir(config);
+  if (!dir) return { error: 'This app has no folder for rack reports (rackReportsDir).' };
+  const token = save(dir, user?.id ?? null, file, body);
+  const url = `${String(config.publicUrl || '').replace(/\/+$/, '')}/api/rack-reports/${token}/${file}`;
+  return { file, token, download: url, markdown: `[${file}](${url})` };
+}
+
 /** A kept file for a signed-in user: { path, name } when theirs (or they are an admin), else null. */
 export function reportFile(dir, token, name, user) {
   if (!dir || !TOKEN.test(token ?? '') || !(FILE.test(name ?? '') || name === 'reading.json' || name === 'report.json')) return null;

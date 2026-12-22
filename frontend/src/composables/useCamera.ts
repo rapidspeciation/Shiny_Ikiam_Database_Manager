@@ -47,6 +47,8 @@ export function useCamera() {
       if (mine !== generation) return void s.getTracks().forEach(track => track.stop())
       const track = s.getVideoTracks()[0]
       await largest(track)
+      // Stopped, or another camera asked for, while the size was being set.
+      if (mine !== generation) return void s.getTracks().forEach(t => t.stop())
       track?.addEventListener('ended', () => {
         if (stream.value === s) ((stream.value = null), (problem.value = 'other'))
       })

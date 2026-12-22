@@ -122,6 +122,7 @@ import { createSexCheck } from './sex-check.mjs';
 import { galleryFiles } from './gallery-public.mjs';
 import { createSiteUpdates } from './site-updates.mjs';
 import { reportFile, reportsDir } from './rack-tools.mjs';
+import { scansRoute } from './scans.mjs';
 import {
   setup,
   login,
@@ -278,6 +279,8 @@ const mime = {
   // As a font, not a download: the proxy compresses it (Caddy's encode skips unknown types).
   '.ttf': 'font/ttf',
   '.woff2': 'font/woff2',
+  // The Escáner tab's barcode reader: compiled as it downloads only with this type.
+  '.wasm': 'application/wasm',
 };
 
 const LOOPBACK = /^(127\.\d{1,3}\.\d{1,3}\.\d{1,3}|localhost|::1|\[::1\])$/i;
@@ -1893,6 +1896,12 @@ export async function createApp(config = {}, options = {}) {
           'x-content-type-options': 'nosniff',
         });
         return res.end(readFileSync(file.path));
+      }
+      // The Escáner tab: saved scans, the workbook's tubes, a scan's .xlsx (server/scans.mjs).
+      if (path === '/api/scans' || path.startsWith('/api/scans/')) {
+        const answer = scansRoute({ store, config, method, path, body, user });
+        if (answer?.tagged) return sendTagged(res, answer.body);
+        if (answer) return json(res, answer.status, answer.body, answer.headers);
       }
       if (method === 'GET' && path === '/api/monitoring/tracks') return sendTagged(res, { tracks: listTracks(store, user) });
       // Monitoreo → Wikiloc: what the app holds, the corrections its points suggest, and the downloads (anyone signed in).

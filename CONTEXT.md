@@ -23,3 +23,15 @@ _Avoid_: Erasing history, reversing the physical event
 **Sample**:
 A separately tracked physical material derived from an individual or another sample. A sample can have its own preservation, location, and handling history.
 _Avoid_: Individual when referring to one tissue aliquot
+
+**Scan**:
+A person's account of which tubes were in hand, and where, at one moment, read from their codes or typed. It proposes nothing by itself: the workbook's record of a tube changes only through a reviewed proposal.
+_Avoid_: Photo, deposit
+
+**Rack section**:
+The part of a scan about one 8 × 12 rack: the tube in each well as seen from above, the wells said to be empty, and whether the rack's orientation is unknown, assumed or confirmed by the person.
+_Avoid_: Rack as a synonym for its scan, empty for a well nobody has settled
+
+**Tube list**:
+The part of a scan that holds loose tubes in the order they were read, each once. Its order is a fact; it gives no tube a well.
+_Avoid_: Rack section when no well is known

@@ -1,0 +1,230 @@
+/* The Escáner's rack (ScanGrid.vue): colours as RackSection.vue's, red kept for conflicts. */
+.scan-grid {
+  container-type: inline-size;
+}
+/* On a phone one row holds what is known of A1 and its buttons: the label takes what they leave, in two lines. */
+@media (max-width: 639px) {
+  .where {
+    flex-wrap: nowrap;
+  }
+  .chip {
+    min-width: 0;
+    flex: 1 1 0;
+    line-height: 1.15;
+  }
+}
+.plate {
+  display: grid;
+  grid-template-columns: 1rem repeat(var(--cols), minmax(0, 1fr));
+  gap: 2px;
+  touch-action: manipulation;
+}
+.plate.is-relative {
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  border: 2px dashed var(--color-amber-500);
+  border-radius: 0.5rem;
+  padding: 0.3rem;
+}
+.mark {
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+/* Two digits on a phone, four where they fit; the whole ID is in the well's bar. */
+.well {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  height: 1.95rem;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.3rem;
+  background: var(--surface);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+  transition: opacity 0.15s;
+}
+/* A short phone still shows rows A–H under the camera; «Ampliar» gives thumb-sized wells. */
+@media (max-width: 639px) and (max-height: 740px) {
+  .well {
+    height: 1.65rem;
+  }
+}
+.head {
+  display: none;
+}
+.is-large .well {
+  height: 3rem;
+  font-size: 15px;
+}
+.is-large .head {
+  display: inline;
+}
+@container (min-width: 600px) {
+  .plate {
+    grid-template-columns: 1.4rem repeat(var(--cols), minmax(0, 1fr));
+    gap: 3px;
+  }
+  .well {
+    height: 2.75rem;
+    font-size: 14px;
+  }
+  .head {
+    display: inline;
+  }
+  .mark {
+    font-size: 12px;
+  }
+}
+@media (hover: hover) {
+  .well:hover {
+    border-color: var(--brand-text);
+  }
+}
+.well.is-solved,
+.swatch.is-solved {
+  border-color: var(--color-emerald-600);
+  background: var(--color-emerald-100);
+}
+.well.is-norow,
+.well.is-elsewhere,
+.swatch.is-norow,
+.swatch.is-elsewhere {
+  border-color: var(--color-amber-500);
+  background: var(--color-amber-100);
+}
+/* No row: a mark in the corner too, so it is told from «otro sitio» without the colour. */
+.well.is-norow::after,
+.swatch.is-norow::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: var(--color-amber-700);
+}
+.well.is-elsewhere {
+  border-style: dashed;
+  border-width: 2px;
+}
+.swatch.is-elsewhere {
+  border-style: dashed;
+}
+.well.is-conflict,
+.swatch.is-conflict {
+  border: 2px solid var(--color-red-600);
+  background: var(--color-red-100);
+  color: var(--color-red-900);
+}
+.well.is-empty,
+.swatch.is-empty {
+  background: repeating-linear-gradient(135deg, var(--border-strong) 0 2px, var(--surface-sunken) 2px 7px);
+}
+.well.is-seen::before {
+  content: '';
+  width: 45%;
+  max-width: 1.1rem;
+  aspect-ratio: 1;
+  border: 2.5px solid var(--color-amber-500);
+  border-radius: 9999px;
+}
+.well.has-code {
+  border-top-right-radius: 0;
+  box-shadow: inset -4px 4px 0 -1px var(--fg-muted);
+}
+.well.is-next {
+  border: 3px solid var(--brand-text);
+  background: var(--brand-soft);
+}
+.well.is-selected {
+  z-index: 1;
+  outline: 3px solid var(--focus);
+  outline-offset: 0;
+}
+.well.is-dim {
+  opacity: 0.25;
+}
+.is-moving .well {
+  cursor: cell;
+}
+.well.is-flash {
+  animation: well-flash 0.45s ease-in-out 3;
+}
+@keyframes well-flash {
+  50% {
+    background: var(--color-amber-500);
+    transform: scale(1.12);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .well.is-flash {
+    animation: none;
+    outline: 3px solid var(--color-amber-500);
+  }
+}
+.segment {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid var(--border-control);
+  border-radius: 0.45rem;
+}
+.segment button {
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  background: var(--surface);
+  padding: 0 0.7rem;
+  font-size: 14px;
+  color: var(--fg-muted);
+}
+.segment button + button {
+  border-left: 1px solid var(--border-strong);
+}
+.segment button:hover:not(.is-on) {
+  background: var(--surface-sunken);
+}
+.segment button.is-on {
+  background: var(--brand);
+  color: var(--on-brand);
+}
+.pill {
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+  gap: 0.3rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 9999px;
+  background: var(--surface);
+  padding: 0 0.65rem;
+  font-size: 13px;
+  color: var(--fg-muted);
+}
+.pill strong {
+  color: var(--fg);
+}
+.pill:hover {
+  border-color: var(--border-control);
+  background: var(--surface-sunken);
+}
+.pill.is-on {
+  border-color: var(--brand-text);
+  background: var(--brand-soft);
+  box-shadow: 0 0 0 1px var(--brand-text);
+}
+.swatch {
+  position: relative;
+  width: 0.85rem;
+  height: 0.85rem;
+  border: 1px solid var(--border-control);
+  border-radius: 0.2rem;
+  background: var(--surface);
+}

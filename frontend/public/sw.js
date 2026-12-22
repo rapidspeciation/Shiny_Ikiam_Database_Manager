@@ -14,7 +14,7 @@ const INBOX = 'ithomiini-share'
 // for the field (iNaturalist's, /api/identify/ref-photo). Kept on sign-out and across app versions: nothing personal,
 // up to 700 MB to download.
 const OFFLINE_ID = 'ithomiini-prueba-offline'
-const READS = /\/api\/(auth\/session|bootstrap|table|specimens|ids|monitoring\/tracks|clutches\/(state|day))(\?|$)/
+const READS = /\/api\/(auth\/session|bootstrap|table|specimens|ids|monitoring\/tracks|clutches\/(state|day)|scans\/tubes)(\?|$)/
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(async cache => {

@@ -24,6 +24,7 @@ import photoCuration from './photo-curation'
 import photoFiles from './photo-files'
 import racks from './racks'
 import review from './review'
+import scanner from './scanner'
 import search from './search'
 import sequencing from './sequencing'
 import server from './server'
@@ -55,6 +56,7 @@ export const en: Record<string, string> = Object.assign(
   review,
   history,
   search,
+  scanner,
   sequencing,
   assistant,
   instructions,

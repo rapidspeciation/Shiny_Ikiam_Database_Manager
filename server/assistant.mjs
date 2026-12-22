@@ -44,11 +44,12 @@ import { PHOTO_TOOLS, brief as readingBrief, createPhotoLinksTool } from './phot
 import { photoFoldersOf } from './photo-links.mjs';
 import { IMAGES, RENAME_TOOLS, RENAME_TOOL_NAMES, createRenamePhotos } from './rename-photos.mjs';
 import { SITE_TOOLS, SITE_TOOL_NAMES, createSiteUpdates } from './site-updates.mjs';
-import { RACK_TOOLS, RACK_TOOL_NAMES, createRackTools } from './rack-tools.mjs';
+import { RACK_TOOLS, RACK_TOOL_NAMES, createRackTools, saveReading } from './rack-tools.mjs';
+import { NO_SCAN, SCAN_TOOLS, SCAN_TOOL_NAMES, findScan, isStale, putScanRacks, scanConflict, scanGet, scanRacks } from './scans.mjs';
 import { tokenFrom as driveToken } from './drive.mjs';
 import { DOC_TOOLS, DOC_TOOL_NAMES } from './doc-review.mjs';
 import { MEETING_DOC_TOOLS, MEETING_DOC_TOOL_NAMES, createMeetingDocs, googleBackend as meetingGoogle, simBackend as meetingSim } from './meeting-doc.mjs';
-import { RACK_FIELDS, RACK_ROW_FIELDS, changesProblems, newDeposit, rackInput, routeRowEdit, rowWell, turnWells, wellName } from './rack-deposit.mjs';
+import { RACK_FIELDS, RACK_ROW_FIELDS, changesProblems, depositIssues, newDeposit, rackInput, routeRowEdit, rowWell, scanIssue, turnWells, wellName } from './rack-deposit.mjs';
 import { MAPS_TOOLS, MAPS_TOOL_NAMES, createMapsTools } from './maps-tools.mjs';
 import { WEATHER_TOOLS, WEATHER_TOOL_NAMES, createWeatherTool } from './weather-tool.mjs';
 import { WA_SEARCH_TOOLS, WA_SEARCH_TOOL_NAMES, createWhatsAppSearch } from './wa-search.mjs';
@@ -494,6 +495,8 @@ const TOOLS = [
   ...SITE_TOOLS,
   // Read-only: tube racks read from photos of their bottoms, the LBI deposit sheet, tubes looked up (server/rack-tools.mjs).
   ...RACK_TOOLS,
+  // Scans saved in the Escáner tab: read, and their racks put into the chat's deposit (server/scans.mjs).
+  ...SCAN_TOOLS,
   // The weekly meeting's minutes document proposed with its agenda, made when a person applies it (server/meeting-doc.mjs).
   ...MEETING_DOC_TOOLS,
   // Comments on the instructions (#/instrucciones) and the changes proposed for them (server/doc-review.mjs).
@@ -693,6 +696,8 @@ const ALWAYS_LOADED = new Set([
   'show_photos',
   'tubes_lookup',
   'send_sheet_photos',
+  // A scan's ID pasted in the message (Escáner).
+  'scan_get',
 ]);
 
 /** Each tool's input schema by its name (server/tool-input.mjs checks the calls against it). */
@@ -2027,7 +2032,7 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
   const overlapsOfRow = r => overlapsWith([], [r.id], keysOf(r.id, `${r.revision}:${r.updated_at}`, r.changes_json), { inSheet: false });
 
   /** A drafted proposal saved for review: it shows at once in Cambios propuestos (and the chat). */
-  function saveProposal(changes, reason, context, issueIds = [], view = null, photos = [], page = null) {
+  function saveProposal(changes, reason, context, issueIds = [], view = null, photos = [], page = null, by = 'ai') {
     const id = randomUUID();
     const time = now();
     const chat = context.t3 ? chatOfCall(context) : null;
@@ -2043,7 +2048,7 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
       time,
       issueIds.length ? json(issueIds) : null,
       time,
-      'ai',
+      by,
       chat?.id ?? null,
       chat?.title ?? null,
       context.t3?.toolUseId ?? null,
@@ -3701,7 +3706,7 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
       const names = [...new Set(state.deposit.racks.flatMap(r => r.photos ?? []))];
       const shot = names.length ? photosOf(config.t3?.home, { photo: names.slice(0, 12) }, page.photos) : { photos: [] };
       if (!found) {
-        const saved = saveProposal(changes, state.reason, context, [], null, shot.photos, { deposit: state.deposit });
+        const saved = saveProposal(changes, state.reason, context, [], null, shot.photos, { deposit: state.deposit }, by);
         return { proposal: saved.id, chat: saved.chat, state, changes };
       }
       const saved = saveRevision(found, changes, by, state.reason, null, {
@@ -3712,6 +3717,56 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
       found = anyProposal(found.id);
       if (tries >= 5) return { error: 'The deposit changed meanwhile: try again.', status: 409 };
     }
+  }
+  /**
+   * The confirmed racks of a scan saved in the Escáner tab (server/scans.mjs) put into a rack deposit, as
+   * rack_read_photos puts one read from photos: into `args.proposal`, else the chat's pending deposit (the tool), else,
+   * for the person's button there (context.person: the proposal is theirs, not the assistant's), the pending deposit
+   * this scan already made, so pressing it again makes no second one: its racks are then as the scan has them now
+   * (putScanRacks). `args.expected_rev`: the revision the person looked at; with a later one saved, `stale` is that
+   * scan and nothing is made. Returns saveDeposit's answer with `issues` and `created`.
+   */
+  function createDepositFromScan(context, args = {}) {
+    if (!EDITORS.includes(context.user?.role)) return { error: 'Your role cannot propose edits', status: 403 };
+    const scan = findScan(store, args.scan);
+    if (!scan) return { error: NO_SCAN, status: 404 };
+    if (isStale(scan, args.expected_rev)) return { error: 'The scan changed on another device: read it again.', status: 409, stale: scan };
+    const { racks, issues, blocked } = scanRacks(scan);
+    if (blocked || !racks.length) {
+      const m = blocked ?? msg('Este escaneo no tiene ningún rack con la orientación confirmada');
+      return { error: m.text, errorMsg: m.msg, status: 409, issues };
+    }
+    let found = null;
+    if (args.proposal) {
+      found = depositOf(context, args.proposal);
+      if (!found) return { error: 'Not a rack deposit of this person.', status: 404 };
+    } else if (!context.person) found = depositOf(context);
+    else
+      found =
+        db
+          .prepare("SELECT * FROM ai_proposals WHERE owner_id = ? AND thread_id = ? AND status = 'pending' AND json_extract(page_json, '$.deposit') IS NOT NULL ORDER BY created_at DESC")
+          .all(owner(context.user), context.threadId)
+          .find(p => depositPage(p).deposit.racks?.some(r => r.scan?.id === scan.id)) ?? null;
+    if (found && found.status !== 'pending') return { error: 'La propuesta ya no está pendiente.', status: 409 };
+    // The deposit reads its readings as its owner's, who may be a teammate.
+    const entries = racks.map(r => r.entry(saveReading(config, found?.owner_id ?? owner(context.user), r.reading)));
+    let put = null;
+    const saved = saveDeposit(
+      context,
+      found,
+      d => {
+        put = putScanRacks(d.racks, scan, entries);
+        if (put.racks.length > 20) return { error: 'A deposit holds at most 20 racks: apply this one first.', status: 409 };
+        d.racks = put.racks;
+        return editDeposit(d, { responsable: args.responsable, ultracongelador: args.ultracongelador, batch: args.batch });
+      },
+      context.person ? 'person' : 'ai',
+    );
+    if (saved.error) return saved;
+    for (const r of racks.filter(x => put.again.includes(x.section)))
+      issues.push(scanIssue(r.section, msg('{rack} ya estaba en la propuesta: tiene ahora los tubos y los datos del escaneo, con los cambios hechos en la tabla', { rack: r.reading.rack_id ?? `Rack ${r.section + 1}` })));
+    for (const r of put.gone) issues.push(scanIssue(r.scan.section, msg('{rack} ya no está en el escaneo: se quitó de la propuesta', { rack: r.rack_id ?? `Rack ${r.scan.section + 1}` })));
+    return { ...saved, created: !found, issues: [...issues, ...depositIssues(saved.state.deposit, scan)], scan };
   }
   /**
    * The rows a deposit drafted again, with what was edited in the rows before (`old`, drafted from `wasShown`):
@@ -6473,6 +6528,12 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
       });
       return { ...out, deposit: depositAnswer(saved, context) };
     }
+    if (SCAN_TOOL_NAMES.has(name)) {
+      if (name === 'scan_get') return scanGet(store, args);
+      const saved = createDepositFromScan(context, args);
+      const issues = saved.issues?.map(i => i.message) ?? [];
+      return { ...(saved.error ? { error: saved.error } : depositAnswer(saved, context)), ...(issues.length ? { issues } : {}) };
+    }
     if (name === 'rack_deposit') {
       if (!EDITORS.includes(context.user.role)) return { error: 'Your role cannot propose edits' };
       const found = depositOf(context, args.proposal ?? null);
@@ -7137,6 +7198,17 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
     }
     // Monitoreo → Importar: a Wikiloc walk as a proposal (made again with the first CAM and tube while untouched).
     if (path === '/api/chat/proposals/from-walk' && method === 'POST') return walkProposal(body, user);
+    // Escáner → «Crear propuesta de depósito»: a saved scan's confirmed racks as the person's rack deposit.
+    if (path === '/api/chat/proposals/from-scan' && method === 'POST') {
+      if (!EDITORS.includes(user.role)) return bad(403, 'forbidden', 'Your role cannot propose edits.');
+      const context = { threadId: namedThread(user, 'Escáner'), user, person: true, proposals: [] };
+      const saved = createDepositFromScan(context, { ...body, proposal: body.proposalId });
+      if (saved.stale) return scanConflict(saved.stale);
+      if (saved.error)
+        return { status: saved.status ?? 400, body: { error: { code: 'not_proposed', message: saved.error, ...(saved.errorMsg ? { messageMsg: saved.errorMsg } : {}), details: { issues: saved.issues ?? [] } } } };
+      if (saved.created) insertMessage(context.threadId, 'assistant', `Depósito desde Escáner: ${saved.scan.id}`, [], [], context.proposals);
+      return { status: saved.created ? 201 : 200, body: { proposal_id: saved.proposal, ...proposalLink(saved.proposal, saved.chat), deposit: saved.state.deposit, issues: saved.issues } };
+    }
     // A collector new to the workbook, in Lists (Monitoreo → Importar).
     if (path === '/api/chat/proposals/new-collector' && method === 'POST') return collectorProposal(body, user);
     // Identificar's «En línea (servidor)»: one photo read by the AI Identifier, nothing kept (server/identify-photos.mjs).
