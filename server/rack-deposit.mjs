@@ -14,7 +14,8 @@ import { moduleMap } from './schema.mjs';
 import { msg } from './messages.mjs';
 
 export const FREEZER = 'LBI062';
-const TUBE = /^[A-Z]{2}\d{6,10}$/;
+/** A tube's ID, upper case (FS50849233). */
+export const TUBE = /^[A-Z]{2}\d{6,10}$/;
 const text = v => (v === null || v === undefined ? '' : String(v).trim());
 const upper = v => text(v).toUpperCase();
 const blank = v => ['', 'NA', 'N/A', 'NOT_COLLECTED', 'NOT_PROVIDED'].includes(upper(v));
@@ -70,6 +71,8 @@ export function placeReading(reading, codeBeside = null) {
   return { mapping, wells, disputed, seen };
 }
 
+/** The cell [column, row] of a reading a well has under mapping 'm1' (wellOf the other way round). */
+export const cellOf = well => [COLS - Number(well.slice(1)), ROW_LETTERS.indexOf(well[0])];
 /** The two wells the tube beside the code can be in these photos (one per mirror: A12 or H1 on FK00274230). */
 export const codeOptions = reading => (reading.code_corner ? ['m1', 'm2'].map(m => wellOf(m, ...reading.code_corner)) : []);
 /** The well beside which a reading's code sits under its own placing (A12 on FK00274230), or null. */
@@ -152,10 +155,11 @@ export const turnedWell = well => {
   const w = wellName(well);
   return w ? `${ROW_LETTERS[ROWS - 1 - ROW_LETTERS.indexOf(w[0])]}${COLS + 1 - Number(w.slice(1))}` : well;
 };
-/** The wells the person set in a rack's rows (set, moves), turned with the rack so they stay on their tubes. */
+/** The wells the person set in a rack's rows (set, moves) and those said empty, turned with the rack so they stay on their tubes. */
 export function turnWells(entry) {
   if (entry.set) entry.set = Object.fromEntries(Object.entries(entry.set).map(([w, t]) => [turnedWell(w), t]));
   if (entry.moves) entry.moves = entry.moves.map(m => ({ ...m, from: turnedWell(m.from), to: turnedWell(m.to) }));
+  if (Array.isArray(entry.empty)) entry.empty = entry.empty.map(turnedWell);
 }
 
 /**
@@ -223,11 +227,56 @@ export function routeRowEdit(deposit, at, field, value, wellsOf) {
 }
 
 /**
- * Tube IDs looked up in every tube column of the workbook (tubes_lookup): per ID the rows holding it (CAM,
- * species, sex, tissue, medium) and its place in the tube-locations sheet; `not_found`: IDs no row has.
+ * The tubes that rows [{ sheet, row_num, values_json }] of the workbook's copy hold, in any tube column: per ID
+ * `rows`, the samples (CAM, Insectary ID, species, sex, tissue, medium), and `locations`, every row it has in the
+ * tube-locations sheet, by row (two rows are two places: neither is dropped). `known(id)`: the IDs wanted.
  */
 const TUBE_FIELD = /^(?:[FM]_)?Tube_\d(?:_id)?(?:_LEGS)?$|^Tube_ID$|^Tube$/i;
 const SKIP_SHEETS = /tube_locations|manifest/i;
+const LOCATIONS = /tube_locations/i;
+function tubesIn(rows, known) {
+  const found = new Map();
+  const at = id => found.get(id) ?? found.set(id, { rows: [], locations: [] }).get(id);
+  for (const row of rows) {
+    const v = JSON.parse(row.values_json);
+    if (LOCATIONS.test(row.sheet)) {
+      const id = upper(v.Tube_ID);
+      if (known(id)) at(id).locations.push({ rack: text(v.Rack_ID) || null, well: text(v.Tube_location) || null, sheet: row.sheet, row: row.row_num });
+      continue;
+    }
+    if (SKIP_SHEETS.test(row.sheet)) continue;
+    for (const [field, value] of Object.entries(v)) {
+      if (!TUBE_FIELD.test(field)) continue;
+      const id = upper(value);
+      if (!known(id)) continue;
+      const stem = field.replace(/_id(_LEGS)?$/i, '').replace(/^Tube_ID$/i, 'Tube');
+      const n = /Tube_(\d)/i.exec(field)?.[1];
+      const tissue = /_LEGS$/i.test(field) ? 'LEGS' : text(v[`${stem}_tissue`]) || null;
+      const medium = [n && v[`T${n}_Preservation_medium`], v.Preservation_medium].find(x => !blank(x));
+      const insectary = [v.Insectary_ID, v.Insectary_id].find(x => !blank(x));
+      at(id).rows.push({
+        sheet: row.sheet,
+        row: row.row_num,
+        field,
+        cam_id: text(v.CAM_ID) || null,
+        insectary_id: insectary ? text(insectary) : null,
+        species: text(v.SPECIES ?? v.Species) || null,
+        subspecies: text(v.Subspecies_Form) || null,
+        sex: blank(v.Sex) ? null : text(v.Sex),
+        tissue,
+        medium: medium ? text(medium) : null,
+        sample_type: [medium && text(medium), tissue].filter(Boolean).join(' · ') || null,
+      });
+    }
+  }
+  for (const f of found.values()) f.locations.sort((a, b) => a.row - b.row);
+  return found;
+}
+
+/**
+ * Tube IDs looked up in every tube column of the workbook (tubes_lookup): per ID the rows holding it and its
+ * places in the tube-locations sheet (tubesIn); `location`: the first of them; `not_found`: IDs no row has.
+ */
 export function lookupTubes(store, list) {
   const ids = [...new Set(list.map(upper).filter(Boolean))].slice(0, 2000);
   const rows = ids.length
@@ -238,37 +287,13 @@ export function lookupTubes(store, list) {
         )
         .all(JSON.stringify(ids))
     : [];
-  const found = new Map(ids.map(id => [id, { rows: [], location: null }]));
-  for (const row of rows) {
-    const v = JSON.parse(row.values_json);
-    if (/tube_locations/i.test(row.sheet)) {
-      const id = upper(v.Tube_ID);
-      if (found.has(id)) found.get(id).location = { rack: text(v.Rack_ID) || null, well: text(v.Tube_location) || null, sheet: row.sheet };
-      continue;
-    }
-    if (SKIP_SHEETS.test(row.sheet)) continue;
-    for (const [field, value] of Object.entries(v)) {
-      const id = upper(value);
-      if (!TUBE_FIELD.test(field) || !found.has(id)) continue;
-      const stem = field.replace(/_id(_LEGS)?$/i, '').replace(/^Tube_ID$/i, 'Tube');
-      const n = /Tube_(\d)/i.exec(field)?.[1];
-      const tissue = /_LEGS$/i.test(field) ? 'LEGS' : text(v[`${stem}_tissue`]) || null;
-      const medium = [n && v[`T${n}_Preservation_medium`], v.Preservation_medium].find(x => !blank(x));
-      found.get(id).rows.push({
-        sheet: row.sheet,
-        row: row.row_num,
-        field,
-        cam_id: text(v.CAM_ID) || null,
-        species: text(v.SPECIES ?? v.Species) || null,
-        subspecies: text(v.Subspecies_Form) || null,
-        sex: text(v.Sex) || null,
-        tissue,
-        medium: medium ? text(medium) : null,
-        sample_type: [medium && text(medium), tissue].filter(Boolean).join(' · ') || null,
-      });
-    }
-  }
-  const tubes = [...found].map(([id, f]) => ({ tube_id: id, rows: f.rows, ...(f.location ? { location: f.location } : {}) }));
+  const asked = new Set(ids);
+  const found = tubesIn(rows, id => asked.has(id));
+  const tubes = ids.map(id => {
+    const { rows, locations } = found.get(id) ?? { rows: [], locations: [] };
+    const [first] = locations;
+    return { tube_id: id, rows, locations, ...(first ? { location: { rack: first.rack, well: first.well, sheet: first.sheet } } : {}) };
+  });
   return {
     asked: ids.length,
     found: tubes.filter(t => t.rows.length).length,
@@ -277,8 +302,20 @@ export function lookupTubes(store, list) {
   };
 }
 
-/** What a rack entry keeps as given (the rest depositState works out again each time). */
-export const RACK_INPUT = ['reading', 'photos', 'rack_id', 'code_beside', 'confirmed', 'estanteria', 'fila_de_rack', 'caja', 'fill', 'empty', 'set', 'moves'];
+/** Every tube of the workbook: Map ID → { rows, locations } as tubesIn has them (what is not a tube's ID, NA…, left out). */
+export function everyTube(store) {
+  const sheets = [...moduleMap].filter(([id, m]) => LOCATIONS.test(id) || (!SKIP_SHEETS.test(id) && m.fields.some(f => TUBE_FIELD.test(f.key)))).map(([id]) => id);
+  const rows = store.db
+    .prepare('SELECT sheet, row_num, values_json FROM records WHERE missing = 0 AND sheet IN (SELECT value FROM json_each(?))')
+    .iterate(JSON.stringify(sheets));
+  return tubesIn(rows, id => TUBE.test(id));
+}
+
+/**
+ * What a rack entry keeps as given (the rest depositState works out again each time). `scan`: { id, section }, the
+ * Escáner scan a rack came from (server/scans.mjs) instead of photos.
+ */
+export const RACK_INPUT = ['reading', 'photos', 'rack_id', 'code_beside', 'confirmed', 'estanteria', 'fila_de_rack', 'caja', 'fill', 'empty', 'set', 'moves', 'scan'];
 export const rackInput = entry => Object.fromEntries(RACK_INPUT.filter(k => entry?.[k] !== undefined).map(k => [k, entry[k]]));
 
 /** A new deposit for the person signed in: the freezer LBI062 and their name as responsable (said, to confirm). */
@@ -360,6 +397,8 @@ export function depositState(store, deposit, readingOf) {
   const leftOut = new Set((Array.isArray(deposit.left_out) ? deposit.left_out : []).map(upper));
   const changes = [];
   const newRows = [];
+  // Where a rack's wells were read, for its rows' notes: the person's scan (Escáner), else the photos.
+  const scanned = r => (r.scan?.id ? `Escáner ${r.scan.id}` : null);
   const out = racks.map(r => {
     const { _wells, _empty, ...entry } = r;
     const wells = {};
@@ -382,7 +421,7 @@ export function depositState(store, deposit, readingOf) {
           const values = {};
           if (old.rack !== r.rack_id) values.Rack_ID = r.rack_id;
           if (old.well !== well) values.Tube_location = well;
-          changes.push({ recordId: old.id, values, note: `Antes: ${old.rack || '—'} ${old.well || '—'}; las fotos del rack: ${r.rack_id} ${well}` });
+          changes.push({ recordId: old.id, values, note: `Antes: ${old.rack || '—'} ${old.well || '—'}; ${scanned(r) ?? 'las fotos del rack'}: ${r.rack_id} ${well}` });
         }
       } else {
         cell = { t: tube, s: 'new' };
@@ -395,7 +434,7 @@ export function depositState(store, deposit, readingOf) {
             const value = column && text(of(deposit, r));
             if (value) values[column] = value;
           }
-          newRows.push({ sheet, values, note: `Rack ${r.rack_id}, ${well}: leído de las fotos` });
+          newRows.push({ sheet, values, note: `Rack ${r.rack_id}, ${well}: ${scanned(r) ? `escaneado (${scanned(r)})` : 'leído de las fotos'}` });
         }
       }
       if (need.has(tube)) cell.n = 1;
@@ -462,6 +501,25 @@ export const changesProblems = deposit => {
   if (!deposit.racks?.length) problems.push('No rack in this deposit yet: read its photos (rack_read_photos).');
   return problems;
 };
+
+const FIELD_NAMES = { estanteria: msg('Estantería'), fila_de_rack: msg('Fila de rack'), caja: msg('Nro. Caja') };
+/** Something to settle in a section (from 0) of an Escáner scan, in the person's words. */
+export const scanIssue = (section, m) => ({ section, message: m.text, messageMsg: m.msg });
+/** What the racks a deposit (depositState's) has from a scan (server/scans.mjs) still need. */
+export function depositIssues(deposit, scan) {
+  return deposit.racks
+    .filter(r => r.scan?.id === scan.id)
+    .flatMap(r => {
+      const rack = r.rack_id ?? `Rack ${r.scan.section + 1}`;
+      const add = (list, m) => (list?.length ? [scanIssue(r.scan.section, m)] : []);
+      return [
+        ...(r.problems ?? []).map(p => ({ section: r.scan.section, message: `${rack}: ${p}` })),
+        ...add(r.missing, msg('{rack}: sin tubo ni marcados como vacíos: {wells}', { rack, wells: r.missing })),
+        ...add(r.unset, msg('{rack}: falta {fields}', { rack, fields: r.unset?.map(f => FIELD_NAMES[f]) })),
+        ...add(r.need_rows, msg('{rack}: tubos sin fila en el libro: {tubes}', { rack, tubes: r.need_rows })),
+      ];
+    });
+}
 
 /** A rack's wells as the deposit sheet writes them (Map well → tube). */
 export const sheetWells = rack => new Map(Object.entries(rack.wells ?? {}).filter(([, c]) => c.t).map(([w, c]) => [w, c.t]));

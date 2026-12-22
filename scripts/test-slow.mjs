@@ -28,6 +28,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 /** What the slow tests depend on: a change to any of these runs them (folders: every file in them). */
 export const INPUTS = [
   'server/rack-reader.mjs',
+  'frontend/src/lib/rack',
   'server/vendor/zxing-wasm',
   'server/rack-tools.mjs', // its default photo reader (createRackTools' readPhoto)
   'tests/fixtures/rack-bottom-fk00274230.jpg',

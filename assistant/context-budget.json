@@ -137,6 +137,10 @@
       "bytes": 561,
       "reason": "always loaded since the retro of 16 Nov 2026 (see the total)"
     },
+    "mcp:scan_get": {
+      "bytes": 610,
+      "reason": "Add scan_get tool to always-loaded assistant tools for Escáner"
+    },
     "mcp:send_sheet_photos": {
       "bytes": 922,
       "reason": "always loaded since the retro of 16 Nov 2026 (see the total)"
@@ -162,12 +166,12 @@
       "reason": "baseline after R15 (6-7 Nov 2026)"
     },
     "mcp always-loaded (total)": {
-      "bytes": 23898,
-      "reason": "Retro 16 Nov 2026: row_history, show_photos, tubes_lookup and send_sheet_photos load with the chat (anthropic/alwaysLoad): 57 failed calls in the retro's week were made before their schema was loaded, with guessed keys; the always-loaded tools had none"
+      "bytes": 24508,
+      "reason": "Add scan_get tool to always-loaded assistant tools for Escáner"
     },
     "mcp deferred names": {
-      "bytes": 1244,
-      "reason": "Add deferred read-only find_walk MCP tool for indexed multi-profile Wikiloc lookups (+19 B deferred tool name; monitoring skill trimmed -37 B, net -18 B)"
+      "bytes": 1268,
+      "reason": "Add scan_get tool to always-loaded assistant tools for Escáner"
     },
     "mcp server instructions": {
       "bytes": 0,

@@ -19,6 +19,8 @@ export const tabs = [
   { path: '/monitoreo', name: 'monitoring', label: 'Monitoreo', component: () => import('./views/MonitoringView.vue') },
   { path: '/muertes', name: 'deaths', label: 'Muertes', component: () => import('./views/DeathsView.vue') },
   { path: '/tubos', name: 'tubes', label: 'Tubos', component: () => import('./views/TubesView.vue') },
+  // Tubes read by the camera on the device itself: whole racks from below, or one by one; sent to Cambios propuestos or a chat.
+  { path: '/escaner', name: 'scanner', label: 'Escáner', component: () => import('./views/ScannerView.vue') },
   { path: '/emergidos', name: 'emerged', label: 'Emergidos', component: () => import('./views/EmergedView.vue') },
   { path: '/clutches', name: 'clutches', label: 'Clutches', component: () => import('./views/ClutchesView.vue') },
   { path: '/censo', name: 'census', label: 'Censo', component: () => import('./views/CensusView.vue') },

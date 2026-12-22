@@ -33,7 +33,7 @@ const precompress = {
   },
   async closeBundle() {
     const worker = join(outDir, 'sw.js')
-    const assets = (await readdir(join(outDir, 'assets'))).filter(f => /\.(js|css)$/.test(f)).map(f => './assets/' + f)
+    const assets = (await readdir(join(outDir, 'assets'))).filter(f => /\.(js|css|wasm)$/.test(f)).map(f => './assets/' + f)
     const html = await readFile(join(outDir, 'index.html'), 'utf8')
     const core = [...html.matchAll(/(?:src|href)="(\.\/assets\/[^"]+\.(?:js|css))"/g)].map(m => m[1])
     if (!core.some(file => file.endsWith('.js'))) throw new Error('Missing offline entry script')
@@ -94,6 +94,16 @@ export default defineConfig(({ command, mode }) => {
   const confirmarEnabled = env.VITE_CONFIRM_VISUAL_CARDS === '1'
   return {
   base: command === 'serve' ? '/ithomiini/' : './',
+  resolve: {
+    alias: [
+      { find: '@zxing-wasm/reader', replacement: resolve(import.meta.dirname, '../server/vendor/zxing-wasm/es/reader/index.js') },
+      // Asked for as …/wasm?url: a string only matches the whole import.
+      { find: /^@zxing-wasm\/wasm(?=\?|$)/, replacement: resolve(import.meta.dirname, '../server/vendor/zxing-wasm/reader/zxing_reader.wasm') },
+    ],
+  },
+  worker: {
+    format: 'es',
+  },
   plugins: [vue(), tailwindcss(), version, confirmarAssetsGate(confirmarEnabled), precompress, offlineRuntime],
   define: { __BUILD_ID__: JSON.stringify(command === 'serve' ? 'dev' : buildId) },
   build: {
@@ -104,6 +114,7 @@ export default defineConfig(({ command, mode }) => {
   },
   server: {
     port: 5173,
+    fs: { allow: [resolve(import.meta.dirname, '..')] },
     proxy: { '/ithomiini/api': { target: process.env.API_TARGET || 'http://127.0.0.1:8794', changeOrigin: false } },
   },
   // Tests check the Spanish texts (the keys); i18n.test.ts switches language itself.
