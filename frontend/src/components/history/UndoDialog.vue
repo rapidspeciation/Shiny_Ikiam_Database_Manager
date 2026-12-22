@@ -64,7 +64,7 @@ const empty = (value: UndoPreviewItem['before']) => value === null || value === 
           <ul class="mt-1 space-y-0.5">
             <li v-for="c in review.preview.conflicts" :key="c.recordId + c.field">
               <strong>{{ c.label || c.recordId }}</strong>
-          <SpecimenLine :id="c.recordId" :label="c.label" /> · {{ c.field }}:
+          <SpecimenLine :id="c.recordId" :label="c.label" :sheet="c.sheet" /> · {{ c.field }}:
               {{ CONFLICT[c.reason || ''] ? $t(CONFLICT[c.reason || '']) : c.reason }}
               {{ $t('(ahora {value})', { value: c.before && typeof c.before === 'object' ? $t('fórmula {formula}', { formula: c.before.formula }) : displayValue(c.before, fieldOf(c.sheet, c.field)) || $t('vacío') }) }}
             </li>
@@ -82,7 +82,7 @@ const empty = (value: UndoPreviewItem['before']) => value === null || value === 
           <li v-for="c in review.preview.changes" :key="c.recordId + c.field" class="py-1 sm:flex sm:items-start sm:gap-2">
             <span class="block shrink-0 sm:w-56">
               <strong>{{ c.label || c.recordId }}</strong>
-          <SpecimenLine :id="c.recordId" :label="c.label" />
+          <SpecimenLine :id="c.recordId" :label="c.label" :sheet="c.sheet" />
               <span class="ml-1.5 font-mono text-xs text-stone-600">{{ c.field }}</span>
             </span>
             <span class="flex min-w-0 flex-wrap items-center gap-1">

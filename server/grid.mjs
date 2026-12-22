@@ -695,20 +695,20 @@ export function specimenIndex(store) {
   const clean = v => blank(v) || v === 'NOT_COLLECTED' ? '' : String(v).trim();
   const byCam = new Map();
   const result = [];
-  function add(id, label, v, linked) {
+  function add(id, label, v, linked, kind) {
     const species = clean(v.SPECIES) || clean(linked?.SPECIES);
     const sub = clean(v.Subspecies_Form) || (clean(linked?.SPECIES) === species ? clean(linked?.Subspecies_Form) : '');
     const name = !sub || species.endsWith(' ' + sub) ? species : sub.startsWith(species + ' ') ? sub : [species, sub].filter(Boolean).join(' ');
-    if (name) result.push([id, clean(label), name, clean(v.Sex) || clean(linked?.Sex)]);
+    if (name) result.push([id, clean(label), name, clean(v.Sex) || clean(linked?.Sex), kind]);
   }
   for (const { id, values: v } of collection) {
     const cam = clean(v.CAM_ID).toUpperCase();
     if (cam) byCam.set(cam, byCam.has(cam) ? null : v);
-    add(id, cam, v);
+    add(id, cam, v, undefined, 'cam');
   }
   for (const { id, values: v } of insectary) {
     const cam = (clean(v.CAM_ID_CollData) || clean(v.CAM_ID)).toUpperCase();
-    add(id, v.Insectary_ID, v, byCam.get(cam));
+    add(id, v.Insectary_ID, v, byCam.get(cam), 'ins');
   }
   return result;
 }

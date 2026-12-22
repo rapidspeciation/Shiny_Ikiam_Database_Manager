@@ -9,7 +9,7 @@
 import { moduleMap, parseDateText } from './schema.mjs';
 import { msg, tpl } from './messages.mjs';
 import { listOptions, listProblemMsg } from './verify.mjs';
-import { queryTrailIndex, queueLink, trailUrl } from './monitoring.mjs';
+import { latestTrailsForProfiles, queryTrailIndex, queueLink, queueProfileJobs, resolveRefreshProfiles, trailUrl } from './monitoring.mjs';
 import { RESULT_BUDGET, fitList } from './tool-budget.mjs';
 
 const MODULE = 'Collection_data';
@@ -106,6 +106,93 @@ export function findWalk(store, args = {}) {
       : { returned: kept, truncated: false };
   const fitted = fitList(result, 'walks', RESULT_BUDGET - 500, more);
   return { ...fitted.out, ...more(fitted.kept) };
+}
+
+/**
+ * Triggers a live incremental Wikiloc profile check via the Camoufox worker, waits up to
+ * `walkWaitMs` (default 90 s) for the job(s) to finish, and then runs `findWalk` on the
+ * freshly updated index. Surfaces the newest trails on the refreshed profile(s) when date
+ * filters return no dated hits (e.g. a new walk titled without a year).
+ */
+export async function refreshAndFindWalk(store, args = {}, user, config = {}) {
+  const input = args && typeof args === 'object' ? args : {};
+  const isAll = !Array.isArray(input.profile_id) && String(input.profile_id ?? '').trim().toLowerCase() === 'all';
+  const queryArgs = isAll ? { ...input, profile_id: undefined } : input;
+
+  // Validate filter parameters before queueing any Wikiloc browser job.
+  const preCheck = findWalk(store, queryArgs);
+  if (preCheck.error) return preCheck;
+
+  const resolved = resolveRefreshProfiles(store, { profileId: input.profile_id, user });
+  if (resolved.error) return { error: resolved.error };
+
+  const profileIds = resolved.profiles.map(p => p.wikiloc_user);
+  const jobs = queueProfileJobs(store, profileIds, user);
+  const jobIds = jobs.map(j => j.id);
+  const online = workerOnline(store);
+
+  const readJobs = () => {
+    const placeholders = jobIds.map(() => '?').join(',');
+    const rows = store.db
+      .prepare(`SELECT id, target, status, message, not_before, updated_at FROM wikiloc_jobs WHERE id IN (${placeholders})`)
+      .all(...jobIds);
+    const byId = new Map(rows.map(r => [r.id, r]));
+    return jobs.map(j => byId.get(j.id) ?? j);
+  };
+  const settled = row => row.status === 'done' || row.status === 'failed' || (row.status === 'queued' && !!row.not_before);
+
+  let states = readJobs();
+  if (online) {
+    const waitMs = config.walkWaitMs ?? 90_000;
+    const pollMs = config.walkPollMs ?? 3_000;
+    const deadline = Date.now() + waitMs;
+    while (!states.every(settled) && workerOnline(store) && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, Math.min(pollMs, Math.max(deadline - Date.now(), 0))));
+      states = readJobs();
+    }
+  }
+
+  const finalOnline = workerOnline(store);
+  const allDone = states.every(s => s.status === 'done');
+  const anyFailed = states.some(s => s.status === 'failed');
+  const anyCloudflare = states.some(s => /cloudflare|challenge/i.test(String(s.message ?? '')));
+  const refreshStatus = allDone
+    ? 'done'
+    : !finalOnline && states.some(s => s.status === 'queued' || s.status === 'running')
+      ? 'worker_offline'
+      : anyFailed
+        ? 'failed'
+        : 'pending';
+
+  const result = findWalk(store, queryArgs);
+  const nameByUser = new Map(resolved.profiles.map(p => [p.wikiloc_user, p.name ?? null]));
+  const refresh = {
+    status: refreshStatus,
+    workerOnline: finalOnline,
+    profiles: states.map(s => ({
+      profile_id: s.target,
+      name: nameByUser.get(s.target) ?? null,
+      status: s.status,
+      message: s.message ?? null,
+    })),
+  };
+
+  let next = result.next;
+  if (refreshStatus === 'pending') {
+    next = 'Wikiloc profile check is still running in the background; call find_walk again in ~30–60 s (with refresh:true to wait, or without refresh to check the index).';
+  } else if (refreshStatus === 'worker_offline') {
+    next = 'The Wikiloc importer is offline; the profile check stays queued. Ask the person for the trail link or GPX file in Monitoreo → Importar.';
+  } else if (refreshStatus === 'failed' && anyCloudflare) {
+    next = "Wikiloc's Cloudflare check blocked the importer. Ask the person for the trail link (queue_walk) or GPX file in Monitoreo → Importar.";
+  }
+
+  const latest = result.walks?.length ? undefined : latestTrailsForProfiles(store, profileIds, 5);
+  return {
+    ...result,
+    refresh,
+    ...(latest?.length ? { latest_on_refreshed_profiles: latest } : {}),
+    ...(next ? { next } : {}),
+  };
 }
 
 /**

@@ -177,7 +177,7 @@ function change(field: Field, text: string) {
       <header v-if="inline" class="flex items-center gap-2 border-b border-stone-200 py-1 pr-1 pl-3">
         <h2 class="min-w-0 flex-1 truncate">
           <span class="font-semibold">{{ title }}</span>
-          <SpecimenLine :id="rowId" :label="title" />
+          <SpecimenLine :id="rowId" :label="title" :sheet="module" />
           <span class="ml-2 text-xs text-fg-muted tabular-nums">
             {{ row ? $t('fila {row}', { row: row.row }) : $t('se creará al guardar') }}
             <template v-if="order && at >= 0"> · {{ $t('{at} de {n}', { at: count(at + 1), n: count(order.length) }) }}</template>
@@ -198,7 +198,7 @@ function change(field: Field, text: string) {
       <header v-else class="flex items-center gap-2 border-b border-stone-200 px-4 py-3">
         <div class="min-w-0 flex-1">
           <h2 class="truncate text-lg font-semibold">{{ title }}</h2>
-          <SpecimenLine :id="rowId" :label="title" />
+          <SpecimenLine :id="rowId" :label="title" :sheet="module" />
           <p class="text-xs text-stone-500">
             {{ module }}{{ row ? ` · ${$t('fila {row}', { row: row.row })}` : ` · ${$t('se creará al guardar')}` }}
           </p>

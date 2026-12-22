@@ -29,6 +29,7 @@ const config = JSON.parse(
 const app = (config.app || DEFAULT_APP).replace(/\/?$/, '/');
 const client = appClient(app, () => signIn(app, config.username, config.password));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const IDLE_MS = 5_000;
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
 async function sendWalk(page, url, jobId, collector) {
@@ -51,7 +52,13 @@ async function run(job) {
   try {
     if (job.kind === 'trail') return via(await sendWalk(browser.page, job.target, job.id));
     const pattern = new RegExp(job.profile?.pattern || 'monitoreo', 'i');
-    const { name, trails } = await readProfile(browser.page, job.target);
+    // Stop once pagination reaches a page whose trails are all already in the profile's index.
+    const indexed = Array.isArray(job.indexedIds) && job.indexedIds.length ? job.indexedIds : null;
+    const { name, trails } = await readProfile(
+      browser.page,
+      job.target,
+      indexed ? { knownIds: indexed, stopWhenKnown: true } : {},
+    );
     const known = new Set(job.knownIds || []);
     const fresh = trails.filter(t => pattern.test(t.title) && !known.has(t.wikilocId));
     const done = [];
@@ -80,7 +87,7 @@ for (;;) {
   try {
     ({ job } = await client.request('monitoring/wikiloc/jobs/claim', { method: 'POST', body: {} }));
     if (!job) {
-      await sleep(30_000);
+      await sleep(IDLE_MS);
       continue;
     }
     log(`job ${job.kind} ${job.target}`);

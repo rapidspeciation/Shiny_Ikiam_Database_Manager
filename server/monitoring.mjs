@@ -1336,6 +1336,56 @@ export function queueSync(store, user) {
   return { jobs: profiles.map(p => addJob(store, 'profile', p.wikiloc_user, user)) };
 }
 
+/**
+ * Resolves which followed Wikiloc profile(s) an on-demand refresh should check:
+ * - explicit `profileId` ("all", a single numeric ID/URL, or an array of IDs), or
+ * - omitted: the signed-in person's matching profile(s) (by folded collector/profile name),
+ *   falling back to all followed profiles if none match.
+ */
+export function resolveRefreshProfiles(store, { profileId = null, user = null } = {}) {
+  const all = store.db.prepare('SELECT * FROM wikiloc_profiles ORDER BY created_at').all();
+  if (!all.length) return { error: 'No Wikiloc profiles are configured to follow.' };
+  const byUser = new Map(all.map(p => [p.wikiloc_user, p]));
+
+  if (profileId !== undefined && profileId !== null && String(profileId).trim() !== '') {
+    if (!Array.isArray(profileId) && String(profileId).trim().toLowerCase() === 'all') {
+      return { profiles: all };
+    }
+    const rawList = Array.isArray(profileId) ? profileId : [profileId];
+    const picked = [];
+    const seen = new Set();
+    for (const item of rawList) {
+      const raw = String(item ?? '').trim();
+      const extracted = /user\.do\?id=(\d{3,12})/.exec(raw)?.[1] ?? (/^\d{3,12}$/.test(raw) ? raw : null);
+      if (!extracted) return { error: 'profile_id must be a numeric Wikiloc user ID (e.g. 11910200 or 13756119) or "all"' };
+      const found = byUser.get(extracted);
+      if (!found) return { error: `Wikiloc profile ${extracted} is not in the followed profiles list` };
+      if (!seen.has(extracted)) {
+        seen.add(extracted);
+        picked.push(found);
+      }
+    }
+    return { profiles: picked };
+  }
+
+  const userTokens = foldSearchText([user?.name, user?.username].filter(Boolean).join(' '))
+    .split(' ')
+    .filter(tok => tok.length >= 3);
+  if (userTokens.length) {
+    const matched = all.filter(p => {
+      const hay = foldSearchText([p.name, p.collector].filter(Boolean).join(' '));
+      return hay && userTokens.some(tok => hay.includes(tok));
+    });
+    if (matched.length) return { profiles: matched, matchedByUser: true };
+  }
+  return { profiles: all, matchedByUser: false };
+}
+
+/** Queues incremental profile check jobs for the given followed Wikiloc user IDs. */
+export function queueProfileJobs(store, profileIds, user) {
+  return profileIds.map(id => addJob(store, 'profile', String(id), user));
+}
+
 export function listJobs(store) {
   const jobs = store.db.prepare('SELECT * FROM wikiloc_jobs ORDER BY created_at DESC LIMIT 30').all().map(jobRow);
   return { jobs, workerSeen: store.getSetting('wikilocWorkerSeen') };
@@ -1371,6 +1421,11 @@ export function claimJob(store) {
           .filter(Boolean),
       ]),
     ];
+    // Already-indexed trails for this profile: lets the worker stop pagination once it reaches known pages.
+    out.indexedIds = store.db
+      .prepare('SELECT wikiloc_id FROM wikiloc_trail_index WHERE profile_id=?')
+      .all(job.target)
+      .map(r => r.wikiloc_id);
   }
   return { job: out };
 }
@@ -1806,4 +1861,25 @@ export function queryTrailIndex(
     profiles,
     truncated: total > walks.length,
   };
+}
+
+/** Newest indexed trails on the given profile(s), regardless of whether a date was parsed from their titles. */
+export function latestTrailsForProfiles(store, profileIds, limit = 5) {
+  const ids = [...new Set((Array.isArray(profileIds) ? profileIds : []).map(String).filter(Boolean))];
+  if (!ids.length) return [];
+  const placeholders = ids.map(() => '?').join(',');
+  return store.db
+    .prepare(
+      `SELECT t.wikiloc_id, t.profile_id, t.trail_url, t.title, t.place,
+              t.recorded_date, t.recorded_month, t.uploaded_date, t.distance_km, t.walk_id,
+              p.name AS profile_name, p.collector AS collector, w.status AS walk_status
+       FROM wikiloc_trail_index t
+       LEFT JOIN wikiloc_profiles p ON p.wikiloc_user = t.profile_id
+       LEFT JOIN wikiloc_walks w ON w.wikiloc_id = t.wikiloc_id
+       WHERE t.profile_id IN (${placeholders})
+       ORDER BY t.wikiloc_id_num DESC
+       LIMIT ?`,
+    )
+    .all(...ids, Math.max(1, Math.min(Number(limit) || 5, 20)))
+    .map(formatIndexedWalk);
 }

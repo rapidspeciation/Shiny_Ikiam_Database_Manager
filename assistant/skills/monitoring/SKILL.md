@@ -14,9 +14,9 @@ round every month since 02/2023, 4 days (5 in 05/2026 and 10/2026), usually
 every other day, starting anywhere from the 3rd to the 22nd. There is no fixed
 window in the month.
 
-## Finding a past walk
+## Finding a walk
 
-Use `find_walk({ date_from, date_to, month, place, profile_id, limit })` to search indexed Wikiloc walks across all configured profiles (for example Franz's `13756119` «Franz Chandi 1» and `11910200` «Franz Chandi») directly in SQLite — read-only and instant, without browsing. If a date range matches a walk whose title had no day, `month_candidates` lists month-only trails in that month; when `undated > 0`, some indexed trails have no parsed date/month yet and need a `place` query or `queue_walk`. Only pass a returned `trail_url` to `queue_walk` → `get_walk` when full waypoints or photos are needed.
+Use `find_walk({ date_from, date_to, month, place, profile_id, limit, refresh })` to search indexed Wikiloc walks across all configured profiles (for example Franz's `13756119` «Franz Chandi 1» and `11910200` «Franz Chandi»). Without `refresh`, it queries SQLite instantly. When a walk from today or recent days is missing from the index (for example `last_checked` is from the previous night), call `find_walk` with `refresh: true` (checks the person's own followed profiles by default, or pass `profile_id` / `"all"`) so the server's Wikiloc importer checks Wikiloc live (~15–60 s) and updates the index — never fetch `wikiloc.com` directly (Cloudflare returns 403). If a date filter returns 0 hits after refresh, check `latest_on_refreshed_profiles` in the response for newly uploaded trails whose title had no year. If `month_candidates` or `undated > 0` appear on an older search, narrow with `place`. Only ask the person for the trail link or GPX if `refresh: true` still doesn't find it. Pass a returned `trail_url` (or `walk_id` if already imported) to `queue_walk` → `get_walk` when full waypoints or photos are needed.
 
 ## A Wikiloc walk
 

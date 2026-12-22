@@ -251,7 +251,7 @@ async function copyLink() {
         <div v-for="row in rows" :key="row.recordId" class="mt-2 overflow-hidden rounded border border-stone-200">
           <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 bg-stone-50 px-2 py-1 text-xs text-stone-600">
             <strong class="text-sm text-stone-900">{{ row.label }}</strong>
-          <SpecimenLine :id="row.recordId" :label="row.label" />
+          <SpecimenLine :id="row.recordId" :label="row.label" :sheet="row.sheet" />
             <span>{{ $t('{sheet} fila {row}', { sheet: row.sheet, row: row.row }) }}</span>
             <span v-if="row.isNew" class="rounded bg-emerald-100 px-1.5 text-emerald-800">{{ $t('fila nueva') }}</span>
             <!-- The sheet around this row as it was just before this save, in the Buscador. -->

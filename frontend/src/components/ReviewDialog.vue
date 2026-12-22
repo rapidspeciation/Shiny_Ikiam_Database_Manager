@@ -65,7 +65,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <div v-for="edit in edits" :key="edit.id" class="mb-3">
           <h3 class="text-sm font-semibold">
             {{ edit.label || $t('(sin ID)') }}
-          <SpecimenLine :id="edit.id" :label="edit.label" />
+          <SpecimenLine :id="edit.id" :label="edit.label" :sheet="edit.module" />
             <span class="font-normal text-stone-500"
               >· {{ $t('{sheet} fila {row}', { sheet: edit.module, row: edit.row }) }}</span
             >

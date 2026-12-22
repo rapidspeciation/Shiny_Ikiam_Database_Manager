@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import SpecimenLine from '../SpecimenLine.vue'
+import { proposalSpecimen } from '../../lib/specimens'
+import { rowKey, type ProposalChange } from '../../lib/proposals'
 import { computed, ref } from 'vue'
 import { ChevronRight, CircleHelp, Columns3, SquarePen, Table2 } from 'lucide-vue-next'
 import { readingValue } from '../../lib/cells'
 import { tx } from '../../lib/i18n'
 import { sharedFold, sharedNote, stackRows, type StackField, type StackRow } from '../../lib/proposalStack'
-import type { ProposalChange } from '../../lib/proposals'
 import type { CellValue } from '../../lib/types'
 
 /**
@@ -17,6 +17,7 @@ import type { CellValue } from '../../lib/types'
  * folds them. Dates read in the interface language (the table shows them as the sheet does).
  */
 const props = defineProps<{
+  sheet?: string
   rows: ProposalChange[]
   /** Every column of the table, in its order (the folded ones too). */
   fields: string[]
@@ -28,6 +29,11 @@ const props = defineProps<{
 const emit = defineEmits<{ cell: [key: string, field: string] }>()
 
 const items = computed(() => stackRows(props.rows, props.fields, props.newRowFormulas ?? [], props.template ?? []))
+const rowByKey = computed(() => new Map(props.rows.map(c => [rowKey(c), c])))
+const identityOf = (r: StackRow) => {
+  const c = rowByKey.value.get(r.key)
+  return proposalSpecimen(props.sheet ?? c?.sheet ?? '', c)
+}
 /** A note every row shares is said once, above them. */
 const common = computed(() => sharedNote(items.value))
 /** The template's cells every row folds alike: counted once, above the rows (else each row counts its own). */
@@ -76,7 +82,7 @@ const tagOf = (f: StackField) => TAG[f.state] || (f.inferred ? 'deducida' : '')
     >
       <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <strong class="text-base leading-tight" :class="{ 'stack-dead': r.dead }">{{ r.label || '—' }}</strong>
-          <SpecimenLine :id="r.key" :label="r.label" />
+          <span v-if="identityOf(r)" class="block basis-full text-sm font-normal whitespace-normal text-fg [overflow-wrap:anywhere]">{{ identityOf(r) }}</span>
         <span v-if="r.refused" class="stack-chip is-refused">{{ $t('no se escribe') }}</span>
         <span v-else-if="r.create" class="stack-chip is-new">{{ $t('fila nueva') }}</span>
         <span v-if="r.dead" class="stack-chip is-dead">{{ $t('muerta en la hoja') }}</span>

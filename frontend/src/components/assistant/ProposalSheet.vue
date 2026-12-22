@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { specimen } from '../../lib/specimens'
+import { proposalSpecimen } from '../../lib/specimens'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { TabulatorFull as Tabulator } from 'tabulator-tables'
 import type { CellComponent, ColumnDefinition, RowComponent } from 'tabulator-tables'
@@ -369,7 +369,7 @@ function labelFormatter(cell: CellComponent) {
   const chip = change ? repeatChip(change) : null
   const box = document.createElement('span')
   box.append(row.__label)
-  const identity = specimen(change?.recordId, row.__label)
+  const identity = proposalSpecimen(props.sheet, change)
   if (identity) {
     const line = document.createElement('span')
     line.className = 'block text-xs font-normal whitespace-normal [overflow-wrap:anywhere]'
@@ -1655,7 +1655,7 @@ watch(
   ],
   sync,
 )
-watch(() => props.changes.map(c => specimen(c.recordId, c.label)), () => {
+watch(() => props.changes.map(c => proposalSpecimen(props.sheet, c)), () => {
   if (built) table?.getRows('visible').forEach(row => row.reformat())
 })
 </script>

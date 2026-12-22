@@ -706,3 +706,104 @@ test('readTrail keeps upload-day date fallback for import while leaving recorded
     s.close();
   }
 });
+
+test('find_walk with refresh:true checks the user profiles live, passes indexedIds for incremental crawl, and surfaces undated new trails', async () => {
+  const s = makeStore();
+  try {
+    addProfile(s, { url: '13756119', name: 'Franz Chandi 1', collector: 'FCH - Franz Chandi' }, editor);
+    addProfile(s, { url: '11910200', name: 'Franz Chandi', collector: 'FCH - Franz Chandi' }, editor);
+    addProfile(s, { url: '11910166', name: 'Alex Paul Arias Cruz', collector: 'AA - Alex Arias' }, editor);
+    upsertTrailIndex(s, [
+      {
+        wikilocId: '301057662',
+        profileId: '11910200',
+        url: 'https://es.wikiloc.com/rutas-senderismo/monitoreo-ithomidos-fch-14-dic-2026-301057662',
+        title: 'Monitoreo ithomidos sendero Ikiam FCH 14 dic 2026',
+        recordedDate: '2026-12-14',
+      },
+    ]);
+
+    const assistant = createAssistant({ store: s, config: { walkWaitMs: 2000, walkPollMs: 20 } });
+    const viewerCall = signIn(s, assistant, viewer).call;
+    const franzCall = signIn(s, assistant, { username: 'franz', name: 'Franz Chandi', role: 'editor' }).call;
+
+    // Viewers cannot trigger live Wikiloc profile checks.
+    assert.match((await viewerCall('find_walk', { date_from: '2026-12-20', refresh: true })).error, /cannot refresh/i);
+
+    // Offline worker returns immediately with worker_offline status while leaving jobs queued.
+    const offline = await franzCall('find_walk', { date_from: '2026-12-20', date_to: '2026-12-22', refresh: true });
+    assert.equal(offline.refresh.status, 'worker_offline');
+    assert.deepEqual(offline.refresh.profiles.map(p => p.profile_id).sort(), ['11910200', '13756119']);
+
+    // Worker comes online and processes both of Franz's queued profile jobs (Alex's profile was not queued).
+    const job1 = claimJob(s).job;
+    const job2 = claimJob(s).job;
+    assert.equal(claimJob(s).job, null, 'only Franz profiles were queued');
+    const byTarget = new Map([
+      [job1.target, job1],
+      [job2.target, job2],
+    ]);
+    assert.deepEqual(byTarget.get('11910200').indexedIds, ['301057662']);
+    assert.deepEqual(byTarget.get('13756119').indexedIds, []);
+
+    finishJob(s, byTarget.get('13756119').id, { status: 'done', message: 'Sin rutas nuevas', trails: [] });
+    finishJob(s, byTarget.get('11910200').id, {
+      status: 'done',
+      message: '1 ruta nueva',
+      trails: [
+        {
+          url: 'https://es.wikiloc.com/rutas-senderismo/monitoreo-ithomidos-fch-21-dic-2026-302000001',
+          title: 'Monitoreo ithomidos sendero Ikiam FCH 21 dic 2026',
+          wikilocId: '302000001',
+        },
+      ],
+    });
+
+    // Next live refresh waits for worker to finish and returns newly discovered dated walk.
+    const waiter = franzCall('find_walk', { date_from: '2026-12-20', date_to: '2026-12-22', refresh: true });
+    await new Promise(r => setTimeout(r, 30));
+    let j;
+    while ((j = claimJob(s).job)) {
+      finishJob(s, j.id, {
+        status: 'done',
+        message: 'Sin rutas nuevas',
+        trails:
+          j.target === '11910200'
+            ? [
+                {
+                  url: 'https://es.wikiloc.com/rutas-senderismo/monitoreo-ithomidos-fch-21-dic-2026-302000001',
+                  title: 'Monitoreo ithomidos sendero Ikiam FCH 21 dic 2026',
+                  wikilocId: '302000001',
+                },
+              ]
+            : [],
+      });
+    }
+    const live = await waiter;
+    assert.equal(live.refresh.status, 'done');
+    assert.equal(live.total, 1);
+    assert.equal(live.walks[0].wikiloc_id, '302000001');
+
+    // When a date filter returns 0 hits after refresh (e.g. title without year), latest_on_refreshed_profiles surfaces it.
+    const undatedWaiter = franzCall('find_walk', { date_from: '2026-12-25', date_to: '2026-12-25', profile_id: '11910200', refresh: true });
+    await new Promise(r => setTimeout(r, 30));
+    const uJob = claimJob(s).job;
+    finishJob(s, uJob.id, {
+      status: 'done',
+      message: 'Sin rutas nuevas',
+      trails: [
+        {
+          url: 'https://es.wikiloc.com/rutas-senderismo/monitoreo-ithomidos-fch-25-dic-303000001',
+          title: 'Monitoreo ithomidos sendero Ikiam FCH 25 dic',
+          wikilocId: '303000001',
+        },
+      ],
+    });
+    const undatedRes = await undatedWaiter;
+    assert.equal(undatedRes.total, 0);
+    assert.equal(undatedRes.refresh.status, 'done');
+    assert.equal(undatedRes.latest_on_refreshed_profiles[0].wikiloc_id, '303000001');
+  } finally {
+    s.close();
+  }
+});

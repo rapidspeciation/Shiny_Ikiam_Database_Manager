@@ -988,6 +988,7 @@ const statusText = computed(
       <template v-if="stacked">
         <p v-if="groups.length > 1 && !g.near" class="px-2 pt-2 text-xs font-medium text-stone-700">{{ g.sheet }}</p>
         <ProposalStack
+          :sheet="g.sheet"
           :rows="g.rows"
           :fields="g.every"
           :template="g.template"

@@ -128,7 +128,7 @@ async function toggleHistory() {
         {{ STRENGTH_WORD[i.strength] ? $t(STRENGTH_WORD[i.strength]) : `lectura ${i.strength}` }}
       </span>
       <strong class="text-sm font-semibold">{{ i.cam || i.label }}</strong>
-          <SpecimenLine :id="i.recordId" :label="i.cam || i.label" />
+          <SpecimenLine :id="i.recordId" :label="i.cam || i.label" :sheet="i.sheet" />
       <button
         v-if="i.row && !i.resolved"
         class="hit-target text-brand-700 hover:underline"

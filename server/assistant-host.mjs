@@ -20,6 +20,7 @@ export const MAIN_TOOLS = new Set([
   'apply_proposal',
   'undo_edits',
   'preview_undo',
+  'find_walk',
   'queue_walk',
   'sync_documents',
   'query',
