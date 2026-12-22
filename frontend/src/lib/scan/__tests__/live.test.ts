@@ -6,9 +6,11 @@ import { prepareZXingModule, readBarcodes } from '@zxing-wasm/reader'
 import { describe, expect, it } from 'vitest'
 import { wellOf } from '../../rack/wells.ts'
 import type { GrayImage } from '../../rack/squares.ts'
+import { boxOfCode, frameBoxes } from '../frameBoxes.ts'
 import { LiveRackSession } from '../live.ts'
+import type { FrameBox, LiveRackSnapshot } from '../live.ts'
 import type { DecodeFn, DecodedBarcode, DecodeOptions, ImageDataLike } from '../sample.ts'
-import { rotateGray90 } from '../sample.ts'
+import { flipGrayX, rotateGray90 } from '../sample.ts'
 import { SingleTubeDecoder } from '../single.ts'
 import { ScanWorkerClient } from '../workerClient.ts'
 import type { WorkerLike } from '../workerClient.ts'
@@ -18,6 +20,43 @@ const REPO_ROOT = resolve(import.meta.dirname, '../../../../..')
 const WORK_FIXTURES = resolve(REPO_ROOT, '.work/tube-scanner-20261222/fixtures')
 const SAVED_READING_PATH = resolve(REPO_ROOT, 'tests/fixtures/rack-reading-fk00274230.json')
 const HAS_WORK_FIXTURES = existsSync(resolve(WORK_FIXTURES, 'rack_bottom_1.png'))
+
+const inside = (b: FrameBox, frame: { width: number; height: number }) =>
+  b.w > 0 && b.h > 0 && b.x >= 0 && b.y >= 0 && b.x + b.w <= frame.width && b.y + b.h <= frame.height
+const centre = (b: FrameBox) => [b.x + b.w / 2, b.y + b.h / 2] as const
+
+describe('boxes on the picture read', () => {
+  const frame = { width: 400, height: 200 }
+  it('a tube read, one hidden by glare, one known from before, one with no square and the rack code: one box each', () => {
+    const [read, glare, known, code] = [
+      { x: 100, y: 100, size: 20, text: 'FS50849233' },
+      { x: 150, y: 100, size: 20, text: null },
+      { x: 200, y: 100, size: 20 },
+      { x: 50, y: 100, size: 20, text: null },
+    ]
+    const found = [{ x: 250, y: 100, size: 20, text: 'FS50849241' }]
+    const rack = { x: 51, y: 100, size: 20, text: 'FK00274230' }
+    const o = { frame, squares: [read, glare, known, code], found, known: new Map([[known, 'FS50849240']]), rack }
+    const out = frameBoxes({ ...o, mirrored: false })
+    expect(out.map(b => [b.status, b.id])).toEqual([['solved', 'FS50849233'], ['unread', undefined], ['solved', 'FS50849240'], ['solved', 'FS50849241'], ['rack', 'FK00274230']])
+    // The one known from before was not read in this picture, and its box says so.
+    expect(out.map(b => !!b.cached)).toEqual([false, false, true, false, false])
+    // Read here somewhere else, a tube has its own box, whatever was known before.
+    const moved = frameBoxes({ ...o, found: [{ ...found[0]!, text: 'FS50849240' }], mirrored: false }).filter(b => b.id === 'FS50849240')
+    expect(moved.map(b => !!b.cached)).toEqual([true, false])
+    expect(out[0]).toMatchObject({ x: 90, y: 90, w: 20, h: 20 })
+    // Read turned round: the boxes are where they are on the picture itself.
+    expect(frameBoxes({ ...o, mirrored: true })[0]).toMatchObject({ x: 289, y: 90, w: 20, h: 20 })
+  })
+  it('a square at the edge is cut there, and a line of a side barcode has some height', () => {
+    expect(frameBoxes({ frame, squares: [{ x: 5, y: 195, size: 20 }], mirrored: false })[0]).toMatchObject({ x: 0, y: 185, w: 15, h: 15 })
+    const at = (x: number, y: number) => ({ x, y })
+    const box = boxOfCode({ topLeft: at(100, 50), topRight: at(200, 50), bottomLeft: at(100, 50), bottomRight: at(200, 50) }, (x, y) => [x, y], frame, 'solved', 'FS50849233')!
+    expect(box).toMatchObject({ x: 100, w: 100, h: 15, frameWidth: 400, frameHeight: 200 })
+    expect(centre(box)[1]).toBe(50)
+    expect(boxOfCode(undefined, (x, y) => [x, y], frame, 'solved')).toBeUndefined()
+  })
+})
 
 describe('SingleTubeDecoder (synthetic)', () => {
   const blankFrame: GrayImage = { width: 200, height: 120, data: new Uint8Array(200 * 120) }
@@ -144,6 +183,7 @@ describe('LiveRackSession orientation & state machine (synthetic)', () => {
     const img: GrayImage = { width, height, data }
     let decodeCalls = 0
     let emitRackCode = false
+    const decoded = new Set<string>()
 
     const decode: DecodeFn = async (crop: ImageDataLike, _opts: DecodeOptions) => {
       decodeCalls++
@@ -180,7 +220,9 @@ describe('LiveRackSession orientation & state machine (synthetic)', () => {
         const k = code - 1
         const r = Math.floor(k / 12)
         const c = k % 12
-        return [{ text: `FS${50849233 + (11 - c) * 8 + r}`, isValid: true }]
+        const id = `FS${50849233 + (11 - c) * 8 + r}`
+        decoded.add(id)
+        return [{ text: id, isValid: true }]
       }
       return []
     }
@@ -194,6 +236,10 @@ describe('LiveRackSession orientation & state machine (synthetic)', () => {
     expect(Object.keys(snap1.wells)).toHaveLength(0)
     expect(snap1.solvedCount).toBeGreaterThanOrEqual(90)
 
+    expect([snap1.frameWidth, snap1.frameHeight]).toEqual([width, height])
+    expect(snap1.frameBoxes.filter(b => b.status === 'solved').length).toBeGreaterThanOrEqual(90)
+    expect(snap1.frameBoxes.some(b => b.cached)).toBe(false)
+
     // Frame 2 with rack code -> assumed A12, codeOptions ['A12', 'H1']
     emitRackCode = true
     const snap2 = await session.ingestFrame(img)
@@ -206,10 +252,21 @@ describe('LiveRackSession orientation & state machine (synthetic)', () => {
 
     // Frame 3: corroborated wells are skipped, so decode calls drop drastically!
     const callsBefore = decodeCalls
+    decoded.clear()
     const snap3 = await session.ingestFrame(img)
     const callsFrame3 = decodeCalls - callsBefore
     expect(snap3.framesAligned).toBe(3)
     expect(callsFrame3).toBeLessThan(40)
+    // The wells skipped are not said to be unread: their tubes are known.
+    expect(snap3.frameBoxes.filter(b => b.status === 'unread')).toHaveLength(0)
+    // Nor to be read in this picture: only those the reader did read in it are.
+    const [cached, fresh] = [true, false].map(was => snap3.frameBoxes.filter(b => b.status === 'solved' && !!b.cached === was).map(b => b.id!))
+    expect(fresh!.sort()).toEqual([...decoded].sort())
+    expect(cached!.length).toBeGreaterThan(50)
+    expect(cached!.some(id => decoded.has(id))).toBe(false)
+    const a1 = snap3.frameBoxes.find(b => b.id === 'FS50849233')!
+    expect(Math.abs(centre(a1)[0] - (ox + 11 * pitch))).toBeLessThan(4)
+    expect(Math.abs(centre(a1)[1] - oy)).toBeLessThan(4)
 
     // Confirm & setCornerTube validation
     const confirmed = session.confirmOrientation()
@@ -238,6 +295,7 @@ describe('LiveRackSession orientation & state machine (synthetic)', () => {
     expect(empty.solvedCount).toBe(0)
     expect(empty.placement).toBe('relative')
     expect(empty.rackId).toBeNull()
+    expect(empty.frameBoxes).toEqual([])
   })
 })
 
@@ -337,8 +395,10 @@ describe.skipIf(!HAS_WORK_FIXTURES)('Real-fixture regression (FK00274230 + FS508
     const session = new LiveRackSession(decode)
     const files = ['rack_bottom_1.png', 'rack_bottom_2.png', 'rack_bottom_3_partial.png', 'rack_bottom_4.png']
     let snap = session.snapshot()
+    const shots: LiveRackSnapshot[] = []
     for (const f of files) {
       snap = await session.ingestFrame(await loadPngGray(f))
+      shots.push(snap)
     }
     if (snap.solvedCount < 96) {
       snap = await session.deepPass(await loadPngGray('rack_bottom_1.png'))
@@ -352,6 +412,28 @@ describe.skipIf(!HAS_WORK_FIXTURES)('Real-fixture regression (FK00274230 + FS508
     expect(Object.keys(snap.wells)).toHaveLength(96)
     expect(snap.conflicts).toHaveLength(0)
     expect(snap.duplicateIds).toHaveLength(0)
+
+    // Each picture has its own boxes, all inside it: the tubes read, once each, and the rack's code where it is seen.
+    const ids = new Set(Object.values(snap.wells))
+    for (const shot of shots) {
+      const size = { width: shot.frameWidth, height: shot.frameHeight }
+      expect(size).toEqual({ width: 1280, height: 720 })
+      expect(shot.frameBoxes.every(b => inside(b, size))).toBe(true)
+      const read = shot.frameBoxes.filter(b => b.status === 'solved').map(b => b.id!)
+      expect(read.length).toBeGreaterThan(30)
+      expect(new Set(read).size).toBe(read.length)
+      expect(read.every(id => ids.has(id))).toBe(true)
+      // What the reader takes for a square on the table behind is not a tube still to read: a box for each well at most.
+      expect(shot.frameBoxes.filter(b => b.status !== 'rack').length).toBeLessThanOrEqual(96)
+    }
+    const codes = shots.flatMap(s => s.frameBoxes.filter(b => b.status === 'rack'))
+    expect(codes.length).toBeGreaterThan(0)
+    expect(codes.every(b => b.id === 'FK00274230')).toBe(true)
+    // The code is beside A12, further from A1: also on the picture.
+    const shot = shots.find(s => s.frameBoxes.some(b => b.status === 'rack') && [snap.wells.A1, snap.wells.A12].every(id => s.frameBoxes.some(b => b.id === id)))!
+    const [code, a1, a12] = ['FK00274230', snap.wells.A1, snap.wells.A12].map(id => centre(shot.frameBoxes.find(b => b.id === id)!))
+    const far = (p: readonly [number, number], q: readonly [number, number]) => Math.hypot(p[0] - q[0], p[1] - q[1])
+    expect(far(code, a12)).toBeLessThan(far(a1, a12) / 6)
 
     // Cross-check every single one of the 94 saved wells in tests/fixtures/rack-reading-fk00274230.json
     const saved = JSON.parse(readFileSync(SAVED_READING_PATH, 'utf8')).reading
@@ -386,6 +468,13 @@ describe.skipIf(!HAS_WORK_FIXTURES)('Real-fixture regression (FK00274230 + FS508
     expect(bottomRes.status).toBe('accepted')
     expect(bottomRes.tubeId).toBe('FS50849233')
     expect(bottomRes.source).toBe('bottom')
+    expect(bottomRes.box).toMatchObject({ status: 'solved', id: 'FS50849233', frameWidth: 1280, frameHeight: 720 })
+    expect(inside(bottomRes.box!, bottomImg)).toBe(true)
+    // The same code, on the picture turned round: its box is turned with it.
+    const [x, y] = centre(bottomRes.box!)
+    const turned = centre((await new SingleTubeDecoder(decode).decodeFrame(flipGrayX(bottomImg))).box!)
+    expect(Math.abs(turned[0] - (1280 - x))).toBeLessThan(6)
+    expect(Math.abs(turned[1] - y)).toBeLessThan(6)
 
     decoder.reset()
     const sideImg = await loadPngGray('tube_side_FS50849233.png')
@@ -394,11 +483,27 @@ describe.skipIf(!HAS_WORK_FIXTURES)('Real-fixture regression (FK00274230 + FS508
     expect(side1.tubeId).toBeNull()
     expect(side1.candidateId).toBe('FS50849233')
     expect(side1.source).toBe('side')
+    // Read once is not read yet.
+    expect(side1.box).toMatchObject({ status: 'unread' })
+    expect(side1.box!.id).toBeUndefined()
 
     const side2 = await decoder.decodeFrame(sideImg)
     expect(side2.status).toBe('accepted')
     expect(side2.tubeId).toBe('FS50849233')
     expect(side2.source).toBe('side')
+    expect(side2.box).toMatchObject({ status: 'solved', id: 'FS50849233', frameWidth: 1280, frameHeight: 720 })
+    expect(inside(side2.box!, sideImg)).toBe(true)
+    expect(side2.box!.w).toBeGreaterThan(side2.box!.h)
+
+    // Held upright: the box stands too, where the label is.
+    const upright = rotateGray90(sideImg)
+    const standing = new SingleTubeDecoder(decode)
+    let box: FrameBox | undefined
+    for (let k = 0; k < 9 && box?.status !== 'solved'; k++) box = (await standing.decodeFrame(upright)).box ?? box
+    expect(box!.h).toBeGreaterThan(box!.w)
+    const [sx, sy] = centre(side2.box!)
+    expect(Math.abs(centre(box!)[0] - (720 - sy))).toBeLessThan(25)
+    expect(Math.abs(centre(box!)[1] - sx)).toBeLessThan(25)
   }, 30_000)
 
   it('accepts tube_side_FS50849233.png held upright, either way up and with blurred frames between', async () => {

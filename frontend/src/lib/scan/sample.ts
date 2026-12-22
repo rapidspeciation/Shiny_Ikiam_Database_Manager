@@ -196,6 +196,9 @@ export function unsharpToRgba(buf: Float32Array, w: number, h: number, gain: num
   return out
 }
 
+/** A crop with where it is in its picture: a pixel (x, y) of it is (x0 + x * kx, y0 + y * ky) there. */
+export type PlacedCrop = ImageDataLike & { x0: number; y0: number; kx: number; ky: number }
+
 /** Prepare a square Data Matrix crop around (cx, cy) according to a recipe. */
 export function prepareSquareCrop(
   img: GrayImage,
@@ -250,7 +253,7 @@ export async function decodeSquareWithRecipe(
  * 1D horizontal unsharp mask + integer horizontal upscale (default 4x) for narrow-bar Code 128 side labels.
  * Uses source pixels outside the crop boundary where available; preserves height.
  */
-export function prepareSideStrip(img: GrayImage, rect: CropRect, gain = 1.0, scaleX = 4): ImageDataLike {
+export function prepareSideStrip(img: GrayImage, rect: CropRect, gain = 1.0, scaleX = 4): PlacedCrop {
   const x0 = Math.max(0, Math.min(img.width - 1, Math.round(rect.x)))
   const y0 = Math.max(0, Math.min(img.height - 1, Math.round(rect.y)))
   const w = Math.max(2, Math.min(img.width - x0, Math.round(rect.width)))
@@ -282,11 +285,11 @@ export function prepareSideStrip(img: GrayImage, rect: CropRect, gain = 1.0, sca
       }
     }
   }
-  return { width: outW, height: h, data: out }
+  return { width: outW, height: h, data: out, x0, y0, kx: 1 / scaleX, ky: 1 }
 }
 
 /** Extract a centered crop enlarged by `scale` (default 2x) with bicubic + mild unsharp for bottom Data Matrix. */
-export function prepareCenterCrop(img: GrayImage, fracW: number, fracH: number, scale = 2, sharpen = 1.0): ImageDataLike {
+export function prepareCenterCrop(img: GrayImage, fracW: number, fracH: number, scale = 2, sharpen = 1.0): PlacedCrop {
   const cw = Math.max(16, Math.min(img.width, Math.round(img.width * fracW)))
   const ch = Math.max(16, Math.min(img.height, Math.round(img.height * fracH)))
   const x0 = Math.floor((img.width - cw) / 2)
@@ -303,7 +306,7 @@ export function prepareCenterCrop(img: GrayImage, fracW: number, fracH: number, 
   const dh = Math.max(16, Math.round(ch * effScale))
   const resized = bicubicResize(sub, cw, ch, dw, dh)
   const data = unsharpToRgba(resized, dw, dh, sharpen, Math.max(1, effScale), true)
-  return { width: dw, height: dh, data }
+  return { width: dw, height: dh, data, x0, y0, kx: cw / dw, ky: ch / dh }
 }
 
 /** Mirror a grayscale image horizontally (used when camera stream is mirrored). */

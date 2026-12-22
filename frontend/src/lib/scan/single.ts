@@ -4,7 +4,9 @@
 import { RACK_ID, isTubeId, normalizeId } from '../rack/wells.ts'
 import type { GrayImage } from '../rack/squares.ts'
 import { flipGrayX, prepareCenterCrop, prepareSideStrip, rotateGray90 } from './sample.ts'
-import type { CropRect, DecodeFn, DecodedBarcode } from './sample.ts'
+import type { CropRect, DecodeFn, DecodedBarcode, PlacedCrop } from './sample.ts'
+import { boxOfCode } from './frameBoxes.ts'
+import type { FramedBox, ToFrame } from './frameBoxes.ts'
 
 export interface SingleDecodeResult {
   status: 'none' | 'candidate' | 'accepted' | 'rack'
@@ -14,6 +16,8 @@ export interface SingleDecodeResult {
   source: 'bottom' | 'side' | null
   isMirrored: boolean
   hint: 'closer' | 'hold' | 'ok'
+  /** Where the code is on the picture read; 'unread' while a side barcode still waits for its second read. */
+  box?: FramedBox
 }
 
 export interface SingleTubeOptions {
@@ -45,7 +49,10 @@ const MAX_MISSED = 2
 
 /** The ways a side barcode is looked for: along the guide, a tighter strip, a tube held upright, a mirrored picture. */
 type SideCrop = 'strip' | 'tight' | 'upright' | 'mirrored'
-type SideHit = { text: string; isMirrored: boolean; crop: SideCrop }
+type Hit = { text: string; isMirrored: boolean; position?: DecodedBarcode['position']; toFrame: ToFrame }
+type SideHit = Hit & { crop: SideCrop }
+
+const inCrop = ({ x0, y0, kx, ky }: PlacedCrop): ToFrame => (x, y) => [x0 + x * kx, y0 + y * ky]
 
 function centerRect(w: number, h: number, fracW: number, fracH: number): CropRect {
   const rw = Math.round(w * fracW)
@@ -53,11 +60,11 @@ function centerRect(w: number, h: number, fracW: number, fracH: number): CropRec
   return { x: Math.floor((w - rw) / 2), y: Math.floor((h - rh) / 2), width: rw, height: rh }
 }
 
-function pickValid(hits: DecodedBarcode[]): { text: string; isMirrored: boolean } | null {
+function pickValid(hits: DecodedBarcode[]): Omit<Hit, 'toFrame'> | null {
   for (const h of hits) {
     if (h.isValid === false || !h.text) continue
     const text = normalizeId(h.text)
-    if (isTubeId(text) || RACK_ID.test(text)) return { text, isMirrored: !!h.isMirrored }
+    if (isTubeId(text) || RACK_ID.test(text)) return { text, isMirrored: !!h.isMirrored, position: h.position }
   }
   return null
 }
@@ -97,7 +104,16 @@ export class SingleTubeDecoder {
 
   async decodeFrame(frame: GrayImage): Promise<SingleDecodeResult> {
     const idx = this.frameIndex++
-    const work = this.mirrored ? flipGrayX(frame) : frame
+    const flipped = this.mirrored
+    const work = flipped ? flipGrayX(frame) : frame
+    const boxOf = (hit: Hit, status: FramedBox['status']) => {
+      const toFrame: ToFrame = (x, y) => {
+        const [u, v] = hit.toFrame(x, y)
+        return [flipped ? frame.width - u : u, v]
+      }
+      const box = boxOfCode(hit.position, toFrame, frame, status, status === 'unread' ? undefined : hit.text)
+      return box ? { box } : {}
+    }
 
     // 1. Bottom Data Matrix (2x centered crop, 1 valid read accepts immediately).
     const dmHit = await this.tryBottom(work, idx)
@@ -113,6 +129,7 @@ export class SingleTubeDecoder {
           source: 'bottom',
           isMirrored: this.mirrored || dmHit.isMirrored,
           hint: 'ok',
+          ...boxOf(dmHit, 'rack'),
         }
       }
       return {
@@ -123,6 +140,7 @@ export class SingleTubeDecoder {
         source: 'bottom',
         isMirrored: this.mirrored || dmHit.isMirrored,
         hint: 'ok',
+        ...boxOf(dmHit, 'solved'),
       }
     }
 
@@ -140,6 +158,7 @@ export class SingleTubeDecoder {
           source: 'side',
           isMirrored: this.mirrored || sideHit.isMirrored,
           hint: 'ok',
+          ...boxOf(sideHit, 'rack'),
         }
       }
       if (this.pendingSideId === sideHit.text) {
@@ -162,6 +181,7 @@ export class SingleTubeDecoder {
           source: 'side',
           isMirrored: this.mirrored || sideHit.isMirrored,
           hint: 'ok',
+          ...boxOf(sideHit, 'solved'),
         }
       }
       return {
@@ -172,6 +192,7 @@ export class SingleTubeDecoder {
         source: 'side',
         isMirrored: this.mirrored || sideHit.isMirrored,
         hint: 'hold',
+        ...boxOf(sideHit, 'unread'),
       }
     }
 
@@ -189,17 +210,17 @@ export class SingleTubeDecoder {
     }
   }
 
-  private async tryBottom(img: GrayImage, idx: number): Promise<{ text: string; isMirrored: boolean } | null> {
+  private async tryBottom(img: GrayImage, idx: number): Promise<Hit | null> {
     const binarizer = idx % 2 === 0 ? 'LocalAverage' : 'GlobalHistogram'
     // Primary 45% x 45% center crop enlarged 2x (fast, covers typical bottom framing).
     const primary = prepareCenterCrop(img, 0.45, 0.45, 2, 1.0)
     const hit1 = pickValid(await this.decode(primary, { ...DM_OPTS, formats: [...DM_OPTS.formats], binarizer }))
-    if (hit1) return hit1
+    if (hit1) return { ...hit1, toFrame: inCrop(primary) }
 
     // Secondary tighter 25% x 25% center crop enlarged 2x with stronger sharpen for distant tubes.
     const tight = prepareCenterCrop(img, 0.25, 0.25, 2, 1.4)
     const hit2 = pickValid(await this.decode(tight, { ...DM_OPTS, formats: [...DM_OPTS.formats], binarizer: 'LocalAverage' }))
-    if (hit2) return hit2
+    if (hit2) return { ...hit2, toFrame: inCrop(tight) }
 
     return null
   }
@@ -209,14 +230,22 @@ export class SingleTubeDecoder {
     // read in goes first, or its second read would wait for that crop's turn.
     const crops = new Set<SideCrop>([...(this.pendingCrop ? [this.pendingCrop] : []), 'strip', (['mirrored', 'tight', 'upright'] as const)[idx % 3]])
     for (const crop of crops) {
-      const hit = pickValid(await this.decode(this.sideCrop(img, crop), { ...C128_OPTS, formats: [...C128_OPTS.formats] }))
-      if (hit) return { text: hit.text, isMirrored: crop === 'mirrored' || hit.isMirrored, crop }
+      const strip = this.sideCrop(img, crop)
+      const hit = pickValid(await this.decode(strip, { ...C128_OPTS, formats: [...C128_OPTS.formats] }))
+      if (!hit) continue
+      const there = inCrop(strip)
+      // Back from the picture turned for this crop (rotateGray90, flipGrayX).
+      const toFrame: ToFrame = (x, y) => {
+        const [u, v] = there(x, y)
+        return crop === 'upright' ? [v, img.height - u] : crop === 'mirrored' ? [img.width - u, v] : [u, v]
+      }
+      return { ...hit, isMirrored: crop === 'mirrored' || hit.isMirrored, crop, toFrame }
     }
     return null
   }
 
   /** A crop with 1D horizontal sharpen + 4x horizontal upscale: 50% width x 20% height, or a tighter, sharper one. */
-  private sideCrop(img: GrayImage, crop: SideCrop) {
+  private sideCrop(img: GrayImage, crop: SideCrop): PlacedCrop {
     if (crop === 'tight') return prepareSideStrip(img, centerRect(img.width, img.height, 0.34, 0.18), 1.2, 4)
     const from = crop === 'upright' ? rotateGray90(img) : crop === 'mirrored' ? flipGrayX(img) : img
     return prepareSideStrip(from, centerRect(from.width, from.height, 0.5, 0.2), 1.0, 4)

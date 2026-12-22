@@ -54,7 +54,7 @@ interface Well {
   title: string
 }
 const LABEL: Record<WellState, string> = {
-  solved: 'resuelto', norow: 'sin fila en el libro', elsewhere: 'en otro sitio en la hoja', conflict: 'conflicto', empty: 'vacío', seen: 'visto, sin leer', open: 'falta',
+  solved: 'resuelto', norow: 'Leído bien, sin fila aún en el libro', elsewhere: 'en otro sitio en la hoja', conflict: 'conflicto', empty: 'vacío', seen: 'visto, sin leer', open: 'falta',
 }
 const wells = computed(() => {
   const out = new Map<string, Well>()
@@ -88,10 +88,10 @@ const pills = computed(() => {
     { key: 'solved', n: n('solved'), label: t('resueltos') },
     { key: 'open', n: sectionCounts(props.section).missing, label: t('faltan') },
     { key: 'empty', n: n('empty'), label: t('vacíos') },
-    { key: 'norow', n: n('norow'), label: t('sin fila') },
+    { key: 'norow', n: n('norow'), label: t('sin registro'), title: t('Leído bien, sin fila aún en el libro') },
     { key: 'elsewhere', n: n('elsewhere'), label: t('otro sitio') },
     { key: 'conflict', n: n('conflict'), label: t('en conflicto') },
-  ] as { key: Pick; n: number; label: string }[]).filter(p => p.n || p.key === 'solved')
+  ] as { key: Pick; n: number; label: string; title?: string }[]).filter(p => p.n || p.key === 'solved')
 })
 const filter = computed(() => (picked.value && pills.value.some(p => p.key === picked.value) ? picked.value : null))
 /** Open wells the camera did not see a tube in: probably empty, but only the person says so. */
@@ -204,7 +204,7 @@ defineExpose({ reveal })
     </div>
 
     <div class="mt-2 flex flex-wrap items-center gap-1.5">
-      <button v-for="p in pills" :key="p.key" type="button" class="pill" :class="[`pill-${p.key}`, { 'is-on': filter === p.key }]" :aria-pressed="filter === p.key" :data-count="p.key" @click="picked = filter === p.key ? null : p.key">
+      <button v-for="p in pills" :key="p.key" type="button" class="pill" :class="[`pill-${p.key}`, { 'is-on': filter === p.key }]" :aria-pressed="filter === p.key" :title="p.title" :data-count="p.key" @click="picked = filter === p.key ? null : p.key">
         <span class="swatch" :class="`is-${p.key}`" /><strong class="tabular-nums">{{ p.n }}</strong> {{ p.label }}
       </button>
       <button v-if="unseen.length" type="button" class="pill font-medium text-brand-text" data-mark-empty @click="$emit('empty', unseen)">

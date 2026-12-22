@@ -13,8 +13,8 @@ import { t } from '../../lib/i18n'
  * box to type an ID, which also takes a USB reader's.
  */
 const props = defineProps<{ scanner: Scanner; mode: ScanMode; prefix: string }>()
-const emit = defineEmits<{ typed: [id: string]; files: [files: File[]]; notice: [message: string] }>()
-const { video, stream, devices, problem, state, stopped, hint, overlay, frameSize, reading, decoderFailed, torch, zoomed, sound } = props.scanner
+const emit = defineEmits<{ typed: [id: string]; files: [files: File[], from: 'upload' | 'paste']; notice: [message: string] }>()
+const { video, stream, devices, problem, state, stopped, hint, overlay, frameSize, reading, photoProgress, decoderFailed, torch, zoomed, sound } = props.scanner
 
 const element = ref<HTMLVideoElement>()
 const canvas = ref<HTMLCanvasElement>()
@@ -81,8 +81,13 @@ onBeforeUnmount(() => {
   video.value = null
 })
 
+/** Several photos take a while: which one is being read. */
+const progressText = computed(() => {
+  const p = photoProgress.value
+  return p && p.total > 1 ? t('Leyendo foto {n} de {total}…', { n: p.current, total: p.total }) : ''
+})
 const hintText = computed(() => {
-  if (reading.value) return t('Leyendo…')
+  if (reading.value) return progressText.value || t('Leyendo…')
   if (state.value === 'paused') return t('En pausa')
   if (hint.value === 'closer') return t('Acércate')
   if (hint.value === 'tilt') return t('Inclina un poco')
@@ -125,7 +130,7 @@ function add() {
 }
 function chosen(event: Event) {
   const input = event.target as HTMLInputElement
-  if (input.files?.length) emit('files', [...input.files])
+  if (input.files?.length) emit('files', [...input.files], 'upload')
   input.value = ''
 }
 async function pasteImage() {
@@ -144,7 +149,7 @@ async function pasteImage() {
       const ext = type.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'png'
       files.push(new File([blob], `clipboard-${files.length + 1}.${ext}`, { type }))
     }
-    if (files.length) emit('files', files)
+    if (files.length) emit('files', files, 'paste')
     else emit('notice', t('No hay ninguna imagen en el portapapeles'))
   } catch {
     emit('notice', t('Pulsa Ctrl+V para pegar una imagen'))
@@ -172,27 +177,29 @@ async function pasteImage() {
 
     <div class="flex flex-wrap items-center gap-1.5">
       <template v-if="!on">
-        <button type="button" class="btn-primary min-h-11 flex-1 px-4 text-base" data-camera-on @click="scanner.startCamera()">
+        <button type="button" class="btn-primary min-h-11 flex-1 px-2 text-base whitespace-nowrap" data-camera-on @click="scanner.startCamera()">
           <Camera :size="20" /> {{ $t('Encender cámara') }}
         </button>
-        <button type="button" class="btn min-h-11" :disabled="reading" @click="picker?.click()">
-          <Loader2 v-if="reading" :size="18" class="animate-spin" /><ImageUp v-else :size="18" /> {{ $t('Subir foto') }}
+        <button type="button" class="btn min-h-11 whitespace-nowrap px-2.5" :disabled="reading" data-upload @click="picker?.click()">
+          <Loader2 v-if="reading" :size="18" class="animate-spin" /><ImageUp v-else :size="18" /> {{ $t('Subir fotos') }}
         </button>
-        <button type="button" class="btn min-h-11" :disabled="reading" :title="$t('Pegar imagen (Ctrl+V)')" :aria-label="$t('Pegar imagen (Ctrl+V)')" data-paste-image @click="pasteImage">
+        <button type="button" class="btn min-h-11 px-2.5" :disabled="reading" :title="$t('Pegar imagen (Ctrl+V)')" :aria-label="$t('Pegar imagen (Ctrl+V)')" data-paste-image @click="pasteImage">
           <ClipboardPaste :size="18" /><span class="hidden sm:inline">{{ $t('Pegar') }}</span>
         </button>
       </template>
+      <!-- On a phone these fit in one row without their icons, and the wells stay in sight below. -->
       <template v-else>
-        <button type="button" class="btn min-h-11 max-sm:px-2" data-camera-off @click="scanner.stopCamera()"><CameraOff :size="18" /> {{ $t('Apagar') }}</button>
-        <button v-if="state === 'paused'" type="button" class="btn-primary min-h-11 max-sm:px-2" @click="scanner.startCamera()"><Play :size="18" /> {{ $t('Seguir') }}</button>
-        <button v-else type="button" class="btn min-h-11 max-sm:px-2" :disabled="state !== 'live'" @click="scanner.pauseCamera()"><Pause :size="18" /> {{ $t('Pausar') }}</button>
-        <button type="button" class="btn min-h-11 max-sm:px-2" :disabled="reading || state === 'starting'" :title="$t('Lee esta imagen con todos los métodos')" @click="scanner.sharpPhoto()"><ScanLine :size="18" /> {{ $t('Foto nítida') }}</button>
+        <button type="button" class="btn min-h-11 max-sm:px-2" data-camera-off @click="scanner.stopCamera()"><CameraOff :size="18" class="max-sm:hidden" /> {{ $t('Apagar') }}</button>
+        <button v-if="state === 'paused'" type="button" class="btn-primary min-h-11 max-sm:px-2" @click="scanner.startCamera()"><Play :size="18" class="max-sm:hidden" /> {{ $t('Seguir') }}</button>
+        <button v-else type="button" class="btn min-h-11 max-sm:px-2" :disabled="state !== 'live'" @click="scanner.pauseCamera()"><Pause :size="18" class="max-sm:hidden" /> {{ $t('Pausar') }}</button>
+        <button type="button" class="btn min-h-11 max-sm:px-2" :disabled="reading || state === 'starting'" :title="$t('Lee esta imagen con todos los métodos')" @click="scanner.sharpPhoto()"><ScanLine :size="18" class="max-sm:hidden" /> {{ $t('Foto nítida') }}</button>
         <button type="button" class="icon ml-auto" :aria-label="$t('Pegar imagen (Ctrl+V)')" :title="$t('Pegar imagen (Ctrl+V)')" :disabled="reading" data-paste-image @click="pasteImage"><ClipboardPaste :size="20" /></button>
-        <button type="button" class="icon" :aria-label="$t('Subir foto')" :title="$t('Subir foto')" :disabled="reading" @click="picker?.click()"><ImageUp :size="20" /></button>
+        <button type="button" class="icon" :aria-label="$t('Subir fotos')" :title="$t('Subir fotos')" :disabled="reading" @click="picker?.click()"><ImageUp :size="20" /></button>
       </template>
       <input ref="picker" type="file" accept="image/*" multiple class="hidden" data-photos @change="chosen" />
     </div>
 
+    <p v-if="progressText && !on" class="flex items-center gap-2 rounded-md bg-brand-soft px-3 py-2 text-sm font-medium text-brand-text tabular-nums" role="status" data-photo-progress><Loader2 :size="16" class="animate-spin" /> {{ progressText }}</p>
     <p v-if="problemText" role="alert" class="flex items-center gap-2 rounded-md bg-red-50 px-3 py-2 text-sm text-error-text">
       <span class="flex-1">{{ problemText }}</span>
       <button v-if="decoderFailed" type="button" class="btn min-h-11" @click="scanner.prepare()">{{ $t('Reintentar') }}</button>

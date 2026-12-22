@@ -21,11 +21,13 @@ import {
   resolveLiveView,
   selectSentinelClusters,
 } from './liveProbe.ts'
-import type { LiveRackSnapshot, LiveWellState, OverlayDot, QualityHint, RackRead } from './liveProbe.ts'
+import type { FrameBox, LiveRackSnapshot, LiveWellState, OverlayDot, QualityHint, RackRead } from './liveProbe.ts'
+import { atWell, frameBoxes } from './frameBoxes.ts'
+import type { Mark } from './frameBoxes.ts'
 import { DEEP_RECIPES, LIVE_RECIPES, decodeSquareWithRecipe, flipGrayX } from './sample.ts'
 import type { DecodeFn, SquareRecipe } from './sample.ts'
 
-export type { LiveRackSnapshot, LiveWellState, OverlayDot, QualityHint }
+export type { FrameBox, LiveRackSnapshot, LiveWellState, OverlayDot, QualityHint }
 
 export interface LiveRackOptions {
   defaultCodeAt?: string | null
@@ -49,6 +51,7 @@ export class LiveRackSession {
   private contradiction: string | null = null
   private otherRackDetected: string | null = null
   private lastOverlay: OverlayDot[] = []
+  private lastFrame: { width: number; height: number; boxes: FrameBox[] } = { width: 0, height: 0, boxes: [] }
   private lastHint: QualityHint = 'ok'
 
   constructor(decode: DecodeFn, options: LiveRackOptions = {}) {
@@ -70,6 +73,7 @@ export class LiveRackSession {
     this.contradiction = null
     this.otherRackDetected = null
     this.lastOverlay = []
+    this.lastFrame = { width: 0, height: 0, boxes: [] }
     this.lastHint = 'ok'
   }
 
@@ -147,6 +151,7 @@ export class LiveRackSession {
       confirmedMapping: this.confirmedMapping,
       corroborateTarget: this.corroborateTarget,
       overlay: this.lastOverlay,
+      frame: this.lastFrame,
       hint: this.lastHint,
       contradiction: this.contradiction,
       otherRackDetected: this.otherRackDetected,
@@ -165,7 +170,14 @@ export class LiveRackSession {
     const rawOverlay = (rackSq: Square | null) =>
       squares.map(s => ({ x: dotX(s.x), y: s.y, status: (s === rackSq ? 'rack' : s.text ? 'solved' : 'unread') as OverlayDot['status'] }))
 
+    const markOf = (sq: Square | null): Mark | null => (sq?.text ? { x: sq.x, y: sq.y, size: sq.size, text: sq.text } : null)
+    const keepBoxes = (rack: Mark | null, found: Mark[] = [], known?: Map<Square, string>, isWell?: (sq: Square) => boolean) => {
+      const boxes = frameBoxes({ frame: rawFrame, squares, mirrored: this.mirrored, found, known, rack, isWell })
+      this.lastFrame = { width: rawFrame.width, height: rawFrame.height, boxes }
+    }
+
     if (squares.length < 6) {
+      keepBoxes(null)
       this.lastHint = 'closer'
       this.lastOverlay = rawOverlay(null)
       return this.snapshot()
@@ -245,11 +257,13 @@ export class LiveRackSession {
       else if (!isFirst && decodedTubes.length >= 8 && shared === 0) this.otherRackDetected = 'unknown'
       this.lastHint = medSize < 18 ? 'closer' : 'tilt'
       this.lastOverlay = rawOverlay(rackSquare)
+      keepBoxes(markOf(rackSquare))
       return this.snapshot()
     }
 
     if (rackSquare?.text && this.primaryRackId() && rackSquare.text !== this.primaryRackId()) {
       this.otherRackDetected = rackSquare.text
+      keepBoxes(markOf(rackSquare))
       return this.snapshot()
     }
 
@@ -290,6 +304,7 @@ export class LiveRackSession {
     }
 
     const side = medSize || lattice.pitch * 0.36
+    const holes: Mark[] = []
     const holeRecipes = opts.deep ? DEEP_RECIPES : opts.recipes
     for (const ck of missingCanonicalCells(this.votes, frameTubesOut).slice(0, opts.deep ? 24 : 16)) {
       const [px, py] = apply(lattice.H, invMove(align, unkey(ck)))
@@ -297,6 +312,7 @@ export class LiveRackSession {
       for (const r of holeRecipes) {
         const hit = await decodeSquareWithRecipe(work, px, py, side, r, this.decode)
         if (hit && isTubeId(hit.text)) {
+          holes.push({ x: hit.x, y: hit.y, size: side, text: hit.text })
           frameTubesOut.set(ck, hit.text)
           frameSeenOut.delete(ck)
           break
@@ -328,6 +344,14 @@ export class LiveRackSession {
       }
       if (!detectedRack) detectedRack = await probeRackMarker(work, lattice, align, side, markerRecipes, this.decode)
     }
+    // A square not tried because its well is settled: not one that glare hides, nor one read in this picture (`cached`).
+    const known = new Map<Square, string>()
+    for (const [k, sq] of lattice.nodes) {
+      const ck = key(...move(align, unkey(k)))
+      if (sq.text === undefined && this.isCorroborated(ck)) known.set(sq, this.votes.get(ck)!.keys().next().value!)
+    }
+    const rackSize = squares.find(s => s.x === detectedRack?.x && s.y === detectedRack.y)?.size ?? side
+    keepBoxes(detectedRack && { x: detectedRack.x, y: detectedRack.y, size: rackSize, text: detectedRack.text }, holes, known, atWell(lattice, align, [...this.votes.keys(), ...frameTubesOut.keys()]))
     if (detectedRack && this.primaryRackId() && detectedRack.text !== this.primaryRackId()) {
       this.otherRackDetected = detectedRack.text
       return this.snapshot()

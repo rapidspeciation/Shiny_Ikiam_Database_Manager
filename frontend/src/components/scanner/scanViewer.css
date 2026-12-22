@@ -1,0 +1,150 @@
+/* ScanPhotoViewer.vue: over a photo on black, so the same colours in both themes. */
+.photo {
+  touch-action: none;
+  overscroll-behavior: contain;
+}
+/* --px: one screen pixel in the photo's, whatever the zoom. */
+.box {
+  cursor: pointer;
+}
+.box rect {
+  fill: transparent;
+  stroke-width: calc(var(--px) * 2px);
+}
+.box text {
+  fill: white;
+  font-weight: 600;
+  stroke: rgb(0 0 0 / 0.75);
+  stroke-width: calc(var(--px) * 2.5px);
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+.box.is-solved rect {
+  stroke: #10b981;
+}
+/* Known from a photo before, not read in this one. */
+.box.is-cached rect:not(.plate) {
+  stroke-dasharray: calc(var(--px) * 2px) calc(var(--px) * 3px);
+}
+.box.is-solved.is-cached rect {
+  stroke: #6ea892;
+}
+.box.is-solved.is-cached text {
+  fill: rgb(255 255 255 / 0.75);
+}
+.box.is-unread rect {
+  stroke: #f59e0b;
+  stroke-dasharray: calc(var(--px) * 5px) calc(var(--px) * 3px);
+}
+.box.is-rack rect {
+  stroke: #06b6d4;
+  stroke-width: calc(var(--px) * 3.5px);
+}
+.box.is-a1 rect {
+  stroke: #a855f7;
+  stroke-width: calc(var(--px) * 3.5px);
+}
+.box.is-picked rect:not(.plate) {
+  fill: rgb(255 255 255 / 0.28);
+  stroke-width: calc(var(--px) * 4px);
+}
+.box.is-a1 .plate {
+  fill: #7e22ce;
+  stroke-width: calc(var(--px) * 1px);
+}
+.box.is-rack .plate {
+  fill: #06b6d4;
+  stroke-width: 0;
+}
+.box text.on-plate {
+  stroke: none;
+  font-weight: 700;
+}
+.box.is-rack text.on-plate {
+  fill: #083344;
+}
+.key {
+  width: 0.95rem;
+  height: 0.95rem;
+  border: 2.5px solid #10b981;
+  border-radius: 0.15rem;
+}
+.key.is-cached {
+  border: 2px dotted #6ea892;
+}
+.key.is-unread {
+  border: 2px dashed #f59e0b;
+}
+.key.is-rack {
+  border-color: #06b6d4;
+}
+.key.is-a1 {
+  border-color: #a855f7;
+  background: #7e22ce;
+}
+.info {
+  position: absolute;
+  right: 0.5rem;
+  bottom: 0.5rem;
+  left: 0.5rem;
+  display: flex;
+  width: fit-content;
+  max-width: calc(100% - 1rem);
+  align-items: center;
+  gap: 0.7rem;
+  margin: 0 auto;
+  border: 1px solid rgb(255 255 255 / 0.3);
+  border-radius: 0.8rem;
+  background: rgb(12 10 9 / 0.92);
+  padding: 0.5rem 0.9rem;
+  cursor: default;
+}
+/* Below the bar, over the photo's upper edge. */
+.info.is-top {
+  top: 0.5rem;
+  bottom: auto;
+}
+/* On white in both themes: not one of the theme's inks. */
+.info strong {
+  color: #1c1917;
+}
+.round,
+.toggle {
+  display: inline-flex;
+  min-width: 2.75rem;
+  height: 2.75rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  border: 1px solid rgb(255 255 255 / 0.22);
+  border-radius: 9999px;
+  background: rgb(255 255 255 / 0.12);
+  color: white;
+}
+.toggle {
+  border-radius: 0.6rem;
+  padding: 0 0.8rem;
+  font-size: 14px;
+  font-weight: 500;
+}
+.toggle.is-on {
+  border-color: #10b981;
+  background: rgb(16 185 129 / 0.24);
+}
+.round:hover:not(:disabled),
+.toggle:hover {
+  background: rgb(255 255 255 / 0.26);
+}
+.round:active:not(:disabled),
+.toggle:active {
+  transform: scale(0.95);
+}
+.round:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+.round:focus-visible,
+.toggle:focus-visible {
+  outline: 2px solid white;
+}

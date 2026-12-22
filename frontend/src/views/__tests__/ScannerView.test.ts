@@ -5,7 +5,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { ApiError, api } from '../../lib/api'
 import { askClaude } from '../../lib/askClaude'
 import { t, tn } from '../../lib/i18n'
-import type { LiveRackSnapshot } from '../../lib/scan/live'
+import type { FrameBox, LiveRackSnapshot } from '../../lib/scan/live'
 import { clearLookupCache } from '../../lib/scan/store'
 import { useSession } from '../../stores/session'
 import ScannerView from '../ScannerView.vue'
@@ -119,11 +119,21 @@ const well = (key: string) => $(`[data-well="${key}"]`)!
 /** What the reader gives of a rack seen whole, its tubes by well. */
 const seen = (tubes: Record<string, string>, over: Partial<LiveRackSnapshot> = {}) => ({
   snapshot: {
-    placement: 'assumed', mapping: 'm1', rackId: 'FK00274230', codeCorner: [0, 0], codeBeside: 'A12', hint: 'ok', overlay: [], contradiction: null, otherRackDetected: null, solvedCount: Object.keys(tubes).length,
+    placement: 'assumed', mapping: 'm1', rackId: 'FK00274230', codeCorner: [0, 0], codeBeside: 'A12', hint: 'ok', overlay: [], frameWidth: 1280, frameHeight: 720, frameBoxes: [], contradiction: null, otherRackDetected: null, solvedCount: Object.keys(tubes).length,
     cells: Object.fromEntries(Object.entries(tubes).map(([w, id]) => [w, { id, votes: 2, seen: true, corroborated: true }])),
     ...over,
   },
 })
+/** A box of 40 px on a photo of 1280 × 720, by its centre. */
+const boxAt = (x: number, y: number, status: FrameBox['status'], id?: string): FrameBox => ({ x: x - 20, y: y - 20, w: 40, h: 40, status, ...(id ? { id } : {}) })
+const viewer = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(`[data-scan-viewer] ${selector}`)
+/** A finger on a place of a photo of 1280 × 720, on what is drawn there (1024 × 768 of screen: 0.8 px each, 96 px down). */
+async function tapAt(x: number, y: number, on = '[data-viewer-frame]') {
+  const at = { pointerId: 1, clientX: x * 0.8, clientY: y * 0.8 + 96, bubbles: true }
+  for (const kind of ['pointerdown', 'pointerup', 'click']) viewer(on)!.dispatchEvent(new PointerEvent(kind, at))
+  await nextTick()
+}
+const key = (name: string) => (window.dispatchEvent(new KeyboardEvent('keydown', { key: name, cancelable: true })), nextTick())
 async function photos(n: number) {
   const input = $<HTMLInputElement>('[data-photos]')!
   Object.defineProperty(input, 'files', { configurable: true, value: Array.from({ length: n }, (_, k) => new File(['x'], `rack${k}.jpg`)) })
@@ -488,4 +498,288 @@ it('pasting an image via Ctrl+V or the Paste button decodes it locally; pasting 
   })
   await press('[data-paste-image]')
   await vi.waitFor(() => expect(well('C1').title).toContain(T(3)))
+})
+
+it('the photos a rack was read from open large, with a box on each code and A1 where the rack has it now', async () => {
+  const revoked = vi.spyOn(URL, 'revokeObjectURL')
+  await mount('rack')
+  expect($('[data-photo-strip]')).toBeNull()
+  const boxes = [boxAt(100, 100, 'solved', T(1)), boxAt(900, 100, 'solved', T(9)), boxAt(1000, 600, 'solved', T(3)), boxAt(500, 300, 'unread'), boxAt(1100, 100, 'rack', 'FK00274230')]
+  const tubes = { A1: T(1), A11: T(9), H12: T(3) }
+  reader.reads = [seen(tubes, { framesAligned: 1, frameBoxes: boxes }), seen(tubes, { framesAligned: 2, frameBoxes: boxes.slice(0, 1), codeCorner: [0, 0] })]
+  await photos(2)
+  await vi.waitFor(() => expect(host.querySelectorAll('[data-photo]')).toHaveLength(2))
+  expect($('[data-photo-strip]')!.textContent).toContain('Fotos usadas (2)')
+  const cards = [...host.querySelectorAll<HTMLElement>('[data-photo]')]
+  expect(cards.map(c => c.querySelector('[data-photo-tubes]')!.textContent)).toEqual(['3', '1'])
+  expect(cards.map(c => !!c.querySelector('[data-photo-code]'))).toEqual([true, false])
+  expect($('[data-said]')!.textContent).toBe('2 fotos combinadas · 3 resueltos')
+
+  cards[0]!.click()
+  await nextTick()
+  expect(viewer('[data-viewer-count]')!.textContent).toBe('Foto 1 de 2')
+  expect(viewer('[data-boxes]')!.getAttribute('viewBox')).toBe('0 0 1280 720')
+  // The photo and its boxes are in the one layer that is zoomed and moved.
+  expect(viewer('[data-viewer-layer] > img')).toBeTruthy()
+  expect(viewer('[data-viewer-layer] > [data-boxes]')).toBeTruthy()
+  const label = (kind: string) => [...document.querySelectorAll(`[data-scan-viewer] [data-box="${kind}"]`)].map(g => g.textContent!.trim())
+  expect(label('solved')).toEqual(['A11', 'H12'])
+  expect(label('unread')).toEqual([''])
+  expect(label('a1')).toEqual(['A1'])
+  expect(viewer('[data-box="a1"]')!.dataset.id).toBe(T(1))
+  expect(label('rack')).toEqual(['FK00274230 · → A12'])
+  expect(viewer('[data-legend]')!.textContent).toBe('TubosSin leerCódigo del rackA1')
+
+  // A tap on a tube says which it is, one beside every box closes that.
+  await tapAt(110, 95)
+  await vi.waitFor(() => expect(viewer('[data-photo-info]')!.textContent).toMatch(new RegExp(`A1.*${T(1)}.*Oleria onega.*CAM000002 · Insectario A0A`)))
+  await tapAt(900, 100)
+  expect(viewer('[data-photo-info]')!.textContent).toContain('Sin fila en el libro')
+  await tapAt(500, 300)
+  expect(viewer('[data-photo-info]')!.textContent).toContain('Visto, sin leer')
+  await tapAt(300, 500)
+  expect(viewer('[data-photo-info]')).toBeNull()
+
+  viewer('[data-toggle-boxes]')!.click()
+  await nextTick()
+  expect(viewer('[data-boxes]')).toBeNull()
+  expect(viewer('[data-toggle-boxes]')!.getAttribute('aria-pressed')).toBe('false')
+  viewer('[data-toggle-boxes]')!.click()
+  await key('+')
+  expect(viewer('[data-viewer-layer]')!.dataset.scale).toBe('1.50')
+  await key('ArrowRight')
+  expect(viewer('[data-viewer-count]')!.textContent).toBe('Foto 2 de 2')
+  expect(viewer('[data-viewer-layer]')!.dataset.scale).toBe('1.00')
+  // Esc and Delete are the viewer's while it is open: the wells behind stay as they are.
+  await key('Delete')
+  await key('Escape')
+  expect(document.querySelector('[data-scan-viewer]')).toBeNull()
+  expect(document.querySelector('[inert]')).toBeNull()
+
+  // The rack turned: A1 is the tube at the other corner of the same photo.
+  await press('[data-flip]')
+  cards[0]!.click()
+  await nextTick()
+  expect(viewer('[data-box="a1"]')!.dataset.id).toBe(T(3))
+  expect(label('solved')).toEqual(['H12', 'H2'])
+  expect(label('rack')).toEqual(['FK00274230 · → H1'])
+  await key('Escape')
+
+  await press('[data-add-list]')
+  expect($('[data-photo-strip]')).toBeNull()
+  expect(revoked).not.toHaveBeenCalled()
+  await press('[data-sections] .tab')
+  await press('[data-remove-section]')
+  expect(revoked).toHaveBeenCalledTimes(2)
+})
+
+it('photos: which one is being read, and a blank one is counted as not read even after a good one', async () => {
+  await mount('rack')
+  let release = () => {}
+  reader.hold = new Promise<void>(r => (release = r))
+  const good = { framesAligned: 1 }
+  reader.reads = [seen({ A1: T(1), B1: T(2) }, good), seen({ A1: T(1), B1: T(2) }, good), seen({ A1: T(1), B1: T(2), C1: T(3) }, { framesAligned: 2 })]
+  await photos(3)
+  await vi.waitFor(() => expect($('[data-photo-progress]')!.textContent).toContain('Leyendo foto 1 de 3…'))
+  release()
+  await vi.waitFor(() => expect($('[data-said]')!.textContent).toBe('2 de 3 fotos leídas · 3 resueltos'))
+  expect($('[data-photo-progress]')).toBeNull()
+  // The blank one is there too, to see why.
+  await vi.waitFor(() => expect(host.querySelectorAll('[data-photo]')).toHaveLength(3))
+})
+
+it('a tube photographed on its own is kept with its box, also in a list', async () => {
+  await mount('list')
+  const box = { ...boxAt(600, 340, 'solved', T(1)), frameWidth: 1280, frameHeight: 720 }
+  reader.reads = [{ result: { status: 'accepted', tubeId: T(1), candidateId: T(1), rackCode: null, source: 'bottom', isMirrored: false, hint: 'ok', box } }]
+  await photos(1)
+  await vi.waitFor(() => expect($('[data-photo]')).toBeTruthy())
+  await press('[data-photo]')
+  expect(viewer('[data-box="solved"]')!.textContent).toBe('1')
+  expect(viewer('[data-legend]')!.textContent).toBe('TubosSin leer')
+  await key('Escape')
+})
+
+it('the live camera keeps the pictures that gave something, and the one opened makes it wait', async () => {
+  Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', { configurable: true, value: 640 })
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage() {}, setTransform() {}, clearRect() {} } as never)
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(done => done(new Blob(['x'])))
+  await mount('rack')
+  const frame = (tubes: Record<string, string>, frameBoxes: FrameBox[]) => ({ type: 'rack', ...seen(tubes, { frameBoxes }) })
+  const [one, code] = [boxAt(100, 100, 'solved', T(1)), boxAt(1100, 100, 'rack', 'FK00274230')]
+  reader.reads = [frame({ A1: T(1) }, [one]), frame({ A1: T(1) }, [one]), frame({ A1: T(1) }, [one, code]), frame({ A1: T(1) }, [one, code])]
+  await press('[data-camera-on]')
+  await vi.waitFor(() => expect(reader.reads).toHaveLength(0), { timeout: 10_000 })
+  await vi.waitFor(() => expect(host.querySelectorAll('[data-photo]')).toHaveLength(2))
+  expect([...host.querySelectorAll('[data-photo]')].map(c => !!c.querySelector('[data-photo-code]'))).toEqual([false, true])
+  // On a phone the wells need that room while it reads.
+  expect($('[data-photo-strip]')!.className).toContain('max-sm:hidden')
+  await press('[data-photo]')
+  expect($('[data-hint]')!.textContent).toBe('En pausa')
+  await key('Escape')
+  await vi.waitFor(() => expect($('[data-hint]')).toBeNull())
+  vi.restoreAllMocks()
+})
+
+it('a tube or the rack’s code pressed on the photo is outlined, and says what it is', async () => {
+  await mount('rack')
+  const boxes = [boxAt(100, 100, 'solved', T(1)), { ...boxAt(300, 100, 'solved', T(2)), cached: true as const }, boxAt(1100, 100, 'rack', 'FK00274230')]
+  reader.reads = [seen({ A1: T(1), A3: T(2) }, { framesAligned: 1, frameBoxes: boxes })]
+  await photos(1)
+  await vi.waitFor(() => expect($('[data-photo]')).toBeTruthy())
+  // The tube known from before is on the photo, but not counted as read in it.
+  expect($('[data-photo-tubes]')!.textContent).toBe('1')
+  await press('[data-photo]')
+  const picked = () => [...document.querySelectorAll<HTMLElement>('[data-scan-viewer] .is-picked')].map(g => g.dataset.id)
+  await tapAt(1100, 100, '[data-box="rack"] rect')
+  expect(picked()).toEqual(['FK00274230'])
+  expect(viewer('[data-photo-info]')!.textContent).toMatch(/Rack.*FK00274230.*Código junto a A12/)
+  await tapAt(100, 100, '[data-box="a1"] rect')
+  expect(picked()).toEqual([T(1)])
+  expect(viewer('[data-photo-info]')!.textContent).toMatch(new RegExp(`A1.*${T(1)}`))
+  expect(viewer('[data-photo-info]')!.textContent).not.toContain('foto anterior')
+  await tapAt(300, 100, '[data-box="solved"] rect')
+  expect(picked()).toEqual([T(2)])
+  expect(viewer('[data-box="solved"]')!.getAttribute('class')).toContain('is-cached')
+  expect(viewer('[data-photo-info]')!.textContent).toContain('Confirmado en una foto anterior')
+  expect(viewer('[data-legend]')!.textContent).toContain('Leídos antes')
+  // Only a finger on the frame picks: a click by itself, as after a drag, does not.
+  viewer('[data-box="a1"] rect')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  await nextTick()
+  expect(picked()).toEqual([T(2)])
+  await key('Escape')
+})
+
+it('a tube read in a photo that could not be placed is looked up when it is pressed', async () => {
+  await mount('rack')
+  reader.reads = [seen({}, { framesAligned: 0, rackId: null, frameBoxes: [boxAt(100, 100, 'solved', T(1))] })]
+  await photos(1)
+  await vi.waitFor(() => expect($('[data-photo]')).toBeTruthy())
+  expect(calls.some(c => c.path === 'scans/lookup')).toBe(false)
+  await press('[data-photo]')
+  await tapAt(100, 100)
+  expect(viewer('[data-photo-info]')!.textContent).toContain('Buscando en el libro…')
+  await vi.waitFor(() => expect(viewer('[data-photo-info]')!.textContent).toContain('CAM000002'))
+  expect(calls.filter(c => c.path === 'scans/lookup').map(c => c.body)).toEqual([{ ids: [T(1)] }])
+  await key('Escape')
+})
+
+it('photos of another rack are not counted as read nor kept with this one', async () => {
+  await mount('rack')
+  await press('[data-mode="single"]')
+  await type('FK00000001')
+  await press('[data-mode="rack"]')
+  const other = (n: number) => seen({ A1: T(1), B1: T(2) }, { framesAligned: n, frameBoxes: [boxAt(100, 100, 'solved', T(1))] })
+  reader.reads = [other(1), other(2)]
+  await photos(2)
+  await vi.waitFor(() => expect($('[data-other-rack]')!.textContent).toContain('Se ve otro rack: FK00274230'))
+  await vi.waitFor(() => expect($<HTMLButtonElement>('[data-finish-open]')!.disabled).toBe(false))
+  expect($('[data-said]')?.textContent ?? '').not.toContain('combinadas')
+  expect($('[data-photo-strip]')).toBeNull()
+
+  // Partially filled rack (1 typed tube): a wrong photo anchors a fresh reader to the wrong rack, so refusing it
+  // must reset the reader without aborting the batch — whereas a foreign frame against an already-valid anchor keeps it.
+  await press('[data-mode="single"]')
+  await type(T(4))
+  await press('[data-mode="rack"]')
+  let anchored: string | null = null
+  const resetsStart = reader.resets
+  const wrongThenRight = (want: 'FK00274230' | 'FK00000001') => {
+    if (reader.resets > resetsStart) anchored = null
+    if (!anchored) anchored = want
+    if (anchored !== want) return seen({ A1: T(1) }, { framesAligned: 1, rackId: anchored, otherRackDetected: want })
+    return seen(want === 'FK00000001' ? { A1: T(4), B1: T(5) } : { A1: T(1), B1: T(2) }, { framesAligned: 1, rackId: want })
+  }
+  // Feed stateful snapshots: photo 1 anchors worker to FK00274230 -> reset runs -> photo 2 reads FK00000001 cleanly.
+  reader.reads = [
+    { get snapshot() { return wrongThenRight('FK00274230').snapshot } },
+    { get snapshot() { return wrongThenRight('FK00000001').snapshot } },
+  ]
+  await photos(2)
+  await vi.waitFor(() => expect($('[data-said]')!.textContent).toBe('1 de 2 fotos leídas · 2 resueltos'))
+  await vi.waitFor(() => expect(host.querySelectorAll('[data-photo]')).toHaveLength(1))
+  expect(reader.resets).toBe(resetsStart + 1)
+
+  // Now the worker holds the valid anchor (FK00000001): a foreign frame (otherRackDetected set) must NOT reset it.
+  const resetsAnchored = reader.resets
+  reader.reads = [seen({ A1: T(4), B1: T(5) }, { framesAligned: 1, rackId: 'FK00000001', otherRackDetected: 'FK00274230' })]
+  await photos(1)
+  await vi.waitFor(() => expect($('[data-other-rack]')!.textContent).toContain('Se ve otro rack: FK00274230'))
+  expect(reader.resets).toBe(resetsAnchored)
+
+  // Nor one of a rack that is in another section.
+  await press('[data-add-rack]')
+  reader.reads = [seen({ A1: T(3) }, { framesAligned: 1, rackId: 'FK00000001', frameBoxes: [boxAt(100, 100, 'solved', T(3))] })]
+  await photos(1)
+  await vi.waitFor(() => expect($('[data-owned-by]')).toBeTruthy())
+  await vi.waitFor(() => expect($<HTMLButtonElement>('[data-finish-open]')!.disabled).toBe(false))
+  expect($('[data-photo-strip]')).toBeNull()
+})
+
+it('a photo opened while the camera is still starting: it waits behind it, and reads once that is closed', async () => {
+  Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', { configurable: true, value: 640 })
+  await mount('rack')
+  reader.reads = [seen({ A1: T(1) }, { framesAligned: 1 })]
+  await photos(1)
+  await vi.waitFor(() => expect($('[data-photo]')).toBeTruthy())
+  const opens: (() => void)[] = []
+  vi.mocked(navigator.mediaDevices.getUserMedia).mockImplementation(() => new Promise(r => opens.push(() => r(cameraStream()))))
+  const pause = () => new Promise(r => setTimeout(r, 400))
+  await press('[data-camera-on]')
+  await vi.waitFor(() => expect(opens).toHaveLength(1))
+  await press('[data-photo]')
+  const before = reader.frames
+  opens[0]!()
+  await vi.waitFor(() => expect($('[data-hint]')?.textContent).toBe('En pausa'))
+  await pause()
+  expect(reader.frames).toBe(before)
+  await key('Escape')
+  await vi.waitFor(() => expect(reader.frames).toBeGreaterThan(before))
+
+  // Closed before the camera is open: it is not asked for twice, and reads when it opens.
+  await press('[data-camera-off]')
+  await press('[data-camera-on]')
+  await vi.waitFor(() => expect(opens).toHaveLength(2))
+  await press('[data-photo]')
+  await key('Escape')
+  const then = reader.frames
+  opens[1]!()
+  await vi.waitFor(() => expect(reader.frames).toBeGreaterThan(then))
+  expect(opens).toHaveLength(2)
+
+  // Turned off and on again, nothing is left of that wait.
+  await press('[data-camera-off]')
+  await press('[data-camera-on]')
+  await vi.waitFor(() => expect(opens).toHaveLength(3))
+  await press('[data-photo]')
+  window.dispatchEvent(new Event('pagehide'))
+  await key('Escape')
+  await vi.waitFor(() => expect($('[data-camera-on]')).toBeTruthy())
+  await press('[data-camera-on]')
+  await vi.waitFor(() => expect(opens).toHaveLength(4))
+  const last = reader.frames
+  opens[3]!()
+  await vi.waitFor(() => expect(reader.frames).toBeGreaterThan(last))
+})
+
+it('the photo that is open stays the same while more are read and the oldest go', async () => {
+  await mount('rack')
+  const six = (from: number) => Array.from({ length: 6 }, (_, k) => seen({ A1: T(1) }, { framesAligned: from + k }))
+  const srcs = () => [...host.querySelectorAll<HTMLImageElement>('[data-photo] img')].map(i => i.src)
+  reader.reads = six(1)
+  await photos(6)
+  await vi.waitFor(() => expect(srcs()).toHaveLength(6))
+  const [first, second] = srcs()
+  await press('[data-photo]')
+  await key('+')
+  reader.reads = six(7)
+  await photos(6)
+  await vi.waitFor(() => expect(viewer('[data-viewer-count]')!.textContent).toBe('Foto 1 de 8'))
+  await vi.waitFor(() => expect(srcs()).not.toContain(second))
+  expect(viewer<HTMLImageElement>('[data-viewer-layer] > img')!.src).toBe(first)
+  expect(viewer('[data-viewer-layer]')!.dataset.scale).toBe('1.50')
+  await key('ArrowRight')
+  expect(viewer('[data-viewer-count]')!.textContent).toBe('Foto 2 de 8')
+  expect(viewer<HTMLImageElement>('[data-viewer-layer] > img')!.src).toBe(srcs()[1])
+  await key('Escape')
 })

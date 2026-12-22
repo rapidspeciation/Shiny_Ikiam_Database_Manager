@@ -87,28 +87,29 @@
   }
 }
 .well.is-solved,
-.swatch.is-solved {
+.well.is-norow,
+.swatch.is-solved,
+.swatch.is-norow {
   border-color: var(--color-emerald-600);
   background: var(--color-emerald-100);
 }
-.well.is-norow,
 .well.is-elsewhere,
-.swatch.is-norow,
 .swatch.is-elsewhere {
   border-color: var(--color-amber-500);
   background: var(--color-amber-100);
 }
-/* No row: a mark in the corner too, so it is told from «otro sitio» without the colour. */
+/* Read as well as the rest, but the workbook has no row of it yet: green, with an amber dot in the corner. */
 .well.is-norow::after,
 .swatch.is-norow::after {
   content: '';
   position: absolute;
   top: 2px;
   right: 2px;
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: 9999px;
-  background: var(--color-amber-700);
+  background: var(--color-amber-600);
+  box-shadow: 0 0 0 1.5px var(--surface);
 }
 .well.is-elsewhere {
   border-style: dashed;

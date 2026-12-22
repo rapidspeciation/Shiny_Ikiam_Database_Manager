@@ -19,6 +19,18 @@ export interface OverlayDot {
   status: 'solved' | 'unread' | 'rack'
 }
 
+/** A code on the picture just read, in its pixels (frameWidth × frameHeight). */
+export interface FrameBox {
+  x: number
+  y: number
+  w: number
+  h: number
+  status: 'solved' | 'unread' | 'rack'
+  id?: string
+  /** Not read in this picture: `id` is what the pictures before gave for its well. */
+  cached?: true
+}
+
 export type QualityHint = 'closer' | 'tilt' | 'ok'
 
 export interface LiveWellState {
@@ -47,6 +59,10 @@ export interface LiveRackSnapshot {
   conflicts: Array<{ cell: string; ids: string[] }>
   duplicateIds: Array<{ id: string; cells: string[] }>
   overlay: OverlayDot[]
+  /** The picture just read, and every code seen in it. */
+  frameWidth: number
+  frameHeight: number
+  frameBoxes: FrameBox[]
   hint: QualityHint
   contradiction: string | null
   otherRackDetected: string | null
@@ -323,12 +339,13 @@ export function buildLiveSnapshot(params: {
   confirmedMapping: Mapping | null
   corroborateTarget: number
   overlay: OverlayDot[]
+  frame: { width: number; height: number; boxes: FrameBox[] }
   hint: QualityHint
   contradiction: string | null
   otherRackDetected: string | null
   mirrored: boolean
 }): LiveRackSnapshot {
-  const { view, framesProcessed, framesAligned, hasVotes, confirmedMapping, corroborateTarget, overlay, hint, contradiction, otherRackDetected, mirrored } = params
+  const { view, framesProcessed, framesAligned, hasVotes, confirmedMapping, corroborateTarget, overlay, frame, hint, contradiction, otherRackDetected, mirrored } = params
   const placement = confirmedMapping && view.mapping ? 'confirmed' : placementStateOf(view.orientation)
   const wells: Record<string, string> = {}
   const cells: Record<string, LiveWellState> = {}
@@ -375,6 +392,9 @@ export function buildLiveSnapshot(params: {
     conflicts: view.conflicts,
     duplicateIds: view.duplicateIds,
     overlay,
+    frameWidth: frame.width,
+    frameHeight: frame.height,
+    frameBoxes: frame.boxes,
     hint,
     contradiction,
     otherRackDetected,

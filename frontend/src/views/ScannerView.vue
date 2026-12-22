@@ -5,10 +5,14 @@ import ScanCamera from '../components/scanner/ScanCamera.vue'
 import ScanFinish from '../components/scanner/ScanFinish.vue'
 import ScanGrid from '../components/scanner/ScanGrid.vue'
 import ScanList from '../components/scanner/ScanList.vue'
+import ScanPhotos from '../components/scanner/ScanPhotos.vue'
+import ScanPhotoViewer from '../components/scanner/ScanPhotoViewer.vue'
 import SessionPicker from '../components/scanner/SessionPicker.vue'
 import SpecimenCard from '../components/scanner/SpecimenCard.vue'
 import WellBar from '../components/scanner/WellBar.vue'
+import type { PhotoSource } from '../composables/scanPhotos'
 import { useScanner } from '../composables/useScanner'
+import type { RackHeard } from '../composables/useScanner'
 import { useScanSession } from '../composables/useScanSession'
 import { RACK_ID, normalizeId } from '../lib/rack/wells'
 import { indexOfTube, newList } from '../lib/scan/listEdit'
@@ -45,7 +49,7 @@ const flash = ref<string | number | null>(null)
 const seen = ref<ReadonlySet<string>>(new Set())
 const finishing = ref(false)
 /** The last thing read or refused, in words. */
-const said = ref<{ text: string; bad: boolean } | null>(null)
+const said = ref<{ text: string; bad: boolean; words?: boolean } | null>(null)
 /** The last tube added, its card shown while no well is picked and it is still in the section, where it is now. */
 const last = ref<string | null>(null)
 const lastPlace = computed(() => {
@@ -164,19 +168,17 @@ function typed(id: string) {
   } else addTube(id, 'typed')
 }
 let soundAt = 0
-function rackSeen(snapshot: LiveRackSnapshot): boolean {
+function rackSeen(snapshot: LiveRackSnapshot): RackHeard {
   const before = section.value ? sectionCounts(section.value) : null
   const merge = session.live(snapshot)
-  if (!merge || !before) return false
+  if (!merge || !before) return { added: false, refused: false }
+  const reset = merge.ownedBy !== undefined || (merge.otherRack !== null && !snapshot.otherRackDetected)
   if (merge.ownedBy === undefined) sawOther(merge.otherRack)
-  else {
-    [ownedBy.value, otherRack.value] = [merge.ownedBy, null]
-    void scanner.resetRack()
-  }
+  else [ownedBy.value, otherRack.value] = [merge.ownedBy, null]
   if (merge.contradiction) contradiction.value = merge.contradiction
   if (merge.seen.length !== seen.value.size || merge.seen.some(k => !seen.value.has(k))) seen.value = new Set(merge.seen)
   placed()
-  if (!merge.added.length) return false
+  if (!merge.added.length) return { added: false, refused: merge.ownedBy !== undefined || merge.otherRack !== null, reset }
   const now = sectionCounts(section.value!)
   const complete = !now.missing && !now.conflicts && section.value?.kind === 'rack' && !isRelative(section.value)
   if (complete && before.missing) {
@@ -186,15 +188,47 @@ function rackSeen(snapshot: LiveRackSnapshot): boolean {
     soundAt = performance.now()
     scanner.play('new')
   }
-  return true
+  return { added: true, refused: false }
 }
-const scanner = useScanner({ mode, onRack: rackSeen, onTube: addTube, onRackCode: rackCode })
+/** The photo open large, by its ID. */
+const viewing = ref<number | null>(null)
+const sections = computed(() => scan.value?.doc.sections.map(s => s.key ?? '') ?? [])
+const scanner = useScanner({ mode, section, sections, pinnedId: viewing, onRack: rackSeen, onTube: addTube, onRackCode: rackCode })
 const { state: camera, reading } = scanner
 /** On a phone the whole rack's camera leaves the grid its place: only what is needed while it reads stays. */
 const compact = computed(() => mode.value === 'rack' && (camera.value === 'live' || camera.value === 'starting'))
-async function photos(files: File[]) {
-  const { read, failed } = await scanner.decodeFiles(files)
-  if (failed) said.value = { text: read ? tn(failed, 'En {n} foto no se leyó nada', 'En {n} fotos no se leyó nada') : t('No se leyó ningún código: acércate o usa más luz'), bad: true }
+/** Tubes of the section that are settled: those the grid counts as solved. */
+const settled = (s: ScanSection) => (s.kind === 'list' ? sectionCounts(s).tubes : Object.values(s.cells).filter(c => c.id && !c.rivals?.length && !repeated.value.has(c.id)).length)
+async function photos(files: File[], from: PhotoSource) {
+  said.value = null
+  const { read, failed, total } = await scanner.decodeFiles(files, from)
+  const s = section.value
+  // A tube refused in one of them (already in the scan) says more than the count, and another rack in view is asked about.
+  if (!s || (said.value as { bad: boolean } | null)?.bad) return
+  if (!read) {
+    if (failed && !otherRack.value && ownedBy.value === null) said.value = { text: t('No se leyó ningún código: acércate o usa más luz'), bad: true }
+    return
+  }
+  // One photo shows what it gave in the wells; and one left half way for another section says nothing.
+  if (total < 2 || read + failed < total) return
+  const n = settled(s)
+  const text = failed ? t('{read} de {total} fotos leídas · {n} resueltos', { read, total, n }) : t('{total} fotos combinadas · {n} resueltos', { total, n })
+  said.value = { text, bad: failed > 0, words: true }
+}
+
+// ---------------------------------------------------------------- the photos kept
+const sectionPhotos = computed(() => scanner.photos.value.get(section.value?.key ?? '') ?? [])
+let resume = false
+function view(id: number) {
+  // Nothing changes behind the photo while it is looked at.
+  resume = camera.value === 'live' || camera.value === 'starting'
+  scanner.pauseCamera()
+  viewing.value = id
+}
+function closePhoto() {
+  viewing.value = null
+  if (resume && camera.value !== 'off') void scanner.startCamera()
+  resume = false
 }
 
 // ---------------------------------------------------------------- the wells
@@ -237,6 +271,7 @@ function undo() {
 function fresh() {
   selected.value = last.value = said.value = otherRack.value = ownedBy.value = contradiction.value = null
   seen.value = new Set()
+  viewing.value = null
 }
 // At once, not after the page is drawn: a picture read meanwhile would go into the section that is on screen now.
 watch(session.generation, () => {
@@ -289,7 +324,7 @@ function finish() {
 }
 
 function onKey(event: KeyboardEvent) {
-  if (!scan.value || finishing.value || (event.target as HTMLElement)?.closest?.('input, textarea, select, [contenteditable]')) return
+  if (!scan.value || finishing.value || viewing.value !== null || (event.target as HTMLElement)?.closest?.('input, textarea, select, [contenteditable]')) return
   if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z') {
     event.preventDefault()
     if (scan.value.undo.length) undo()
@@ -302,7 +337,7 @@ function onKey(event: KeyboardEvent) {
   }
 }
 function onPaste(event: ClipboardEvent) {
-  if (!scan.value || finishing.value || reading.value) return
+  if (!scan.value || finishing.value || viewing.value !== null || reading.value) return
   const data = event.clipboardData
   if (!data) return
   const images: File[] = []
@@ -319,7 +354,7 @@ function onPaste(event: ClipboardEvent) {
   }
   if (!images.length) return
   event.preventDefault()
-  void photos(images)
+  void photos(images, 'paste')
 }
 const online = () => tubeLookup.retry()
 // Both hooks: kept alive, the tab is mounted once and shown many times (the same listener is added once).
@@ -327,7 +362,7 @@ const listen = () => (window.addEventListener('keydown', onKey), window.addEvent
 const unlisten = () => (window.removeEventListener('keydown', onKey), window.removeEventListener('paste', onPaste), window.removeEventListener('online', online))
 onMounted(() => (listen(), session.refresh()))
 onActivated(listen)
-onDeactivated(unlisten)
+onDeactivated(() => (unlisten(), (viewing.value = null)))
 watch(() => account.user?.id, (now, before) => {
   if (now === before) return
   scanner.stopCamera()
@@ -371,7 +406,7 @@ onBeforeUnmount(() => {
             <button type="button" :class="{ 'is-on': capture === 'single' }" :aria-pressed="capture === 'single'" data-mode="single" @click="capture = 'single'">{{ $t('Tubo a tubo') }}</button>
           </div>
           <ScanCamera v-if="section" :scanner="scanner" :mode="mode" :prefix="prefix" @typed="typed" @files="photos" @notice="said = { text: $event, bad: true }" />
-          <p v-if="said" role="status" class="rounded-md px-3 py-2 text-sm font-medium" :class="said.bad ? 'bg-amber-100 text-amber-950' : 'bg-brand-soft font-mono text-brand-text'" data-said>{{ said.text }}</p>
+          <p v-if="said" role="status" class="rounded-md px-3 py-2 text-sm font-medium" :class="said.bad ? 'bg-amber-100 text-amber-950' : ['bg-brand-soft text-brand-text', { 'font-mono': !said.words }]" data-said>{{ said.text }}</p>
           <SpecimenCard v-if="last && lastPlace && !selected && mode === 'single'" :id="last" :state="tubeLookup.states.get(last)" :here="lastPlace.here" />
           <div v-if="section?.kind === 'rack' && selected" class="hidden lg:block"><WellBar :section="section" :well="selected" :states="tubeLookup.states" :moving="moving" :target="target" :prefix="prefix" @run="run" @move="moving = $event; target = null" @swap="move(target)" @close="selected = null" /></div>
         </div>
@@ -395,6 +430,7 @@ onBeforeUnmount(() => {
           <ScanGrid v-if="section?.kind === 'rack'" ref="grid" :key="section.key" :section="section" :states="tubeLookup.states" :repeated="repeated" :seen="seen" :selected="selected" :moving="moving" :flash="typeof flash === 'string' ? flash : null" :filling="mode === 'single'" @select="pick" @confirm="run({ type: 'confirm' })" @flip="run({ type: 'flip' })" @order="run({ type: 'order', order: $event })" @empty="run({ type: 'empty', wells: $event })" />
           <ScanList v-else-if="section?.kind === 'list'" :key="section.key" :section="section" :states="tubeLookup.states" :repeated="repeated" :flash="typeof flash === 'number' ? flash : null" @run="run" />
           <p v-else class="rounded-xl border-2 border-dashed border-border-strong px-4 py-10 text-center text-fg-muted">{{ $t('Añade un rack o una lista') }}</p>
+          <ScanPhotos v-if="sectionPhotos.length" :class="{ 'max-sm:hidden': compact }" :photos="sectionPhotos" @open="view" />
         </div>
 
         <!-- On a phone the well's bar stays at the bottom edge, over the page. -->
@@ -402,6 +438,7 @@ onBeforeUnmount(() => {
           <WellBar :section="section" :well="selected" :states="tubeLookup.states" :moving="moving" :target="target" :prefix="prefix" @run="run" @move="moving = $event; target = null" @swap="move(target)" @close="selected = null" />
         </div>
       </div>
+      <ScanPhotoViewer v-if="viewing !== null && section && sectionPhotos.length" v-model:active-photo-id="viewing" :photos="sectionPhotos" :section="section" :states="tubeLookup.states" @lookup="tubeLookup.ask([$event])" @close="closePhoto" />
       <ScanFinish v-if="finishing" :session="session" :states="tubeLookup.states" @close="finishing = false" @go="finishing = false; run({ type: 'switch', section: $event })" />
     </div>
   </div>

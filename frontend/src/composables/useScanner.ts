@@ -1,12 +1,15 @@
 import { computed, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
 import { nextCamera } from '../lib/camera'
-import type { LiveRackSnapshot, OverlayDot, QualityHint } from '../lib/scan/live'
+import type { FrameBox, LiveRackSnapshot, OverlayDot, QualityHint } from '../lib/scan/live'
 import type { SingleDecodeResult } from '../lib/scan/single'
+import type { ScanSection } from '../lib/scan/types'
 import type { ScanMode } from '../lib/scan/worker'
 import { ScanWorkerClient } from '../lib/scan/workerClient'
 import type { FrameInput } from '../lib/scan/workerClient'
 import { createReadGate, useScanFeedback } from './scanFeedback'
+import { createCopier, useScanPhotos } from './scanPhotos'
+import type { PhotoSource, Shot } from './scanPhotos'
 import { useCamera } from './useCamera'
 
 /** At most 6 frames a second; fewer when a frame takes long or nothing new has been read for a while. */
@@ -24,10 +27,18 @@ export type StopReason = 'idle' | 'hidden' | 'complete' | null
 type Zooming = { min: number; max: number }
 type Extras = { torch?: boolean; zoom?: Zooming }
 
+/** `added`: it gave something new; `refused`: it is of another rack, and none of it went into the section; `reset`: clear the reader so the right rack can follow. */
+export type RackHeard = { added: boolean; refused: boolean; reset?: boolean }
+
 export interface ScannerEvents {
   mode: Ref<ScanMode>
-  /** What the rack looks like so far; true when it gave something new. */
-  onRack: (snapshot: LiveRackSnapshot) => boolean
+  /** The section on screen, which what is read goes into, and the keys of all of them: the photos kept go by them. */
+  section: Ref<ScanSection | null>
+  sections: Ref<readonly string[]>
+  /** The photo open large: it is kept while it is. */
+  pinnedId: Ref<number | null>
+  /** What the rack looks like so far, and what the section made of it. */
+  onRack: (snapshot: LiveRackSnapshot) => RackHeard
   /** A tube read on its own (once while it stays in view); true when it was added. */
   onTube: (id: string, by: 'side' | 'bottom') => boolean
   /** A rack's code read on its own. */
@@ -52,6 +63,13 @@ export function useScanner(events: ScannerEvents) {
   const frameSize = ref({ width: 0, height: 0 })
   /** «Foto nítida» or photos being read. */
   const reading = ref(false)
+  /** Which of the photos chosen is being read. */
+  const photoProgress = ref<{ current: number; total: number } | null>(null)
+  const photos = useScanPhotos(events.sections, events.pinnedId)
+  /** Copies of what is being read, to keep: the live frames' apart from the photos', which can come between. */
+  const copies = { live: createCopier(), still: createCopier() }
+  /** What the reader had of the rack at its last answer: a photo that adds nothing to it was not read. */
+  let heard = { aligned: 0, solved: 0, rackId: null as string | null }
   const decoderReady = ref(false)
   /** The reader is on this device: it works without a connection. */
   const offlineReady = ref(false)
@@ -88,6 +106,7 @@ export function useScanner(events: ScannerEvents) {
   function renew() {
     client?.terminate()
     client = null
+    heard = { aligned: 0, solved: 0, rackId: null }
     decoderReady.value = false
   }
 
@@ -140,15 +159,21 @@ export function useScanner(events: ScannerEvents) {
     const mode = events.mode.value
     const still = wanted()
     // A picture that cannot be taken (the camera just went) says nothing about the reader.
-    const input = await grab(v).catch(() => null)
-    if (!input) return
+    const taken = await grab(v, mode === 'rack' ? copies.live : undefined).catch(() => null)
+    if (!taken) return
+    const { input, shot } = taken
     try {
       if (mine !== loop || reading.value || !still()) return drop(input)
       const out = await worker().sendFrame(mode, input)
       if (!out || mine !== loop || !still()) return
       took = out.elapsedMs ?? took
       failures = 0
-      if (out.type === 'rack' && out.snapshot) heardRack(out.snapshot, v)
+      if (out.type === 'rack' && out.snapshot) {
+        const before = heard.solved
+        const { added, refused, reset } = heardRack(out.snapshot, v)
+        if (reset) await clearReader()
+        if (shot && !refused && still()) keepFrame(out.snapshot, shot, added ? Math.max(1, out.snapshot.solvedCount - before) : 0)
+      }
       else if (out.type === 'single' && out.result) heardTube(out.result)
     } catch {
       if (gone || mine !== loop) return
@@ -158,9 +183,10 @@ export function useScanner(events: ScannerEvents) {
     }
   }
   /** The picture as the worker takes it; pixels where there is no OffscreenCanvas (older iPhones). */
-  async function grab(source: HTMLVideoElement | Blob): Promise<FrameInput> {
+  async function grab(source: HTMLVideoElement | Blob, copier?: ReturnType<typeof createCopier>): Promise<{ input: FrameInput; shot: Shot | null }> {
     const image = await createImageBitmap(source as ImageBitmapSource)
-    if (typeof OffscreenCanvas !== 'undefined') return { image }
+    const shot = copier?.take(image) ?? null
+    if (typeof OffscreenCanvas !== 'undefined') return { input: { image }, shot }
     const scale = Math.min(1, WORK_SIDE / Math.max(image.width, image.height))
     const canvas = document.createElement('canvas')
     canvas.width = Math.round(image.width * scale)
@@ -169,18 +195,37 @@ export function useScanner(events: ScannerEvents) {
     context.drawImage(image, 0, 0, canvas.width, canvas.height)
     image.close()
     const { data, width, height } = context.getImageData(0, 0, canvas.width, canvas.height)
-    return { rgba: { width, height, data: data.buffer as ArrayBuffer } }
+    return { input: { rgba: { width, height, data: data.buffer as ArrayBuffer } }, shot }
   }
   const drop = (input: FrameInput) => void ('image' in input && input.image.close())
 
-  function heardRack(snapshot: LiveRackSnapshot, v: HTMLVideoElement | null) {
+  /** The photo with what was read in it, in the section it was read into. */
+  function keep(key: string, source: PhotoSource, shot: Shot, read: { frameWidth: number; frameHeight: number; boxes: FrameBox[] } | null, picture: Promise<Blob | null>, weight = 1000) {
+    const size = read?.frameWidth ? read : { frameWidth: shot.width, frameHeight: shot.height }
+    void photos.add(key, { source, weight, frameWidth: size.frameWidth, frameHeight: size.frameHeight, boxes: read?.boxes ?? [] }, picture)
+  }
+  const ofRack = (s: LiveRackSnapshot) => ({ frameWidth: s.frameWidth, frameHeight: s.frameHeight, boxes: s.frameBoxes ?? [] })
+  const ofTube = (r: SingleDecodeResult | null) => (r?.box ? { frameWidth: r.box.frameWidth, frameHeight: r.box.frameHeight, boxes: [r.box] } : null)
+  /** A live frame is kept when it gave new tubes (`gained`) or is the first with the rack's code. */
+  function keepFrame(snapshot: LiveRackSnapshot, shot: Shot, gained: number) {
+    const s = events.section.value
+    if (s?.kind !== 'rack' || !s.key) return
+    const code = snapshot.frameBoxes?.find(b => b.status === 'rack')?.id
+    const first = !!code && code === s.rackId && !photos.of(s.key).some(p => p.rackCode === code)
+    const weight = gained + (first ? 100 : 0)
+    if (weight && photos.hasRoom(s.key, weight)) keep(s.key, 'camera', shot, ofRack(snapshot), copies.live.jpeg(shot), weight)
+  }
+  function heardRack(snapshot: LiveRackSnapshot, v: HTMLVideoElement | null): RackHeard {
+    heard = { aligned: snapshot.framesAligned, solved: snapshot.solvedCount, rackId: snapshot.rackId }
     hint.value = snapshot.hint
     if (v) {
       const scale = Math.min(1, WORK_SIDE / Math.max(v.videoWidth, v.videoHeight))
       frameSize.value = { width: Math.round(v.videoWidth * scale), height: Math.round(v.videoHeight * scale) }
       overlay.value = snapshot.overlay
     }
-    if (events.onRack(snapshot)) fresh()
+    const out = events.onRack(snapshot)
+    if (out.added) fresh()
+    return out
   }
   /** Whether a tube (or a rack's code) was read. */
   function heardTube(result: SingleDecodeResult): boolean {
@@ -203,7 +248,10 @@ export function useScanner(events: ScannerEvents) {
     failures = 0
     void prepare()
     const resumed = !!camera.stream.value
+    // Paused before it was open: it goes on by itself once it is.
+    const opening = state.value === 'starting' && paused.value
     paused.value = false
+    if (opening) return
     if (!resumed) await camera.start()
     begin(resumed)
   }
@@ -217,7 +265,7 @@ export function useScanner(events: ScannerEvents) {
       zoomed.value = can?.zoom && can.zoom.max >= 2 ? false : null
     }
     fresh()
-    // Another camera chosen while paused: its picture is shown, and reading waits for «Seguir».
+    // Paused while it was starting, or another camera chosen while paused: its picture is shown, and reading waits.
     if (paused.value) return
     cancelNext()
     follow(++loop)
@@ -236,9 +284,9 @@ export function useScanner(events: ScannerEvents) {
     overlay.value = []
     hint.value = null
   }
-  /** Stops reading; the picture stays, for as long as an idle camera does. */
+  /** Stops reading; the picture stays, for as long as an idle camera does. One still starting opens paused (`begin`). */
   function pauseCamera() {
-    if (!camera.stream.value) return
+    if (state.value === 'off') return
     paused.value = true
     halt()
     fresh()
@@ -286,65 +334,96 @@ export function useScanner(events: ScannerEvents) {
     }
   }
   /** A picture read for one tube: a side label needs the reader to agree twice, so it gets a few tries. */
-  async function readSingle(source: HTMLVideoElement | Blob, still: () => boolean): Promise<boolean> {
+  async function readSingle(source: HTMLVideoElement | Blob, still: () => boolean, from: PhotoSource): Promise<boolean> {
     gate.reset()
+    const key = events.section.value?.key
+    let best: SingleDecodeResult | null = null
+    let got = false
+    let seen: Shot | null = null
     for (let k = 0; k < 5; k++) {
-      const input = await grab(source)
+      const { input, shot } = await grab(source, copies.still)
       if (!still()) return (drop(input), false)
       const out = await worker().sendFrame('single', input)
       if (!still()) return false
-      if (out?.result && heardTube(out.result)) return true
+      seen = shot
+      // A video's picture changes from one try to the next: what is kept is the last one, with its own box.
+      if (out?.result) best = out.result.box || source instanceof HTMLVideoElement ? out.result : (best ?? out.result)
+      if (out?.result && heardTube(out.result)) {
+        got = true
+        break
+      }
       if (!out) await new Promise(r => setTimeout(r, 60))
     }
-    return false
+    if (seen && key) keep(key, from, seen, ofTube(best), picture(source, seen))
+    return got
   }
+  /** The copy to keep; a photo that could not be copied is kept as it came. */
+  const picture = (source: HTMLVideoElement | Blob, shot: Shot) => copies.still.jpeg(shot).then(copy => copy ?? (source instanceof Blob ? source : null))
   /** «Foto nítida»: the picture on screen read with every method, for the wells still missing. */
   function sharpPhoto() {
     const v = video.value
     if (!v?.videoWidth) return Promise.resolve(false)
     const still = wanted()
     return heldBack(async () => {
-      if (events.mode.value === 'single') return void (await readSingle(v, still))
-      const input = await grab(v)
+      if (events.mode.value === 'single') return void (await readSingle(v, still, 'camera'))
+      const key = events.section.value?.key
+      const { input, shot } = await grab(v, copies.still)
       if (!still()) return drop(input)
       const snapshot = await worker().deepPass(input)
-      if (snapshot && still()) heardRack(snapshot, v)
+      if (!snapshot || !still()) return
+      const { refused, reset } = heardRack(snapshot, v)
+      if (reset) await clearReader()
+      if (shot && key && !refused && still()) keep(key, 'camera', shot, ofRack(snapshot), picture(v, shot))
     })
   }
   /**
    * Photos chosen by the person, read on this device into the section on screen now; `failed`: those in which nothing
-   * was read. The person going to another section leaves out the rest.
+   * was read or that were too many. The person going to another section leaves out the rest.
    */
-  async function decodeFiles(files: Iterable<File>): Promise<{ read: number; failed: number }> {
+  async function decodeFiles(files: Iterable<File>, from: PhotoSource = 'upload'): Promise<{ read: number; failed: number; total: number }> {
     feedback.wake()
-    const photos = [...files].slice(0, events.mode.value === 'rack' ? MAX_PHOTOS : 40)
+    const chosen = [...files]
+    const total = chosen.length
+    const taken = chosen.slice(0, events.mode.value === 'rack' ? MAX_PHOTOS : 40)
     let read = 0
-    let failed = photos.length
+    const key = events.section.value?.key
     const still = wanted()
     await heldBack(async () => {
-      for (const photo of photos) {
+      for (const [k, photo] of taken.entries()) {
+        photoProgress.value = { current: k + 1, total: taken.length }
         const got = await (async () => {
-          if (events.mode.value === 'single') return readSingle(photo, still)
-          const input = await grab(photo)
+          if (events.mode.value === 'single') return readSingle(photo, still, from)
+          const { input, shot } = await grab(photo, copies.still)
           if (!still()) return (drop(input), false)
           const snapshot = await worker().ingestStill(input)
           if (!snapshot || !still()) return false
-          heardRack(snapshot, null)
-          return !!snapshot.solvedCount
+          const before = heard
+          // Another rack's: it is asked about, and is not one of this section's photos.
+          const { refused, reset } = heardRack(snapshot, null)
+          if (reset) await clearReader()
+          if (refused) return false
+          if (shot && key && still()) keep(key, from, shot, ofRack(snapshot), picture(photo, shot))
+          return snapshot.framesAligned > before.aligned || snapshot.solvedCount > before.solved || (!!snapshot.rackId && !before.rackId)
         })().catch(() => false)
         if (!still()) return
-        if (got) (read++, failed--)
+        if (got) read++
       }
     })
-    return { read, failed: still() ? failed : 0 }
+    photoProgress.value = null
+    return { read, failed: still() ? total - read : 0, total }
   }
 
+  /** Clears only the worker's rack session (same section stays active, e.g. after refusing another rack's photo). */
+  async function clearReader() {
+    heard = { aligned: 0, solved: 0, rackId: null }
+    overlay.value = []
+    if (client) await client.reset().catch(() => {})
+  }
   /** The reader forgets the rack, and what is still being read is dropped: another section, another scan, a step undone. */
   async function resetRack() {
     generation++
     gate.reset()
-    overlay.value = []
-    if (client) await client.reset().catch(() => {})
+    await clearReader()
   }
   /** The person's word on the orientation, for the reader's own checks; the scan does not wait for it. */
   function tell(what: 'confirm' | 'flip' | { well: string; id: string }) {
@@ -381,7 +460,7 @@ export function useScanner(events: ScannerEvents) {
   })
   return {
     video, stream: camera.stream, devices: camera.devices, problem: camera.problem, state, stopped, hint, overlay, frameSize,
-    reading, decoderReady, offlineReady, decoderFailed, torch, zoomed, sound: feedback.sound, play: feedback.play,
+    reading, photoProgress, photos: photos.all, decoderReady, offlineReady, decoderFailed, torch, zoomed, sound: feedback.sound, play: feedback.play,
     prepare, startCamera, pauseCamera, stopCamera, switchCamera, toggleTorch, toggleZoom, sharpPhoto, decodeFiles, resetRack, tell,
   }
 }

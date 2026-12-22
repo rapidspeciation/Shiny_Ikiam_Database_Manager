@@ -30,7 +30,10 @@ function snapshot({ wells = [...WELLS], mapping = 'm1' as Mapping | null, turned
   return {
     framesProcessed: 1, framesAligned: 1, latticeFitted: true, placement: mapping ? 'assumed' : 'relative', mapping, rackId, codeCorner,
     codeBeside: mapping && codeCorner ? wellOf(mapping, ...codeCorner) : null, codeOptions: [], wells: {}, cells, solvedCount: Object.keys(cells).length,
-    corroboratedCount: 0, missingWells: [], conflicts: [], duplicateIds: [], overlay: [], hint: 'ok', contradiction: null, otherRackDetected: null,
+    corroboratedCount: 0, missingWells: [], conflicts: [], duplicateIds: [], overlay: [],
+    frameWidth: 0,
+    frameHeight: 0,
+    frameBoxes: [], hint: 'ok', contradiction: null, otherRackDetected: null,
     checkedByIds: false, mirrored: false, frameCells: {}, seenCells: [], ...over,
   }
 }
