@@ -2,7 +2,7 @@
 import { computed, nextTick, ref } from 'vue'
 import { ArrowDown, ArrowRight, Check, Maximize2, Minimize2, QrCode, RotateCw } from 'lucide-vue-next'
 import { isElsewhere, placeText } from '../../lib/scan/export'
-import { isOpen, isPristine, isRelative, missingWells, nextWell } from '../../lib/scan/rackEdit'
+import { isOpen, isPristine, isRelative, looksTurned, missingWells, nextWell } from '../../lib/scan/rackEdit'
 import { sectionCounts } from '../../lib/scan/doc'
 import type { FillOrder, LookupState, RackSection } from '../../lib/scan/types'
 import { splitTube } from '../../lib/rackDeposit'
@@ -33,6 +33,8 @@ type WellState = 'solved' | 'norow' | 'elsewhere' | 'conflict' | 'empty' | 'seen
 /** An untouched rack filled tube by tube is drawn as the person sees it: from above, A1 where it is. */
 const relative = computed(() => isRelative(props.section) && !(props.filling && isPristine(props.section)))
 const next = computed(() => (props.filling ? nextWell(props.section) : null))
+/** To confirm, and the tubes' numbers say the other way. */
+const doubt = computed(() => props.section.orientation === 'assumed' && looksTurned(props.section))
 const QUARTERS = [[0, 0], [0, 6], [4, 0], [4, 6]] as const
 /** The quarter on screen, or null for the whole rack. */
 const quarter = ref<number | null>(null)
@@ -150,6 +152,7 @@ defineExpose({ reveal })
         </span>
         <button type="button" class="btn min-h-11 sm:border-transparent max-sm:w-11 max-sm:px-0" :aria-label="$t('Girar 180°')" :title="$t('Girar 180°')" data-flip @click="$emit('flip')"><RotateCw :size="17" /> <span class="max-sm:hidden">{{ $t('Girar 180°') }}</span></button>
       </template>
+      <p v-if="doubt" class="order-last w-full text-sm text-amber-950" data-doubt>{{ $t('Los números de los tubos siguen el orden contrario: míralo desde arriba y gíralo si hace falta') }}</p>
       <span class="ml-auto flex items-center gap-1.5">
         <button v-if="quarter !== null || Object.keys(section.cells).length" type="button" class="btn min-h-11 max-sm:w-11 max-sm:px-0 lg:hidden" :aria-pressed="quarter !== null" :aria-label="quarter === null ? $t('Ampliar') : $t('Todo')" :title="quarter === null ? $t('Ampliar') : $t('Todo')" data-zoom @click="quarter = quarter === null ? 0 : null">
           <component :is="quarter === null ? Maximize2 : Minimize2" :size="17" /> <span class="max-sm:hidden">{{ quarter === null ? $t('Ampliar') : $t('Todo') }}</span>

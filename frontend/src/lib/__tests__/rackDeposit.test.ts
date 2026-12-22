@@ -82,6 +82,7 @@ describe('a rack of a deposit', () => {
   it("the server's problems in the person's words", () => {
     expect(problemText('FS1 is on FK1 and FK2 and FK3.')).toMatch(/FS1.*FK1, FK2, FK3/)
     expect(problemText('The rack code was not read: ask the person for it (printed beside a corner).')).toMatch(/Rack/)
+    expect(problemText('The evidence disagrees: rack_code_default say A1 is at photo position R1C12; tube_sequence say A1 is at photo position R8C1.')).not.toMatch(/evidence/)
     expect(problemText('something new')).toBe('something new')
   })
 

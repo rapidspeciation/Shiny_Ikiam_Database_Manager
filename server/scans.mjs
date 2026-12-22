@@ -6,7 +6,7 @@
 // A scan's document, as PUT /api/scans/:id takes and keeps it (cleanDoc; other keys are left out):
 //   { sections: [rack | list] }; `key?` in each: which section it is, whatever its place in the scan
 //   rack: { kind: 'rack', rackId, name?, order: 'columns'|'rows', orientation: 'relative'|'assumed'|'confirmed',
-//           codeSeen, codeBeside?: 'A12' (default)|'H1'|'A1'|'H12', next?, estanteria?, fila_de_rack?, caja?,
+//           codeSeen, codeBeside?: 'A12' (default)|'H1'|'A1'|'H12', byCode?: confirmed by its FluidX code alone, next?, estanteria?, fila_de_rack?, caja?,
 //           cells: { [well, or "column,row" from 0 while relative]: { id, by?, locked?, rivals? } | { empty: true, by? } } }
 //           (also taken: `wells` { A1: tube } and `empty` [wells], kept as cells)
 //   list: { kind: 'list', name?, items: [{ id, by?, at? } | { divider: a rack's code or a title }] }
@@ -83,6 +83,7 @@ function cleanRack(s, where) {
     orientation,
     codeSeen: s.codeSeen === true,
     ...optional(s, { codeBeside: v => v, next: wellName, ...Object.fromEntries(RACK_FIELDS.map(f => [f, short(80)])) }),
+    ...(s.byCode === true && orientation === 'confirmed' ? { byCode: true } : {}),
     cells,
   };
 }

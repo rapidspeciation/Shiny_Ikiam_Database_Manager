@@ -60,6 +60,8 @@ export default {
   'Falta ver el código del rack': 'The rack code has not been seen',
   'Apunta a la esquina del código, o toca el tubo de una esquina': 'Point at the corner with the code, or tap a corner tube',
   'Código junto a {well} (probable)': 'Code beside {well} (likely)',
+  'Los números de los tubos siguen el orden contrario: míralo desde arriba y gíralo si hace falta':
+    'The tube numbers run the opposite way: look from above and rotate it if needed',
   'Orientación confirmada': 'Orientation confirmed',
   'Orden de llenado': 'Filling order',
   'Siguiente:': 'Next:',

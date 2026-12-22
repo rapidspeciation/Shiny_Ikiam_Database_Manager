@@ -4,7 +4,7 @@
 
 import { apply, fitLattice, invert } from '../rack/lattice.ts'
 import type { LatticeFit, Point2D } from '../rack/lattice.ts'
-import { alignFrame, flipMapping, key, move, unkey } from '../rack/merge.ts'
+import { alignFrame, flipMapping, key, move, needsQuarterTurn, unkey } from '../rack/merge.ts'
 import type { FrameAlignment } from '../rack/merge.ts'
 import { looksLikeDataMatrix } from '../rack/squares.ts'
 import type { GrayImage, Square } from '../rack/squares.ts'
@@ -231,10 +231,9 @@ export class LiveRackSession {
       }
       lattice = fitTubes()
       if (lattice) {
-        const coords = [...lattice.nodes.keys()].map(unkey)
-        const spanX = Math.max(...coords.map(c => c[0])) - Math.min(...coords.map(c => c[0]))
-        const spanY = Math.max(...coords.map(c => c[1])) - Math.min(...coords.map(c => c[1]))
-        align = { turn: spanY > spanX ? 1 : 0, shift: [0, 0] }
+        const rackSq = state.rackSquare as Square | null
+        const rackAt = rackSq && apply(invert(lattice.H), [rackSq.x, rackSq.y])
+        align = { turn: needsQuarterTurn([...lattice.nodes.keys()].map(unkey), rackAt) ? 1 : 0, shift: [0, 0] }
       }
     } else {
       const anchors = buildAnchorMap(this.votes)

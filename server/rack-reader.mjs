@@ -13,6 +13,7 @@ import { prepareZXingModule, readBarcodes } from './vendor/zxing-wasm/es/reader/
 import {
   COLS,
   CORNER_WELLS,
+  FLUIDX_RACK_ID,
   RACK_ID,
   ROW_LETTERS,
   ROWS,
@@ -54,6 +55,7 @@ import {
 export {
   COLS,
   CORNER_WELLS,
+  FLUIDX_RACK_ID,
   RACK_ID,
   ROW_LETTERS,
   ROWS,

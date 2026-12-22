@@ -71,9 +71,9 @@ test("Franz's rack photo: at least 92 of 96 tubes, every one where its ID says, 
   assert.equal(one.rack?.text, 'FK00274230');
   const m = mergeReadings([one]);
   assert.equal(m.orientation.mapping, 'm1');
-  // The code beside A12 (the team's racks) places it; the IDs, pre-loaded in sequence here, check it.
+  // The code beside A12 (a FluidX rack's) places it, confirmed; the IDs, pre-loaded in sequence here, check it.
   assert.deepEqual(m.orientation.basis, ['rack_code_default', 'tube_sequence']);
-  assert.equal(m.orientation.assumed, true);
+  assert.equal(m.orientation.assumed, false);
   assert.equal(m.orientation.checked_by_ids, true);
   // Without the code's corner the IDs alone do not decide: the person is asked, with the IDs' hint.
   const noCode = mergeReadings([{ ...one, rack: null }]);
@@ -100,7 +100,7 @@ test('rack_read_photos → rack_report: the Anexo1 sheet, refused while a well i
   const { tools, rackReportsDir } = await setup(REAL ? {} : { readPhoto: () => rackReading() });
   const read = await tools.run('rack_read_photos', { photos: ['/somewhere/thread-1-rack.jpg'] }, franz);
   assert.equal(read.rack_id, 'FK00274230');
-  assert.match(read.orientation.a1, /^assumed: the rack code beside A12/);
+  assert.match(read.orientation.a1, /^confirmed by the rack code: the rack code beside A12/);
   assert.ok(read.tubes_read >= 92);
   for (const [well, id] of Object.entries(read.wells)) assert.equal(id, expected(well));
   const open = read.missing.map(m => m.well);
@@ -248,7 +248,7 @@ test('a partly filled rack without its code: the IDs prove the mirror, not where
   // With the rack's code beside the top-left tube (R1C1), its row is the rack's first: the wells are known.
   const coded = await setup({ readPhoto: async () => readingOf(allCells(([, r]) => r > 0), { text: 'FK00274230', at: [-0.95, 0], corner: [0, 0] }) });
   const again = await coded.tools.run('rack_read_photos', { photos: ['thread-1-rack.jpg'] }, franz);
-  assert.match(again.orientation.a1, /^assumed: the rack code beside A12/);
+  assert.match(again.orientation.a1, /^confirmed by the rack code: the rack code beside A12/);
   assert.equal(again.wells.B1, 'FS50849234');
   assert.deepEqual(again.missing.map(m => m.well).sort(), Array.from({ length: 12 }, (_, k) => `A${k + 1}`).sort());
 });
@@ -279,8 +279,39 @@ test("the rack code beyond the short side: rows A..G stay A..G (the code's side 
   // Tubes on rows A..G (frame rows 0..6), the code above the top-left tube; row H empty.
   const { tools } = await setup({ readPhoto: async () => readingOf(allCells(([, r]) => r < 7), { text: 'FK00274230', at: [0, -0.95], corner: [0, 0] }) });
   const read = await tools.run('rack_read_photos', { photos: ['thread-1-rack.jpg'] }, franz);
-  assert.match(read.orientation.a1, /^assumed: the rack code beside A12/);
+  assert.match(read.orientation.a1, /^confirmed by the rack code: the rack code beside A12/);
   assert.equal(read.wells.A1, 'FS50849233');
   assert.equal(read.wells.G12, 'FS50849327');
   assert.deepEqual(read.missing.map(m => m.well).sort(), Array.from({ length: 12 }, (_, k) => `H${k + 1}`).sort());
+});
+
+test('rack_read_photos: a FluidX rack is confirmed by its code at A12 or H12 unless its IDs run the other way; a Sanger one is assumed', async () => {
+  const read = async (text, corner, id) => {
+    const cells = allCells().map(([c, r]) => [c, r, id?.(c, r) ?? `FS${63886000 + (((r * 12 + c) * 37) % 96) * 3}`]);
+    const { tools } = await setup({ readPhoto: async () => readingOf(cells, { text, at: [corner[0] ? 11.95 : -0.95, corner[1]], corner }) });
+    return { tools, out: await tools.run('rack_read_photos', { photos: ['thread-1-rack.jpg'] }, franz) };
+  };
+  for (const text of ['FK00274230', 'FH00274230', 'FE00274230'])
+    for (const [corner, well] of [[[0, 0], 'A12'], [[0, 7], 'H12'], [[11, 0], 'H12']]) {
+      const { orientation: o } = (await read(text, corner)).out;
+      assert.deepEqual([o.rack_code_beside, o.assumed, o.problems], [well, false, undefined], `${text} ${corner}`);
+      assert.match(o.a1, /^confirmed by the rack code/);
+    }
+  const sanger = (await read('SA00274230', [0, 0])).out.orientation;
+  assert.equal(sanger.assumed, true);
+  assert.match(sanger.a1, /^assumed: the rack code beside A12: confirm with the person/);
+
+  // In sequence from the opposite corner: placed by the code, nothing made until the person says.
+  const { tools, out } = await read('FK00274230', [0, 0], (c, r) => `FS${50849233 + c * 8 + 7 - r}`);
+  assert.equal(out.orientation.assumed, true);
+  assert.match(out.orientation.a1, /^assumed: the rack code beside A12, but the tubes' IDs run the other way/);
+  assert.match(out.orientation.problems[0], /^The evidence disagrees/);
+  const rack = { reading: out.reading };
+  const refused = await tools.run('rack_report', { responsable: 'X', racks: [rack] }, franz);
+  assert.match(refused.problems[0], /The evidence disagrees/);
+  const state = entry => tools.state({ racks: [{ ...rack, ...entry }] }, franz);
+  assert.deepEqual([state({}).newRows.length, state({}).deposit.racks[0].assumed], [0, true]);
+  assert.equal(state({ confirmed: true }).newRows.length, 96);
+  const turned = state({ code_beside: 'H1', confirmed: true });
+  assert.deepEqual([turned.deposit.racks[0].wells.A1.t, turned.deposit.racks[0].problems], ['FS50849233', []]);
 });

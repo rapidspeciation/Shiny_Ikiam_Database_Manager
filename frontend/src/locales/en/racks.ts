@@ -52,8 +52,11 @@ export default {
   'Rack sin código': 'Rack without a code',
   '{n} tubo leído de las fotos': '{n} tube read from the photos',
   '{n} tubos leídos de las fotos': '{n} tubes read from the photos',
-  'Supuesto: en los racks del equipo el código está junto a A12. Míralo desde arriba y confírmalo':
-    "Assumed: on the team's racks the code sits beside A12. Look from above and confirm it",
+  'Supuesto: el código estaría junto a {well}. Míralo desde arriba y confírmalo':
+    'Assumed: the code would be beside {well}. Look from above and confirm it',
+  'Los racks FluidX tienen el código junto a A12 o H12': 'FluidX racks have the code beside A12 or H12',
+  'Los números de los tubos siguen el orden contrario: confirma junto a qué esquina está el código, o gira el rack':
+    'The tube numbers run the opposite way: confirm which corner the code is beside, or turn the rack',
   'Confirmado por la persona': 'Confirmed by the person',
   'Código junto a {well}': 'Code beside {well}',
   'la secuencia de números de los tubos lo apoya': "the tubes' number sequence supports it",

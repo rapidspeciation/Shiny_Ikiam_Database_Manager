@@ -5,7 +5,10 @@
 /** How a tube's ID was read: the rack's bottom, the tube's side or bottom, or typed. */
 export type ScanBy = 'rack' | 'side' | 'bottom' | 'typed'
 export type FillOrder = 'columns' | 'rows'
-/** relative: A1 is not known; assumed: the code beside A12, as on the team's racks; confirmed: by the person. */
+/**
+ * relative: A1 is not known; assumed: the code beside A12, as on the team's racks, or in doubt; confirmed: by the person,
+ * or by a FluidX rack's code (`byCode`).
+ */
 export type Orientation = 'relative' | 'assumed' | 'confirmed'
 export type CodeCorner = 'A12' | 'H1' | 'A1' | 'H12'
 
@@ -32,6 +35,8 @@ export interface RackSection {
   /** The camera saw the rack's code at the corner `codeBeside`. */
   codeSeen: boolean
   codeBeside?: CodeCorner
+  /** Confirmed by its FluidX code alone, not by the person: tubes in the opposite sequence put it in doubt again. */
+  byCode?: true
   /** The well the next tube goes to, when the person moved it (else the first open one, see nextWell). */
   next?: string
   estanteria?: string

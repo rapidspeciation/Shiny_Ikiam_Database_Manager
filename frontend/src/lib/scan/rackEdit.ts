@@ -1,7 +1,7 @@
 // A rack section's edits, each a pure function: wells filled one by one, moved, shifted, said empty, and the rack
 // turned. While the orientation is relative the cells are keyed "column,row" as the camera sees them.
 
-import { COLS, CORNER_WELLS, RACK_ID, ROWS, ROW_LETTERS, WELLS, fillOrder, isTubeId, normalizeId, parseWell, rowFillOrder, turnedWell, wellOf } from '../rack/wells.ts'
+import { COLS, CORNER_WELLS, RACK_ID, ROWS, ROW_LETTERS, WELLS, fillOrder, isTubeId, normalizeId, parseWell, rowFillOrder, sequenceSaysTurned, turnedWell, wellOf } from '../rack/wells.ts'
 import { makeKey } from './types.ts'
 import type { CodeCorner, Edit, FillOrder, RackSection, ScanBy, ScanCell } from './types.ts'
 
@@ -33,6 +33,8 @@ export const coordOf = (relative: boolean, key: string): Coord => (relative ? pa
 export const keyOf = (relative: boolean, [c, r]: Coord): string => (relative ? `${c},${r}` : wellOf('m1', c, r))
 
 export const isRelative = (s: RackSection) => s.orientation === 'relative'
+/** The tubes' IDs run in sequence only with the rack turned: it may be the wrong way round. */
+export const looksTurned = (s: RackSection) => !isRelative(s) && sequenceSaysTurned(new Map(Object.entries(s.cells).flatMap(([w, c]) => (c.id ? [[w, c.id] as const] : []))))
 /** Nothing read nor said about the rack yet. */
 export const isPristine = (s: RackSection) => isRelative(s) && !Object.keys(s.cells).length
 /**
@@ -226,7 +228,7 @@ export const setFillOrder = (s: RackSection, order: FillOrder): RackSection => (
 
 export const confirmOrientation = (s: RackSection): RackSection => (s.orientation === 'assumed' ? { ...s, orientation: 'confirmed' } : s)
 /** The rack turned 180° (a photo's only other mirror): every well with what it holds, the next one, and the code's corner. */
-export function flipOrientation(s: RackSection): RackSection {
+export function flipOrientation({ byCode: _byCode, ...s }: RackSection): RackSection {
   const relative = isRelative(s)
   const turn = (key: string) => (relative ? keyOf(true, turnCoord(parseCell(key))) : turnedWell(key))
   return {

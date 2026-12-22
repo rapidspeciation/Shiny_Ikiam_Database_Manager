@@ -69,6 +69,7 @@ describe('Partial-rack lattice & empty-hole false-positive regression', () => {
     const snap = await session.ingestStill(img)
 
     expect(snap.rackId).toBe('FK01585079')
+    expect(snap.placement).toBe('confirmed')
     expect(snap.codeBeside).toBe('A12')
     expect(snap.solvedCount).toBe(37)
     expect(snap.wells).toEqual(expectedPartialWells())
@@ -144,6 +145,7 @@ describe('Partial-rack lattice & empty-hole false-positive regression', () => {
       const reading = await server.readOne(photo)
       expect(reading.rack?.text, name).toBe('FK01585079')
       const merged = server.mergeReadings([reading])
+      expect(merged.orientation, name).toMatchObject({ rack_code_beside: 'A12', assumed: false })
       const wells = Object.fromEntries(
         [...merged.cells].flatMap(([k, cell]) => (cell.id ? [[wellOf(merged.orientation.mapping, ...(k.split(',').map(Number) as [number, number])), cell.id]] : [])),
       )

@@ -34,14 +34,14 @@ const seed = () => ({
   ],
 });
 
-async function setup({ drive = null, protect = false } = {}) {
+async function setup({ drive = null, protect = false, read = readPhoto } = {}) {
   const store = new Store({ localMode: true }, { sheets: new LocalSheets(seed()) });
   await store.sync({ sheets: Object.keys(seed()) });
   const home = mkdtempSync(join(tmpdir(), 'deposit-t3-'));
   mkdirSync(join(home, 'userdata', 'attachments'), { recursive: true });
   copyFileSync(RACK_PHOTO, join(home, 'userdata', 'attachments', 'thread-1-rack.jpg'));
   const rackReportsDir = mkdtempSync(join(tmpdir(), 'deposit-reports-'));
-  const config = { t3: { home }, rackReportsDir, publicUrl: 'https://app.test', rackReadPhoto: readPhoto, ...(drive ? { drive } : {}) };
+  const config = { t3: { home }, rackReportsDir, publicUrl: 'https://app.test', rackReadPhoto: read, ...(drive ? { drive } : {}) };
   const assistant = createAssistant({ store, config });
   store.db
     .prepare("INSERT INTO users(id,username,display_name,role,salt,password_hash,active,created_at) VALUES('u-franz','franz','Franz Chandi','editor','s','h',1,'2026-01-01')")
@@ -60,14 +60,14 @@ test('a rack read goes at once into a deposit proposal: grid, defaults, the tube
   const { call, list } = await setup();
   const read = await call('rack_read_photos', { photos: ['thread-1-rack.jpg'] });
   assert.equal(read.rack_id, 'FK00274230');
-  // The code's corner places A1 (the team's racks: beside A12), an assumption the IDs here happen to check.
+  // The code's corner places A1 (a FluidX rack: beside A12), nothing to confirm; the IDs here happen to check it.
   assert.deepEqual(read.orientation.basis, ['rack_code_default', 'tube_sequence']);
-  assert.equal(read.orientation.assumed, true);
+  assert.equal(read.orientation.assumed, false);
   const d = read.deposit;
   assert.ok(d.proposalId);
   assert.equal(d.responsable, 'Franz Chandi');
   assert.equal(d.ultracongelador, 'LBI062');
-  assert.ok(d.ask.some(a => /confirm the rack code sits beside A12/.test(a)));
+  assert.ok(!d.ask.some(a => /confirm the rack code/.test(a)));
   assert.ok(d.ask.some(a => /estanteria, fila_de_rack, caja/.test(a)));
   const [rack] = d.racks;
   assert.equal(rack.tubes.same, 1);
@@ -97,7 +97,7 @@ test('a rack read goes at once into a deposit proposal: grid, defaults, the tube
   assert.equal(p.deposit.racks[0].wells.A2.s, 'new');
   assert.ok(p.deposit.racks[0].missing.includes('A1'));
   assert.deepEqual(p.deposit.racks[0].code_options, ['A12', 'H1']);
-  assert.equal(p.deposit.racks[0].assumed, true);
+  assert.equal(p.deposit.racks[0].assumed, false);
   // The sheet's own tube at H12 of this rack (not in the photos): marked on that well.
   assert.deepEqual(p.deposit.racks[0].sheet_here, { H12: 'FS11111111' });
   assert.ok(p.page?.photos >= 1, 'the rack photo beside the table');
@@ -116,6 +116,11 @@ test('the person turns the rack (code beside H1): the wells and the rows follow;
   let [p] = await list();
   // Turned: the tube that was in A2 is now in H11 (the other mirror of the same photo).
   assert.equal(p.deposit.racks[0].wells.H11.t, read.wells.A2);
+  // Its photos read again: as the person turned it, not as the code alone would have it.
+  const again = await call('rack_read_photos', { photos: ['thread-1-rack.jpg'] });
+  assert.deepEqual([again.deposit.proposalId, again.deposit.racks[0].code_beside], [id, 'H1']);
+  const third = (await call('rack_read_photos', { photos: ['thread-1-rack.jpg'] })).deposit.racks[0];
+  assert.deepEqual([third.code_beside, third.assumed], ['H1', false]);
   const back = await http('POST', `/api/chat/proposals/${id}/rack`, { racks: [{ rack: '1', code_beside: 'A12', estanteria: '2', fila_de_rack: '1', caja: '3' }], responsable: 'Ana P.' });
   assert.equal(back.status, 200);
   p = back.body.proposal;
@@ -137,6 +142,48 @@ test('the person turns the rack (code beside H1): the wells and the rows follow;
   await call('rack_deposit', { racks: [{ rack: '1', fill: { [open[0]]: expected(open[0]) } }] });
   const bad = await http('POST', `/api/chat/proposals/${id}/rack`, { racks: [{ rack: 'FK00000001', caja: '1' }] });
   assert.equal(bad.status, 400);
+});
+
+/** A full rack read with its code beside the photo's top-left tube. */
+const codedReading = (text, id) => async () => ({
+  tubes: new Map(Array.from({ length: 96 }, (_, k) => [`${k % 12},${Math.floor(k / 12)}`, id(k % 12, Math.floor(k / 12))])),
+  seen: new Set(),
+  rack: { text, at: [-0.95, 0], corner: [0, 0] },
+  lattice: true,
+});
+
+test("a rack whose IDs run against its code stays blocked until the person says, whatever else is saved or read again", async () => {
+  const { call, http, list } = await setup({ read: codedReading('FK00274230', (c, r) => `FS${50849233 + c * 8 + 7 - r}`) });
+  const blocked = async (d, when) => {
+    assert.equal(d.racks[0].assumed, true, when);
+    assert.ok(d.ask.some(a => /The evidence disagrees/.test(a)), when);
+    assert.ok(d.ask.some(a => /confirm the rack code sits beside A12/.test(a)), when);
+    const [p] = await list();
+    assert.equal(p.changes.length, 0, when);
+    for (const files of ['rack-files', 'rack-changes']) assert.equal((await http('POST', `/api/chat/proposals/${p.id}/${files}`, {})).status, 409, `${when}: ${files}`);
+  };
+  const photos = { photos: ['thread-1-rack.jpg'] };
+  await blocked((await call('rack_read_photos', photos)).deposit, 'read');
+  await blocked(await call('rack_deposit', { racks: [{ rack: '1', estanteria: '2' }] }), 'shelf only');
+  await blocked(await call('rack_deposit', { racks: [{ rack: '1', fila_de_rack: '1', caja: '3' }] }), 'saved again');
+  await blocked((await call('rack_read_photos', photos)).deposit, 'read again');
+  const said = await call('rack_deposit', { racks: [{ rack: '1', confirmed: true }] });
+  assert.equal(said.racks[0].assumed, false);
+  assert.equal((await list())[0].changes.length, 96);
+  // Confirmed at the corner shown: it stands when only a field is saved, and when read again.
+  await call('rack_deposit', { racks: [{ rack: '1', caja: '4' }] });
+  const again = (await call('rack_read_photos', photos)).deposit.racks[0];
+  assert.deepEqual([again.code_beside, again.assumed], ['A12', false]);
+  assert.equal((await list())[0].changes.length, 96);
+});
+
+test('a Sanger rack read twice is still to be confirmed', async () => {
+  const { call } = await setup({ read: codedReading('SA00274230', (c, r) => `FS${63886000 + (((r * 12 + c) * 37) % 96) * 3}`) });
+  for (const when of ['read', 'read again']) {
+    const { deposit } = await call('rack_read_photos', { photos: ['thread-1-rack.jpg'] });
+    assert.deepEqual([deposit.racks[0].code_beside, deposit.racks[0].assumed], ['A12', true], when);
+    assert.ok(deposit.ask.some(a => /confirm the rack code sits beside A12/.test(a)), when);
+  }
 });
 
 test('the .xlsx from the sidebar, refused while wells are open; the Drive copy on click, in «Depósitos LBI (racks)»', async () => {

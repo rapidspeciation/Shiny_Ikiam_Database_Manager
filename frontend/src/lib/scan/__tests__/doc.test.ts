@@ -6,7 +6,7 @@ import { isElsewhere, scanRows, scanTsv } from '../export.ts'
 import { appendTube, newList } from '../listEdit.ts'
 import type { LiveRackSnapshot } from '../live.ts'
 import { createTubeLookup } from '../lookup.ts'
-import { clearWell, confirmOrientation, editWellId, flipOrientation, insertAndShiftWell, markUnseenEmpty, markWellEmpty, moveOrSwapWell, newRack, orderedWells, removeAndShiftWell, setCornerAnchor, setFillOrder, setNextWell, settleWell } from '../rackEdit.ts'
+import { clearWell, confirmOrientation, editWellId, flipOrientation, insertAndShiftWell, looksTurned, markUnseenEmpty, markWellEmpty, moveOrSwapWell, newRack, orderedWells, removeAndShiftWell, setCornerAnchor, setFillOrder, setNextWell, settleWell } from '../rackEdit.ts'
 import { SCAN_ID, makeScanId } from '../types.ts'
 import type { ListSection, RackSection, ScanCommand, ScanRecord } from '../types.ts'
 
@@ -28,7 +28,7 @@ function snapshot({ wells = [...WELLS], mapping = 'm1' as Mapping | null, turned
     }
   const codeCorner: [number, number] | null = code ? (turned ? [11, 7] : [0, 0]) : null
   return {
-    framesProcessed: 1, framesAligned: 1, latticeFitted: true, placement: mapping ? 'assumed' : 'relative', mapping, rackId, codeCorner,
+    framesProcessed: 1, framesAligned: 1, latticeFitted: true, placement: !mapping ? 'relative' : code && /^F[KHE]/.test(rackId ?? '') ? 'confirmed' : 'assumed', mapping, rackId, codeCorner,
     codeBeside: mapping && codeCorner ? wellOf(mapping, ...codeCorner) : null, codeOptions: [], wells: {}, cells, solvedCount: Object.keys(cells).length,
     corroboratedCount: 0, missingWells: [], conflicts: [], duplicateIds: [], overlay: [],
     frameWidth: 0,
@@ -147,15 +147,59 @@ describe('mistakes put right', () => {
 })
 
 describe('the camera over a rack', () => {
-  it('relative until the code is seen, then probable, then confirmed by the person only', () => {
+  it('relative until the code is seen; then a FluidX rack is confirmed, any other probable until the person confirms it', () => {
     let s = applyLiveRackSnapshot(newRack(), snapshot({ mapping: null })).section
     expect(s.orientation).toBe('relative')
     expect(Object.keys(s.cells).every(k => /^\d+,\d$/.test(k))).toBe(true)
+    const sanger = applyLiveRackSnapshot(s, snapshot({ rackId: 'SA00274230', code: true })).section
+    expect(sanger).toMatchObject({ orientation: 'assumed', codeSeen: true, codeBeside: 'A12', rackId: 'SA00274230' })
+    expect(sanger.byCode).toBeUndefined()
+    expect(confirmOrientation(sanger).orientation).toBe('confirmed')
     s = applyLiveRackSnapshot(s, snapshot({ rackId: 'FK00274230', code: true })).section
-    expect(s).toMatchObject({ orientation: 'assumed', codeSeen: true, codeBeside: 'A12', rackId: 'FK00274230' })
+    expect(s).toMatchObject({ orientation: 'confirmed', byCode: true, codeSeen: true, codeBeside: 'A12', rackId: 'FK00274230' })
     expect(ids(s)).toEqual(TRUE_WELLS)
-    expect(applyLiveRackSnapshot(s, snapshot({ rackId: 'FK00274230', code: true })).changed).toBe(false)
-    expect(confirmOrientation(s).orientation).toBe('confirmed')
+    expect(applyLiveRackSnapshot(s, snapshot({ rackId: 'FK00274230', code: true }))).toMatchObject({ changed: false, contradiction: null })
+  })
+  it('a FluidX rack with its code at H12 is confirmed there, turns to A1, and stays as the person turned it', () => {
+    // The camera holds it with the code at the bottom left of the picture.
+    const h12 = snapshot({ rackId: 'FH00274230', code: true, over: { codeCorner: [0, 7], codeBeside: 'H12' } })
+    const s = applyLiveRackSnapshot(newRack(), h12).section
+    expect(s).toMatchObject({ orientation: 'confirmed', codeBeside: 'H12' })
+    expect(ids(s)).toEqual(TRUE_WELLS)
+    const turned = flipOrientation(s)
+    expect(turned).toMatchObject({ orientation: 'confirmed', codeBeside: 'A1' })
+    expect(turned.byCode).toBeUndefined()
+    expect(applyLiveRackSnapshot(turned, h12)).toMatchObject({ changed: false, contradiction: null })
+    // Placed by hand first, two tubes: the code at H12 is where such a rack has it, at A1 it is not.
+    expect(applyLiveRackSnapshot(filled(2), h12)).toMatchObject({ contradiction: null, section: { orientation: 'confirmed', codeBeside: 'H12' } })
+    expect(applyLiveRackSnapshot(flipOrientation(filled(2)), h12).contradiction).toBe('A1')
+  })
+  it('probable from its first tubes, a FluidX rack is confirmed once its code is certain, not over the person', () => {
+    const early = snapshot({ rackId: 'FK00274230', code: true, wells: ['A12', 'B12'], over: { placement: 'assumed' } })
+    const sure = snapshot({ rackId: 'FK00274230', code: true })
+    const s = applyLiveRackSnapshot(newRack(), early).section
+    expect(s.orientation).toBe('assumed')
+    expect(applyLiveRackSnapshot(s, sure).section).toMatchObject({ orientation: 'confirmed', byCode: true, codeBeside: 'A12' })
+    // Turned meanwhile, or a well set by the person: theirs to confirm.
+    expect(applyLiveRackSnapshot(flipOrientation(s), sure).section).toMatchObject({ orientation: 'assumed', codeBeside: 'H1' })
+    expect(applyLiveRackSnapshot(editWellId(s, 'C1', tube(700)).section, sure).section.orientation).toBe('assumed')
+  })
+  it('tubes read later in sequence the other way put a rack confirmed by its code in doubt; one the person turned is left', () => {
+    const opposite = (wells: readonly string[]) => {
+      const snap = snapshot({ rackId: 'FK00274230', code: true, wells: [...wells] })
+      for (const [w, c] of Object.entries(snap.cells)) c.id = TRUE_WELLS[turnedWell(w)]!
+      return snap
+    }
+    const first = applyLiveRackSnapshot(newRack(), opposite(['A1', 'B1', 'C1'])).section
+    expect(first).toMatchObject({ orientation: 'confirmed', codeBeside: 'A12' })
+    // The reader may be a new one that has not seen the rest: the section's own tubes decide.
+    const doubt = applyLiveRackSnapshot(first, opposite(WELLS)).section
+    expect(doubt).toMatchObject({ orientation: 'assumed', codeBeside: 'A12' })
+    expect(looksTurned(doubt)).toBe(true)
+    expect(applyLiveRackSnapshot(doubt, opposite(WELLS)).changed).toBe(false)
+    const sure = confirmOrientation(doubt)
+    expect(applyLiveRackSnapshot(sure, opposite(WELLS)).section.orientation).toBe('confirmed')
+    expect(applyLiveRackSnapshot(flipOrientation(first), opposite(WELLS)).section).toMatchObject({ orientation: 'confirmed', codeBeside: 'H1' })
   })
   it('a relative rack keeps its tubes as the picture grows on every side', () => {
     const left = WELLS.filter(w => Number(w.slice(1)) > 4)
@@ -201,7 +245,7 @@ describe('the camera over a rack', () => {
     expect(wrong.section.cells.H12!.id).toBe(tube(0))
     expect(wrong.section).toMatchObject({ orientation: 'confirmed', codeBeside: 'H1' })
   })
-  it('no tube or one filled by hand does not say how the camera holds the rack: probable until confirmed', () => {
+  it('one tube filled by hand and a FluidX code that agree place the rack; without that agreement it is probable until confirmed', () => {
     const seen = snapshot({ rackId: 'FK00274230', code: true })
     const emptyFirst = markWellEmpty(newRack(), 'A1').section
     const from = (s: RackSection, snap: LiveRackSnapshot) => applyLiveRackSnapshot(s, snap).section
@@ -209,13 +253,24 @@ describe('the camera over a rack', () => {
     expect(from(emptyFirst, seen)).toMatchObject({ orientation: 'assumed', codeBeside: 'A12' })
     expect(from(emptyFirst, seen).cells.A1).toMatchObject({ empty: true, rivals: [tube(0)] })
     const one = from(filled(1), seen)
-    expect(one.orientation).toBe('assumed')
+    expect(one).toMatchObject({ orientation: 'confirmed', byCode: true, codeBeside: 'A12' })
     expect(ids(one)).toEqual(TRUE_WELLS)
-    // Read again and again, it stays so; only the person confirms it.
-    expect(from(one, seen).orientation).toBe('assumed')
-    expect(from(confirmOrientation(one), seen).orientation).toBe('confirmed')
+    // With another maker's code, read again and again, it stays probable; only the person confirms it.
+    const sanger = snapshot({ rackId: 'SA00274230', code: true })
+    const probable = from(filled(1), sanger)
+    expect(probable.orientation).toBe('assumed')
+    expect(from(probable, sanger).orientation).toBe('assumed')
+    expect(from(confirmOrientation(probable), sanger).orientation).toBe('confirmed')
+    // The tube the person put in A1 is read in B1: it stays where they put it, and the rack is asked about.
+    const moved = snapshot({ rackId: 'FK00274230', code: true })
+    moved.cells.A1!.id = tube(1)
+    moved.cells.B1!.id = tube(0)
+    const against = from(filled(1), moved)
+    expect(against.orientation).toBe('assumed')
+    expect(from(against, moved).orientation).toBe('assumed')
+    expect(against.cells.A1).toMatchObject({ id: tube(0), locked: true, rivals: [tube(1)] })
     // The code beside H1 in fact: the one tube tells the likelier way, still to confirm.
-    const other = from(filled(1), snapshot({ rackId: 'FK00274230', turned: true, over: { codeCorner: [0, 0], codeBeside: 'A12' } }))
+    const other = from(filled(1), snapshot({ rackId: 'FK00274230', turned: true, over: { placement: 'confirmed', codeCorner: [0, 0], codeBeside: 'A12' } }))
     expect(other).toMatchObject({ orientation: 'assumed', codeBeside: 'H1' })
     expect(ids(other)).toEqual(TRUE_WELLS)
     // Several by hand, none of them read by the camera: nothing agrees.
@@ -223,6 +278,40 @@ describe('the camera over a rack', () => {
     expect(apart.orientation).toBe('assumed')
     // Two that agree prove it.
     expect(from(filled(2), seen)).toMatchObject({ orientation: 'confirmed', codeSeen: true })
+  })
+  it('two tubes typed one column off do not shift the rack its code places: it is asked about', () => {
+    const [one, two] = ['FS00000001', 'FS00000002']
+    const typed = editWellId(editWellId(newRack(), 'A1', one).section, 'B1', two).section
+    const snap = snapshot({ rackId: 'FK12345678', code: true, wells: ['A2', 'B2', 'C2', 'A1', 'A12'] })
+    snap.cells.A2!.id = one
+    snap.cells.B2!.id = two
+    const merge = applyLiveRackSnapshot(typed, snap)
+    expect(merge.section).toMatchObject({ orientation: 'assumed', codeSeen: true, codeBeside: 'A12' })
+    expect(merge.section.byCode).toBeUndefined()
+    // What the person typed stays, with the tube read there beside it; the others are where the camera has them.
+    expect(merge.section.cells.A1).toMatchObject({ id: one, locked: true, rivals: [TRUE_WELLS.A1] })
+    expect(ids(merge.section)).toEqual({ A1: one, B1: two, C2: TRUE_WELLS.C2, A12: TRUE_WELLS.A12 })
+    expect(applyLiveRackSnapshot(merge.section, snap).section.orientation).toBe('assumed')
+  })
+  it('a rack the person turned goes on turned with a new reader that sees only new tubes', () => {
+    const first = applyLiveRackSnapshot(newRack(), snapshot({ rackId: 'FK00274230', code: true, wells: ['A1', 'B1', 'A12', 'B12'] })).section
+    const turned = flipOrientation(first)
+    const merge = applyLiveRackSnapshot(turned, snapshot({ rackId: 'FK00274230', code: true, wells: ['D1', 'D12'] }))
+    expect(merge).toMatchObject({ contradiction: null, section: { orientation: 'confirmed', codeBeside: 'H1' } })
+    expect([...merge.added].sort()).toEqual(['E1', 'E12'])
+    expect(ids(merge.section)).toEqual({ ...ids(turned), E12: TRUE_WELLS.D1, E1: TRUE_WELLS.D12 })
+    // Not turned: as the camera has them.
+    expect(applyLiveRackSnapshot(first, snapshot({ rackId: 'FK00274230', code: true, wells: ['D1', 'D12'] })).added.sort()).toEqual(['D1', 'D12'])
+  })
+  it('of several tubes by hand, one that agrees with the code is not enough: the others may be in the wrong well', () => {
+    // C1's tube typed in B1, which is empty.
+    const typed = editWellId(editWellId(newRack(), 'A1', TRUE_WELLS.A1!).section, 'B1', TRUE_WELLS.C1!).section
+    const seen = (...without: string[]) => snapshot({ rackId: 'FK00274230', code: true, wells: WELLS.filter(w => !without.includes(w)) })
+    const first = applyLiveRackSnapshot(typed, seen('B1', 'C1')).section
+    expect(first).toMatchObject({ orientation: 'assumed', codeBeside: 'A12' })
+    expect(first.byCode).toBeUndefined()
+    expect(applyLiveRackSnapshot(first, seen('B1')).section.orientation).toBe('assumed')
+    expect(applyLiveRackSnapshot(typed, seen('B1')).section.orientation).toBe('assumed')
   })
   it('a conflict stays when the camera then reads one of its tubes only', () => {
     const both = snapshot()
@@ -258,7 +347,10 @@ describe('orientation', () => {
     expect(turned).toMatchObject({ codeBeside: 'H1', next: turnedWell('H5') })
     expect(turned.cells[turnedWell('G2')]).toEqual(s.cells.G2)
     expect(turned.cells[turnedWell('H3')]).toEqual(s.cells.H3)
-    expect(flipOrientation(turned)).toEqual(s)
+    // Turned by the person: no longer the code's word.
+    const { byCode, ...same } = s
+    expect(byCode).toBe(true)
+    expect(flipOrientation(turned)).toEqual(same)
     expect(flipOrientation({ ...s, codeBeside: 'A1' }).codeBeside).toBe('H12')
     expect(flipMapping('m1')).toBe('m2')
   })
@@ -373,7 +465,7 @@ describe('the scan', () => {
     const placed = markWellEmpty(clearWell(applyLiveRackSnapshot(newRack(), disputed).section, 'B2').section, 'C3').section
     const list: ListSection = { kind: 'list', items: [{ id: tube(1), by: 'side', at: '2026-12-22T10:00:00.000Z' }, { divider: 'FK00000002' }] }
     const out = cleanDoc({ sections: [relative, placed, flipOrientation(placed), list] })
-    expect(out.sections[1]).toMatchObject({ rackId: 'FK00274230', orientation: 'assumed', codeBeside: 'A12' })
+    expect(out.sections[1]).toMatchObject({ rackId: 'FK00274230', orientation: 'confirmed', byCode: true, codeBeside: 'A12' })
     expect(out.sections[2]).toMatchObject({ codeBeside: 'H1' })
     expect(out.sections[1].cells.A1.rivals).toEqual([tube(800)])
     expect(out.sections[1].cells.C3).toMatchObject({ empty: true })

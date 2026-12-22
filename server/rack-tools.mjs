@@ -36,7 +36,7 @@ export const RACK_TOOLS = [
       description: [
         "Reads a 96-tube rack (8 × 12, FluidX-style tubes) from photos of its bottom: every tube's 2D code, the rack's own code, and where each tube is (A1..H12). The rack goes at once into this chat's deposit proposal in «Cambios propuestos» (one section per rack, its 8 × 12 grid, the deposit sheet's fields and the tube-locations rows it implies); nothing is written until the person presses «Aplicar».",
         '- `photos`: 1 to 6 chat attachments (file names from "[Attached image … saved at …]"), the same rack from slightly different angles: the photos are merged by tube ID, so a tube hidden by glare in one is read in another.',
-        "- A1: a photo of the bottom is a mirror of the rack seen from above. The rack's printed code (the square beside a corner) places it: by default the code sits beside A12, as on the team's racks (FK00274230). That is an assumption: `orientation.assumed`; tell the person and ask them to confirm (seen from above, the code beside A12?). The photos allow two wells for it (the deposit's `code_options`, A12 or H1 on FK00274230): if the person says the other, rack_deposit with that `code_beside` turns the rack. Tubes go into racks in any order, so their IDs seldom tell; when they do follow a sequence it only checks the corner (`orientation.checked_by_ids`).",
+        "- A1: a photo of the bottom is a mirror of the rack seen from above. The rack's printed code (the square beside a corner) places it. FluidX racks (FK, FH, FE) have it beside A12 or H12: confirmed by itself, do not ask. `orientation.assumed` (SA racks, or tube IDs in sequence the other way: `problems`): ask the person to confirm (seen from above, the code beside that well?). The photos allow two wells for it (the deposit's `code_options`): if the person says the other, rack_deposit with that `code_beside` turns the rack. Tubes go into racks in any order; IDs in sequence only check the corner (`orientation.checked_by_ids`).",
         "- No code read in any photo: ask for a photo where the code shows, or the ID of the tube in A1 (`a1_tube`) or at another corner (`corner_tube` {well, id}), then call again.",
         'Returns `reading`, the rack ID, `orientation`, `missing` wells (tube not read: ask for another photo, or the ID from its side label, or whether it is empty: rack_deposit `fill` / `empty`), conflicts, and `deposit`: the proposal, its link and what it still needs (`ask`).',
       ].join('\n'),
@@ -358,7 +358,10 @@ export function reportFile(dir, token, name, user) {
 function orientationStatus(o) {
   if (!o.mapping) return 'unknown';
   if (o.basis.some(b => b === 'a1_tube' || b === 'corner_tube' || b === 'rack_code')) return 'confirmed by the person';
-  return `assumed: the rack code beside ${o.rack_code_beside ?? 'A12'} (the team's racks)${o.checked_by_ids ? ', and the tubes\' IDs agree' : ''}: confirm with the person`;
+  const beside = `the rack code beside ${o.rack_code_beside ?? 'A12'}`;
+  const ids = o.checked_by_ids ? ", and the tubes' IDs agree" : '';
+  if (!o.assumed) return `confirmed by the rack code: ${beside} (FluidX racks have it at A12 or H12)${ids}`;
+  return `assumed: ${beside}${o.problems.length ? ", but the tubes' IDs run the other way" : ids}: confirm with the person`;
 }
 
 /**

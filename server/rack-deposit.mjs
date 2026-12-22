@@ -90,7 +90,8 @@ export function rackWells(reading, entry) {
   const placed = placeReading(reading, entry.code_beside ?? null);
   if (!placed) return { wells: null, empty: new Set(), missing: [...WELLS], problems: ['A1 is not known for this rack: ' + (reading.orientation?.note ?? 'ask the person.')], code_beside: null, checked_by_ids: false };
   const wells = new Map(placed.wells);
-  const problems = [];
+  // Placed by its FluidX code against the tubes' IDs (merge.ts orient): nothing is made of it until the person says.
+  const problems = entry.confirmed || entry.code_beside ? [] : [...(reading.orientation?.problems ?? [])];
   // Wells the photos disagree on: the person says which tube (fill) or that it is empty.
   for (const w of placed.disputed) wells.delete(w);
   const empty = new Set((Array.isArray(entry.empty) ? entry.empty : []).map(wellName).filter(Boolean));
@@ -313,10 +314,11 @@ export function everyTube(store) {
 
 /**
  * What a rack entry keeps as given (the rest depositState works out again each time). `scan`: { id, section }, the
- * Escáner scan a rack came from (server/scans.mjs) instead of photos.
+ * Escáner scan a rack came from (server/scans.mjs) instead of photos. `code_beside` only once the person confirmed it:
+ * until then it is what depositState worked out, not their word.
  */
 export const RACK_INPUT = ['reading', 'photos', 'rack_id', 'code_beside', 'confirmed', 'estanteria', 'fila_de_rack', 'caja', 'fill', 'empty', 'set', 'moves', 'scan'];
-export const rackInput = entry => Object.fromEntries(RACK_INPUT.filter(k => entry?.[k] !== undefined).map(k => [k, entry[k]]));
+export const rackInput = entry => Object.fromEntries(RACK_INPUT.filter(k => entry?.[k] !== undefined && (k !== 'code_beside' || entry.confirmed === true)).map(k => [k, entry[k]]));
 
 /** A new deposit for the person signed in: the freezer LBI062 and their name as responsable (said, to confirm). */
 export const newDeposit = user => ({
@@ -353,7 +355,7 @@ export function depositState(store, deposit, readingOf) {
       code_beside: placed.code_beside,
       code_read: !!reading.code_corner,
       code_options: codeOptions(reading),
-      // The code's corner taken as the team's racks have it, not yet confirmed by the person.
+      // The code's corner taken by default, not yet confirmed by the person (a FluidX rack's needs no word: orient).
       assumed: !entry.confirmed && !!reading.orientation?.assumed && placed.code_beside === codeBesideOf(reading),
       checked_by_ids: placed.checked_by_ids,
       tubes_read: Object.keys(reading.frame_cells ?? reading.wells ?? {}).length,

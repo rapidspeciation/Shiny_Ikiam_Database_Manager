@@ -121,7 +121,7 @@ const well = (key: string) => $(`[data-well="${key}"]`)!
 /** What the reader gives of a rack seen whole, its tubes by well. */
 const seen = (tubes: Record<string, string>, over: Partial<LiveRackSnapshot> = {}) => ({
   snapshot: {
-    placement: 'assumed', mapping: 'm1', rackId: 'FK00274230', codeCorner: [0, 0], codeBeside: 'A12', hint: 'ok', overlay: [], frameWidth: 1280, frameHeight: 720, frameBoxes: [], contradiction: null, otherRackDetected: null, solvedCount: Object.keys(tubes).length,
+    placement: 'confirmed', mapping: 'm1', rackId: 'FK00274230', codeCorner: [0, 0], codeBeside: 'A12', hint: 'ok', overlay: [], frameWidth: 1280, frameHeight: 720, frameBoxes: [], contradiction: null, otherRackDetected: null, solvedCount: Object.keys(tubes).length,
     cells: Object.fromEntries(Object.entries(tubes).map(([w, id]) => [w, { id, votes: 2, seen: true, corroborated: true }])),
     ...over,
   },
@@ -235,7 +235,7 @@ it('a rack read without its code has no letters until a corner or the code says 
   expect($('[data-well="A1"]')).toBeNull()
 
   const cells = { A12: { id: T(1), votes: 2, seen: true, corroborated: true }, A11: { id: T(2), votes: 2, seen: true, corroborated: true } }
-  reader.reads = [snapshot({ placement: 'assumed', mapping: 'm1', rackId: 'FK00274230', codeCorner: [0, 0], codeBeside: 'A12', cells })]
+  reader.reads = [snapshot({ placement: 'assumed', mapping: 'm1', rackId: 'SA00274230', codeCorner: [0, 0], codeBeside: 'A12', cells })]
   await photo()
   await vi.waitFor(() => expect($('[data-orientation="assumed"]')!.textContent).toContain('A12 (probable)'))
   expect(well('A12').title).toContain(T(1))
@@ -246,6 +246,40 @@ it('a rack read without its code has no letters until a corner or the code says 
   await press('[data-confirm]')
   expect($('[data-orientation="confirmed"]')).toBeTruthy()
   expect(well('A12').title).toContain(T(1))
+})
+
+it('a FluidX rack is confirmed by its code: nothing to press, and it can still be turned', async () => {
+  await mount('rack')
+  for (const [beside, turned, codeCorner] of [['A12', 'H1', [0, 0]], ['H12', 'A1', [0, 7]]] as const) {
+    if (beside === 'H12') await press('[data-add-rack]')
+    const n = beside === 'A12' ? 1 : 11
+    reader.reads = [seen({ A1: T(n), B1: T(n + 1) }, { rackId: beside === 'A12' ? 'FK00274230' : 'FE00274230', codeCorner: [...codeCorner], codeBeside: beside })]
+    await photos(1)
+    await vi.waitFor(() => expect($('[data-orientation="confirmed"]')?.textContent).toContain(`Código junto a ${beside}`))
+    expect($('[data-confirm]')).toBeNull()
+    await press('[data-flip]')
+    expect($('[data-orientation="confirmed"]')!.textContent).toContain(`Código junto a ${turned}`)
+    expect(well('H12').title).toContain(T(n))
+    await press('[data-flip]')
+    expect(well('A1').title).toContain(T(n))
+  }
+  await press('[data-finish-open]')
+  expect(document.body.textContent).not.toContain('falta confirmar la orientación')
+})
+
+it('a FluidX rack whose tubes run the other way is asked about, with why', async () => {
+  await mount('rack')
+  // Two columns in sequence from H12 back: A1 is the last.
+  const wells = [1, 2].flatMap(c => [...'ABCDEFGH'].map((r, k) => [`${r}${c}`, T(90 - (c - 1) * 8 - k)] as const))
+  reader.reads = [seen(Object.fromEntries(wells), { placement: 'assumed' })]
+  await photos(1)
+  await vi.waitFor(() => expect($('[data-orientation="assumed"]')).toBeTruthy())
+  expect($('[data-confirm]')).toBeTruthy()
+  expect($('[data-doubt]')).toBeTruthy()
+  await press('[data-flip]')
+  expect($('[data-doubt]')).toBeNull()
+  await press('[data-confirm]')
+  expect($('[data-orientation="confirmed"]')!.textContent).toContain('H1')
 })
 
 it('a list keeps its order and goes to a rack', async () => {
@@ -441,8 +475,8 @@ it('an untouched rack filled tube by tube starts with an empty A1; a well in con
   await press('[data-mode="rack"]')
   reader.reads = [read]
   await photos(1)
-  // One tube by hand does not say which way the rack is seen: to confirm.
-  await vi.waitFor(() => expect($('[data-orientation="assumed"]')).toBeTruthy())
+  // The tube by hand and the FluidX code say the same way: nothing to confirm.
+  await vi.waitFor(() => expect($('[data-orientation="confirmed"]')!.textContent).toContain('A12'))
   expect($('[data-count="solved"] strong')!.textContent).toBe('2')
   expect($('[data-count="conflict"] strong')!.textContent).toBe('1')
   await press('[data-count="solved"]')

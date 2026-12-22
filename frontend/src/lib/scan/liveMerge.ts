@@ -2,9 +2,9 @@
 // the person set. The camera's frame is placed by the tubes both already have, so a scan resumed with a fresh worker,
 // or a rack the person turned, keeps its wells whatever orientation the worker assumes.
 
-import { COLS, CORNER_WELLS, ROWS } from '../rack/wells.ts'
+import { COLS, CORNER_WELLS, FLUIDX_RACK_ID, ROWS, turnedWell } from '../rack/wells.ts'
 import type { LiveRackSnapshot, LiveWellState } from './live.ts'
-import { cellOf, coordOf, inRack, isByHand, isRelative, keyOf, parseCell, tubesOf, turnCoord } from './rackEdit.ts'
+import { cellOf, coordOf, inRack, isByHand, isRelative, keyOf, looksTurned, parseCell, tubesOf, turnCoord } from './rackEdit.ts'
 import type { Coord } from './rackEdit.ts'
 import type { CodeCorner, RackSection, ScanCell } from './types.ts'
 
@@ -42,8 +42,12 @@ function frameOf(snap: LiveRackSnapshot): [Coord, LiveWellState][] {
   })
 }
 
-/** Where the frame falls on the section by the tubes both have: two or more agreeing, and more than any other way. */
-function fitBySharedTubes(s: RackSection, frame: [Coord, LiveWellState][]): { fit: Fit | null; shared: number } {
+/**
+ * Where the frame falls on the section by the tubes both have: two or more agreeing, and more than any other way.
+ * `placed`: the wells are known on both sides, so it can only be turned; tubes that are a column or a row off were put
+ * in the wrong well, and do not move the rack.
+ */
+function fitBySharedTubes(s: RackSection, frame: [Coord, LiveWellState][], placed: boolean): { fit: Fit | null; shared: number } {
   const relative = isRelative(s)
   const known = new Map(Object.entries(s.cells).flatMap(([key, c]) => (c.id ? [[c.id, coordOf(relative, key)] as const] : [])))
   const votes = new Map<string, { fit: Fit; n: number }>()
@@ -55,6 +59,7 @@ function fitBySharedTubes(s: RackSection, frame: [Coord, LiveWellState][]): { fi
     for (const turn of [false, true]) {
       const [c, r] = turn ? turnCoord(at) : at
       const shift: Coord = [to[0] - c, to[1] - r]
+      if (placed && (shift[0] || shift[1])) continue
       const key = `${turn}:${shift.join()}`
       const vote = votes.get(key) ?? { fit: { turn, shift }, n: 0 }
       vote.n++
@@ -101,26 +106,38 @@ export function applyLiveRackSnapshot(s: RackSection, snap: LiveRackSnapshot): L
   const mapped: Fit | null = snap.mapping ? { turn: snap.mapping === 'm2', shift: [0, 0] } : null
   const has = Object.keys(s.cells).length > 0
   const byHand = isByHand(s)
-  const { fit: shared, shared: common } = fitBySharedTubes(s, frame)
+  const { fit: shared, shared: common } = fitBySharedTubes(s, frame, !!mapped && !isRelative(s))
   let fit = shared
   if (!fit && isRelative(s) && !has) fit = { turn: false, shift: [0, 0] }
+  let handAgrees = false
   if (!fit) {
     const read = frame.filter(([, c]) => c.id).length
     if (!common && read >= 8 && tubesOf(s) >= 8) return { ...still, otherRack: snap.rackId ?? 'unknown' }
     // The wells are known on both sides; else nothing says where this frame goes.
     if (isRelative(s) || !mapped) return { ...still, unplaced: read > 0 }
     fit = mapped
+    const turned: Fit = { turn: !mapped.turn, shift: [0, 0] }
+    // The person turned this rack: its code is where the reader has it, but the other way round.
+    const codeAt = snap.codeCorner && keyOf(false, place(mapped, snap.codeCorner))
+    if (s.codeSeen && s.codeBeside && codeAt === turnedWell(s.codeBeside)) fit = turned
     if (byHand) {
       // Wells filled by hand prove which way the camera holds the rack only when two or more agree. One can only say
-      // which of the two ways is likelier; either way the person has to confirm it.
-      const turned: Fit = { turn: !mapped.turn, shift: [0, 0] }
+      // which of the two ways is likelier: the person has to confirm it, unless a FluidX code says the same way and
+      // every tube they set is read in its well.
       const agrees = (way: Fit) => frame.some(([at, c]) => c.id && s.cells[keyOf(false, place(way, at))]?.id === c.id)
       if (!agrees(mapped) && agrees(turned)) fit = turned
+      handAgrees = common > 0 && common === tubesOf(s) && fit === mapped && frame.every(([at, c]) => {
+        const key = keyOf(false, place(mapped, at))
+        const set = s.cells[key]
+        return !c.id || (set ? set.id === c.id : !Object.values(s.cells).some(o => o.id === c.id))
+      })
     }
   }
 
   let section: RackSection = snap.rackId && !s.rackId ? { ...s, rackId: snap.rackId } : s
-  if (byHand && fit !== shared) section = { ...section, orientation: 'assumed' }
+  // How a snapshot's own placing is kept: one confirmed by the rack's code is not the person's word.
+  const placing = snap.placement === 'confirmed' ? ({ orientation: 'confirmed', byCode: true } as const) : { orientation: snap.placement }
+  if (byHand && fit !== shared) section = { ...section, ...(handAgrees ? placing : { orientation: 'assumed' as const }) }
   if (isRelative(s)) {
     // The section goes to the frame's wells once those are known; until then both keep one box starting at 0,0.
     let move: (at: Coord) => Coord = at => at
@@ -145,7 +162,7 @@ export function applyLiveRackSnapshot(s: RackSection, snap: LiveRackSnapshot): L
       const cells = Object.entries(s.cells).map(([key, cell]) => [move(parseCell(key)), cell] as const)
       section = {
         ...section,
-        ...(mapped ? { orientation: snap.placement } : {}),
+        ...(mapped ? placing : {}),
         cells: Object.fromEntries(cells.filter(([at]) => inRack(at)).map(([at, cell]) => [keyOf(!mapped, at), cell])),
       }
     }
@@ -157,9 +174,14 @@ export function applyLiveRackSnapshot(s: RackSection, snap: LiveRackSnapshot): L
     const at = place(fit, snap.codeCorner)
     const corner = inRack(at) ? keyOf(false, at) : null
     if (corner && (CORNER_WELLS as readonly string[]).includes(corner)) {
-      const expected = section.codeSeen ? section.codeBeside : 'A12'
-      if (corner !== expected && section.orientation === 'confirmed') contradiction = corner
+      const fluidx = FLUIDX_RACK_ID.test(section.rackId ?? '')
+      const expected = section.codeSeen ? corner === section.codeBeside : corner === 'A12' || (fluidx && corner === 'H12')
+      if (!expected && section.orientation === 'confirmed') contradiction = corner
       if (!section.codeSeen) section = { ...section, codeSeen: true, codeBeside: corner as CodeCorner }
+      // Probable from the first tubes, and now the code says it for certain (the same corner): nothing to ask, unless
+      // the person set a well, whose tube may be read elsewhere.
+      const sure = fluidx && snap.placement === 'confirmed' && corner === snap.codeBeside && corner === section.codeBeside && corner.endsWith('12')
+      if (sure && section.orientation === 'assumed' && !looksTurned(section) && !Object.values(section.cells).some(c => c.locked)) section = { ...section, ...placing }
     }
   }
 
@@ -186,5 +208,12 @@ export function applyLiveRackSnapshot(s: RackSection, snap: LiveRackSnapshot): L
     cells[key] = next
     changed = true
   }
-  return { section: changed ? { ...section, cells } : s, changed, added, seen, otherRack: null, contradiction, unplaced: false }
+  let merged: RackSection = changed ? { ...section, cells } : s
+  // More tubes read, and in sequence the other way: what the code alone confirmed is asked about after all.
+  if (merged.byCode && merged.orientation === 'confirmed' && looksTurned(merged)) {
+    const { byCode: _byCode, ...rest } = merged
+    merged = { ...rest, orientation: 'assumed' }
+    changed = true
+  }
+  return { section: merged, changed, added, seen, otherRack: null, contradiction, unplaced: false }
 }

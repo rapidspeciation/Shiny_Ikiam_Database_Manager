@@ -28,9 +28,10 @@ import {
   rowFillOrder,
   sequenceFit,
   turnedWell,
+  unkey,
   wellOf,
 } from '../index.ts'
-import type { GrayImage, RackReading, Square } from '../index.ts'
+import type { GrayImage, MergedRack, RackReading, Square } from '../index.ts'
 
 describe('rack wells and fill orders', () => {
   it('defines 8x12 rack geometry and ID regexes', () => {
@@ -448,6 +449,87 @@ describe('merge, orientation, and double-flip restoration', () => {
     }
   }
 
+  /** A full rack whose code is `rackId` beside a corner of the photo; its IDs in the sequence `mapping` has, or in none. */
+  const coded = (rackId: string, corner: readonly [number, number], mapping: 'm1' | 'm2' | null): RackReading => {
+    const tubes = new Map<string, string>()
+    for (let c = 0; c < 12; c++)
+      for (let r = 0; r < 8; r++) tubes.set(`${c},${r}`, mapping ? `FS${50849233 + fillOrder(wellOf(mapping, c, r))}` : `FS${63886000 + (((r * 12 + c) * 37) % 96) * 3}`)
+    return { tubes, seen: new Set(), rack: { text: rackId, at: [corner[0] ? 11.95 : -0.95, corner[1]], corner: [...corner] }, lattice: true }
+  }
+  const at = (m: MergedRack, id: string) => wellOf(m.orientation.mapping!, ...unkey([...m.cells].find(([, v]) => v.id === id)![0]))
+
+  it.each(['FK00274230', 'FH00274230', 'FE00274230'])('a FluidX rack (%s) is confirmed by its code at A12 or at H12, and turns to H1 or A1', rackId => {
+    for (const [corner, well, turned] of [[[0, 0], 'A12', 'H1'], [[11, 7], 'A12', 'H1'], [[0, 7], 'H12', 'A1'], [[11, 0], 'H12', 'A1']] as const) {
+      const m = mergeReadings([coded(rackId, corner, null)])
+      expect(m.orientation, `${corner}`).toMatchObject({ rack_code_beside: well, assumed: false, problems: [], checked_by_ids: false })
+      expect(placementStateOf(m.orientation)).toBe('confirmed')
+      expect(wellOf(flipMapping(m.orientation.mapping!), ...m.frame!.code_corner!)).toBe(turned)
+      // The person's word goes over it.
+      expect(mergeReadings([coded(rackId, corner, null)], { codeAt: turned }).orientation).toMatchObject({ rack_code_beside: turned, basis: ['rack_code'], assumed: false })
+    }
+  })
+
+  it('a FluidX rack whose tubes run in sequence the other way is placed by its code, but to be confirmed', () => {
+    for (const [corner, well, opposite] of [[[0, 0], 'A12', 'm2'], [[0, 7], 'H12', 'm2']] as const) {
+      const m = mergeReadings([coded('FK00274230', corner, opposite)])
+      expect(m.orientation).toMatchObject({ rack_code_beside: well, assumed: true, checked_by_ids: false })
+      expect(m.orientation.problems.join()).toMatch(/^The evidence disagrees/)
+      expect(m.orientation.sequence_suggests).toBeTruthy()
+      expect(placementStateOf(m.orientation)).toBe('assumed')
+      // In sequence the same way, they check it.
+      const agrees = mergeReadings([coded('FK00274230', corner, flipMapping(opposite))])
+      expect(agrees.orientation).toMatchObject({ rack_code_beside: well, assumed: false, checked_by_ids: true, sequence_suggests: null })
+      expect(at(agrees, 'FS50849233')).toBe('A1')
+    }
+    // Few pairs prove nothing.
+    const few = coded('FK00274230', [0, 0], 'm2')
+    for (const k of few.tubes.keys()) if (!['0,0', '1,0', '5,3', '5,4', '11,7'].includes(k)) few.tubes.delete(k)
+    expect(mergeReadings([few]).orientation).toMatchObject({ rack_code_beside: 'A12', assumed: false })
+  })
+
+  it('tubes all near the code do not say which side of the rack is the long one: a FluidX rack is not confirmed', () => {
+    const near = (keep: (c: number, r: number) => boolean) => {
+      const reading = coded('FK00274230', [0, 0], null)
+      for (const k of reading.tubes.keys()) if (!keep(...unkey(k))) reading.tubes.delete(k)
+      return mergeReadings([reading]).orientation
+    }
+    // Column 12 down to F: taken for a row, the code would seem to be at H12.
+    expect(near((c, r) => c === 0 && r < 6).mapping).toBeNull()
+    expect(near((c, r) => c < 8 && r < 6)).toMatchObject({ rack_code_beside: 'A12', assumed: true })
+    expect(near((c, r) => c < 9 && r < 6)).toMatchObject({ rack_code_beside: 'A12', assumed: false })
+  })
+
+  it('a rack filled in columns 1 to 5 keeps the long side its code proves, whatever way the photo is', () => {
+    const part = (corner: readonly [number, number], keep: (c: number) => boolean, quarter: boolean) => {
+      const reading = coded('FK00274230', corner, null)
+      const turn = (p: readonly [number, number]) => (quarter ? rotate(p, 1) : ([...p] as [number, number]))
+      const rack = reading.rack!
+      return mergeReadings([{
+        ...reading,
+        tubes: new Map([...reading.tubes].filter(([k]) => keep(unkey(k)[0])).map(([k, id]) => [turn(unkey(k)).join(), id])),
+        rack: { ...rack, at: turn(rack.at), corner: turn(rack.corner) },
+      }])
+    }
+    const full = (corner: readonly [number, number]) => mergeReadings([coded('FK00274230', corner, null)])
+    for (const quarter of [false, true])
+      for (const [corner, well] of [[[0, 0], 'A12'], [[0, 7], 'H12']] as const) {
+        const m = part(corner, c => c >= 7, quarter)
+        expect(m.orientation, `${well} ${quarter}`).toMatchObject({ rack_code_beside: well, assumed: false, problems: [] })
+        expect(m.cells.size).toBe(40)
+        for (const { id } of m.cells.values()) expect(at(m, id!)).toBe(at(full(corner), id!))
+        // Columns 12 to 8: every tube within reach of the code either way.
+        const near = part(corner, c => c < 5, quarter)
+        expect(placementStateOf(near.orientation), `near ${well} ${quarter}`).not.toBe('confirmed')
+      }
+  })
+
+  it('a Sanger rack is only assumed at A12, and not placed elsewhere; a tube named and not read leaves a FluidX one to confirm', () => {
+    expect(mergeReadings([coded('SA00274230', [0, 0], null)]).orientation).toMatchObject({ rack_code_beside: 'A12', assumed: true })
+    expect(mergeReadings([coded('SA00274230', [0, 7], null)]).orientation.mapping).toBeNull()
+    expect(mergeReadings([coded('SA00274230', [0, 0], 'm2')]).orientation.mapping).toBeNull()
+    expect(mergeReadings([coded('FK00274230', [0, 0], null)], { a1Tube: 'FS11111111' }).orientation).toMatchObject({ rack_code_beside: 'A12', assumed: true })
+  })
+
   it('distinguishes relative, assumed, and confirmed orientation and exact codeOptions', () => {
     const noCode = mergeReadings([makeFullReading(false)])
     expect(noCode.orientation.mapping).toBeNull()
@@ -455,8 +537,8 @@ describe('merge, orientation, and double-flip restoration', () => {
 
     const withCode = mergeReadings([makeFullReading(true)])
     expect(withCode.orientation.mapping).toBe('m1')
-    expect(withCode.orientation.assumed).toBe(true)
-    expect(placementStateOf(withCode.orientation)).toBe('assumed')
+    expect(withCode.orientation.assumed).toBe(false)
+    expect(placementStateOf(withCode.orientation)).toBe('confirmed')
     expect(codeOptions(withCode.frame!.code_corner)).toEqual(['A12', 'H1'])
     expect(codeOptions([11, 0])).toEqual(['A1', 'H12'])
 

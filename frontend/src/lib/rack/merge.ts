@@ -3,7 +3,7 @@
 
 import { rotate } from './lattice.ts'
 import type { Point2D } from './lattice.ts'
-import { COLS, CORNER_WELLS, ROWS, photoName, sequenceFit, wellOf } from './wells.ts'
+import { COLS, CORNER_WELLS, FLUIDX_RACK_ID, ROWS, fluidxCodeWell, photoName, sequenceFit, strongSequence, wellOf } from './wells.ts'
 import type { Mapping } from './wells.ts'
 
 export interface RackMarker {
@@ -221,17 +221,24 @@ export interface OrientOptions {
   codeCorner?: Point2D | null
   codeAt?: string | null
   defaultCodeAt?: string | null
+  /** The rack's code: a FluidX one (FK, FH, FE) says by itself which corner it is beside. */
+  rackId?: string | null
   placedEdges?: boolean
   notes?: string[]
 }
 
 /**
  * Resolve which mirror ('m1' or 'm2') a merged rack frame is from ranked evidence:
- * named corner tubes, confirmed code corner, default code corner (marked assumed), and sequence diagnostic.
+ * named corner tubes, confirmed code corner, default code corner, and sequence diagnostic.
+ *
+ * The default corner of a FluidX rack is the one of its two at column 12 (A12 or H12: no other is made), so it needs
+ * nobody's word, unless the tubes' IDs clearly follow a sequence the other way: then the rack is still placed by its
+ * code, but `assumed` and with the disagreement in `problems`. It takes a tube read farther than the short side reaches from the
+ * code: with all of them nearer, the rack could as well lie a quarter turn away, where A12 looks like H12. Any other rack's default (`defaultCodeAt`) is `assumed`.
  */
 export function orient(
   cells: Map<string, MergedCell>,
-  { named = [], codeCorner = null, codeAt = null, defaultCodeAt = 'A12', placedEdges = true, notes = [] }: OrientOptions = {},
+  { named = [], codeCorner = null, codeAt = null, defaultCodeAt = 'A12', rackId = null, placedEdges = true, notes = [] }: OrientOptions = {},
 ): OrientationResult {
   const byWell = (mapping: Mapping) =>
     new Map([...cells].filter(([, v]) => v.id).map(([k, v]) => [wellOf(mapping, ...unkey(k)), v.id!]))
@@ -257,17 +264,24 @@ export function orient(
     else problems.push(`The rack code is beside photo position ${photoName(codeCorner)}, which cannot be ${codeAt} in a photo of the bottom.`)
   }
   const personSaid = votesFor.size > 0
+  const longSideSeen = !!codeCorner && [...cells].some(([k, v]) => v.id && Math.abs(unkey(k)[0] - codeCorner[0]) >= ROWS)
+  const fluidxWell = longSideSeen && defaultCodeAt && FLUIDX_RACK_ID.test(rackId ?? '') ? fluidxCodeWell(codeCorner!) : null
+  let fluidx: Mapping | null = null
   if (!personSaid && codeCorner && defaultCodeAt) {
-    const m = (['m1', 'm2'] as const).find(mm => wellOf(mm, ...codeCorner) === defaultCodeAt)
+    const m = (['m1', 'm2'] as const).find(mm => wellOf(mm, ...codeCorner) === (fluidxWell ?? defaultCodeAt))
     if (m) say(m, 'rack_code_default')
+    if (m && fluidxWell) fluidx = m
   }
   const fits = { m1: sequenceFit(byWell('m1')), m2: sequenceFit(byWell('m2')) }
-  const strong = (m: Mapping) => fits[m].pairs >= 10 && fits[m].fit >= 0.8 * fits[m].pairs
+  const strong = (m: Mapping) => strongSequence(fits[m])
   const sequence: Mapping | null = strong('m1') !== strong('m2') ? (strong('m1') ? 'm1' : 'm2') : null
   if (sequence) say(sequence, 'tube_sequence')
   let mapping: Mapping | null = null
   const decided = [...votesFor].filter(([, b]) => b.some(x => x !== 'tube_sequence'))
   if (votesFor.size === 1 && decided.length === 1 && !problems.length && placedEdges) mapping = decided[0][0]
+  // Against the IDs, a FluidX code still places the rack for the person to look at, and confirm or turn.
+  const disputed = !!fluidx && votesFor.size > 1
+  if (disputed && !problems.length && placedEdges) mapping = fluidx
   if (!placedEdges) {
     problems.push(
       'The rack is not filled edge to edge and its code was not read beside a corner: which well is which is not known. Send a photo where the rack code shows, or say which tube is in A1 (a1_tube), or in A12 or H1 (corner_tube).',
@@ -284,9 +298,10 @@ export function orient(
   return {
     mapping,
     basis,
-    assumed: basis.includes('rack_code_default'),
+    // A tube the person named that was not read could not be checked: theirs to confirm still.
+    assumed: basis.includes('rack_code_default') && (!fluidx || disputed || named.length > 0),
     checked_by_ids: basis.includes('tube_sequence'),
-    sequence_suggests: !mapping && sequence ? photoName(sequence === 'm1' ? [COLS - 1, 0] : [0, ROWS - 1]) : null,
+    sequence_suggests: sequence && sequence !== mapping ? photoName(sequence === 'm1' ? [COLS - 1, 0] : [0, ROWS - 1]) : null,
     a1_photo_position: mapping ? photoName(mapping === 'm1' ? [COLS - 1, 0] : [0, ROWS - 1]) : null,
     rack_code_beside: mapping && codeCorner ? wellOf(mapping, ...codeCorner) : null,
     tube_sequence: { m1: fits.m1, m2: fits.m2 },
@@ -313,6 +328,46 @@ export interface OriginResult {
   codeOutsideNote: boolean
 }
 
+/** The places a 12x8 rack holding the tubes (`lo` to `hi`) can have with its code at `rackAt`, just outside a corner. */
+function codePlacements(lo: Point2D, hi: Point2D, rackAt: Point2D): Array<{ origin: Point2D; corner: Point2D; turn: boolean }> {
+  const fits = ([oi, oj]: Point2D) => oi <= lo[0] && oi + COLS - 1 >= hi[0] && oj <= lo[1] && oj + ROWS - 1 >= hi[1]
+  const outside = ([oi, oj]: Point2D) =>
+    rackAt[0] < oi - 0.5 || rackAt[0] > oi + COLS - 0.5 || rackAt[1] < oj - 0.5 || rackAt[1] > oj + ROWS - 0.5
+  const placements: Array<{ origin: Point2D; corner: Point2D; turn: boolean }> = []
+  for (const axis of [0, 1] as const) {
+    const n: Point2D = [COLS, ROWS]
+    for (const toward of [1, -1] as const) {
+      const corner: Point2D = [Math.round(rackAt[0]), Math.round(rackAt[1])]
+      corner[axis] = Math.round(rackAt[axis] + toward * 0.95)
+      const other: 0 | 1 = axis === 0 ? 1 : 0
+      const onAxis = toward > 0 ? corner[axis] : corner[axis] - (n[axis] - 1)
+      for (const o of [corner[other], corner[other] - (n[other] - 1)]) {
+        const cand: Point2D = axis === 0 ? [onAxis, o] : [o, onAxis]
+        if (fits(cand) && outside(cand)) placements.push({ origin: cand, corner, turn: axis === 0 && toward < 0 })
+      }
+    }
+  }
+  return [...new Map(placements.map(pl => [pl.origin.join(','), pl])).values()]
+}
+
+/**
+ * Whether a frame has to be turned a quarter for the rack's 12 columns to run across it. Its tubes longer down than
+ * across say so, unless the rack's code fits only the other way: a tube 8 or more wells from it is on the long side.
+ */
+export function needsQuarterTurn(coords: readonly Point2D[], rackAt: Point2D | null): boolean {
+  if (!coords.length) return false
+  const box = (list: readonly Point2D[]): [Point2D, Point2D] => [
+    [Math.min(...list.map(c => c[0])), Math.min(...list.map(c => c[1]))],
+    [Math.max(...list.map(c => c[0])), Math.max(...list.map(c => c[1]))],
+  ]
+  const [lo, hi] = box(coords)
+  const taller = hi[1] - lo[1] > hi[0] - lo[0]
+  if (!rackAt) return taller
+  const asIs = codePlacements(lo, hi, rackAt).length > 0
+  const turned = codePlacements(...box([rotate(lo, 1), rotate(hi, 1)]), rotate(rackAt, 1)).length > 0
+  return asIs === turned ? taller : turned
+}
+
 /**
  * Determine the 12x8 rack origin, 180-degree normalization turn, and code corner from tube extent,
  * optional exterior rack code coordinates, and optional named corner tube anchors.
@@ -331,23 +386,7 @@ export function resolveOrigin(
   const fits = ([oi, oj]: Point2D) => oi <= lo[0] && oi + COLS - 1 >= hi[0] && oj <= lo[1] && oj + ROWS - 1 >= hi[1]
 
   if (rackAt) {
-    const outside = ([oi, oj]: Point2D) =>
-      rackAt[0] < oi - 0.5 || rackAt[0] > oi + COLS - 0.5 || rackAt[1] < oj - 0.5 || rackAt[1] > oj + ROWS - 0.5
-    const placements: Array<{ origin: Point2D; corner: Point2D; turn: boolean }> = []
-    for (const axis of [0, 1] as const) {
-      const n: Point2D = [COLS, ROWS]
-      for (const toward of [1, -1] as const) {
-        const corner: Point2D = [Math.round(rackAt[0]), Math.round(rackAt[1])]
-        corner[axis] = Math.round(rackAt[axis] + toward * 0.95)
-        const other: 0 | 1 = axis === 0 ? 1 : 0
-        const onAxis = toward > 0 ? corner[axis] : corner[axis] - (n[axis] - 1)
-        for (const o of [corner[other], corner[other] - (n[other] - 1)]) {
-          const cand: Point2D = axis === 0 ? [onAxis, o] : [o, onAxis]
-          if (fits(cand) && outside(cand)) placements.push({ origin: cand, corner, turn: axis === 0 && toward < 0 })
-        }
-      }
-    }
-    const distinct = [...new Map(placements.map(pl => [pl.origin.join(','), pl])).values()]
+    const distinct = codePlacements(lo, hi, rackAt)
     if (distinct.length === 1) {
       codeCorner = distinct[0].corner
       turn = distinct[0].turn
@@ -418,10 +457,9 @@ export function mergeReadings(
       e.photos++
     }
   })
-  // The merged tubes longer across than down: else a quarter turn (a reference photo of part of the rack).
-  const coords0 = [...votes.keys(), ...seen].map(unkey)
-  const spanOf = (list: Point2D[], k: 0 | 1) => (list.length ? Math.max(...list.map(c => c[k])) - Math.min(...list.map(c => c[k])) : 0)
-  if (spanOf(coords0, 1) > spanOf(coords0, 0)) {
+  // The rack's long side across: else a quarter turn (a reference photo of part of the rack).
+  const mostRead = [...rackReads.values()].sort((a, b) => b.photos - a.photos)[0]
+  if (needsQuarterTurn([...votes.keys(), ...seen].map(unkey), mostRead?.at ?? null)) {
     const turned = new Map([...votes].map(([k, v]) => [key(...rotate(unkey(k), 1)), v]))
     votes.clear()
     for (const [k, v] of turned) votes.set(k, v)
@@ -517,7 +555,7 @@ export function mergeReadings(
     }
   }
   const codeCorner = rackCode?.[1].corner ? toFrame(key(...rackCode[1].corner)) : null
-  const orientation = orient(cells, { named, codeCorner, codeAt, defaultCodeAt, placedEdges, notes })
+  const orientation = orient(cells, { named, codeCorner, codeAt, defaultCodeAt, rackId: out.rack_id, placedEdges, notes })
   return {
     ...out,
     frame: {

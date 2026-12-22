@@ -267,6 +267,7 @@ export function problemText(p: string): string {
   if ((m = /^(\w+) was read as (\S+), not (\S+)\.$/.exec(p))) return t('{well}: las fotos leyeron {read}, no {given}', { well: m[1], read: m[2], given: m[3] })
   if ((m = /^In these photos the rack code can only be beside (\S+) or (\S+), not (\S+)\.$/.exec(p)))
     return t('En estas fotos el código solo puede estar junto a {a} o {b}, no {c}', { a: m[1], b: m[2], c: m[3] })
+  if (/^The evidence disagrees/.test(p)) return t('Los números de los tubos siguen el orden contrario: confirma junto a qué esquina está el código, o gira el rack')
   if (/^A1 is not known/.test(p)) return t('No se sabe dónde está A1: dile al Asistente qué tubo está en A1 (mirando el rack desde arriba)')
   if ((m = /^(\S+) is not a rack code/.exec(p))) return t('{code} no es un código de rack (FK…, FH…, FE…, SA… y 8 cifras)', { code: m[1] })
   if (/reading is gone/.test(p)) return t('Su lectura ya no está: vuelve a leer las fotos')

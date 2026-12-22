@@ -263,7 +263,7 @@ describe('tilted side barcodes (drawn here, read by the real reader)', () => {
 })
 
 describe('LiveRackSession orientation & state machine (synthetic)', () => {
-  it('tracks relative -> assumed -> confirmed, exact double-flip restoration, and skips corroborated wells', async () => {
+  it('tracks relative -> confirmed by a FluidX code (assumed with a Sanger one), exact double-flip restoration, and skips corroborated wells', async () => {
     const width = 960
     const height = 640
     const data = new Uint8Array(width * height)
@@ -310,6 +310,7 @@ describe('LiveRackSession orientation & state machine (synthetic)', () => {
     const img: GrayImage = { width, height, data }
     let decodeCalls = 0
     let emitRackCode = false
+    let rackCode = 'FK00274230'
     const decoded = new Set<string>()
 
     const decode: DecodeFn = async (crop: ImageDataLike, _opts: DecodeOptions) => {
@@ -342,7 +343,7 @@ describe('LiveRackSession orientation & state machine (synthetic)', () => {
         for (let dx = -1; dx <= 1; dx++) sum += crop.data[(midY * crop.width + Math.max(0, Math.min(crop.width - 1, sx + dx))) * 4]
         if (sum / 3 < 130) code |= 1 << b
       }
-      if (code === 127) return emitRackCode ? [{ text: 'FK00274230', isValid: true }] : []
+      if (code === 127) return emitRackCode ? [{ text: rackCode, isValid: true }] : []
       if (code >= 1 && code <= 96) {
         const k = code - 1
         const r = Math.floor(k / 12)
@@ -367,12 +368,12 @@ describe('LiveRackSession orientation & state machine (synthetic)', () => {
     expect(snap1.frameBoxes.filter(b => b.status === 'solved').length).toBeGreaterThanOrEqual(90)
     expect(snap1.frameBoxes.some(b => b.cached)).toBe(false)
 
-    // Frame 2 with rack code -> assumed A12, codeOptions ['A12', 'H1']
+    // Frame 2 with rack code -> confirmed A12, codeOptions ['A12', 'H1']
     emitRackCode = true
     const snap2 = await session.ingestFrame(img)
     expect(snap2.framesAligned).toBe(2)
     expect(snap2.rackId).toBe('FK00274230')
-    expect(snap2.placement).toBe('assumed')
+    expect(snap2.placement).toBe('confirmed')
     expect(snap2.codeBeside).toBe('A12')
     expect(snap2.codeOptions).toEqual(['A12', 'H1'])
     expect(snap2.wells.A1).toBe('FS50849233')
@@ -394,6 +395,23 @@ describe('LiveRackSession orientation & state machine (synthetic)', () => {
     const a1 = snap3.frameBoxes.find(b => b.id === 'FS50849233')!
     expect(Math.abs(centre(a1)[0] - (ox + 11 * pitch))).toBeLessThan(4)
     expect(Math.abs(centre(a1)[1] - oy)).toBeLessThan(4)
+
+    // Turned without confirming first, and back.
+    expect(session.flipOrientation()).toMatchObject({ placement: 'confirmed', codeBeside: 'H1' })
+    expect(session.flipOrientation()).toMatchObject({ placement: 'confirmed', codeBeside: 'A12' })
+    // The same rack with a Sanger code: the person's to confirm.
+    rackCode = 'SA00274230'
+    const sanger = new LiveRackSession(decode)
+    expect(await sanger.ingestFrame(img)).toMatchObject({ rackId: 'SA00274230', placement: 'assumed', codeBeside: 'A12' })
+    expect(sanger.confirmOrientation().placement).toBe('confirmed')
+    rackCode = 'FK00274230'
+
+    // Only columns 1 to 5 filled: taller than wide in the picture, but the code says which side is the long one.
+    const part: GrayImage = { width, height, data: data.slice() }
+    for (let y = 0; y < height; y++) part.data.fill(20, y * width + ox - 20, y * width + ox + 6 * pitch + 20)
+    const partly = await new LiveRackSession(decode).ingestFrame(part)
+    expect(partly).toMatchObject({ rackId: 'FK00274230', placement: 'confirmed', codeBeside: 'A12', solvedCount: 40 })
+    expect(partly.wells).toMatchObject({ A1: 'FS50849233', H1: 'FS50849240', H5: 'FS50849272' })
 
     // Confirm & setCornerTube validation
     const confirmed = session.confirmOrientation()
@@ -526,7 +544,7 @@ describe.skipIf(!HAS_WORK_FIXTURES)('Real-fixture regression (FK00274230 + FS508
     }
 
     expect(snap.rackId).toBe('FK00274230')
-    expect(snap.placement).toBe('assumed')
+    expect(snap.placement).toBe('confirmed')
     expect(snap.codeBeside).toBe('A12')
     expect(snap.codeOptions).toEqual(['A12', 'H1'])
     expect(snap.solvedCount).toBe(96)

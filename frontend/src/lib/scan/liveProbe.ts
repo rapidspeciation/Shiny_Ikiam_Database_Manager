@@ -313,7 +313,7 @@ export function resolveLiveView(params: {
   }
 
   const codeCorner = res.codeCorner ? toFrame(key(...res.codeCorner)) : null
-  const orientation = orient(orientCells, { named: [...cornerTubes], codeCorner, defaultCodeAt, placedEdges })
+  const orientation = orient(orientCells, { named: [...cornerTubes], codeCorner, defaultCodeAt, rackId, placedEdges })
   const mapping = useConfirmed && confirmedMapping ? confirmedMapping : orientation.mapping
   const labelOf = (fk: string) => (mapping ? wellOf(mapping, ...unkey(fk)) : fk)
 

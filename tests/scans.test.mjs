@@ -168,6 +168,31 @@ test('a scan as a reading: every well back where it was, the code at 0,0, and tu
   store.close();
 });
 
+test('a FluidX rack confirmed by its code at H12: kept so, its proposal and its Anexo1 with every tube on its well', async t => {
+  const { as, rackReportsDir } = await app(t);
+  const url = '/scans/ESC-7K3M9Q';
+  const saved = await as.ana('PUT', url, { doc: { sections: [rackSection(['A1', 'H12'], { ...FIELDS, codeBeside: 'H12', byCode: true })] } });
+  const [kept] = saved.body.scan.doc.sections;
+  assert.deepEqual([kept.orientation, kept.codeBeside, kept.byCode], ['confirmed', 'H12', true]);
+  assert.equal('byCode' in cleanDoc({ sections: [{ ...kept, orientation: 'assumed' }] }).sections[0], false);
+  const reading = scanToReading(kept);
+  assert.deepEqual([reading.code_corner, reading.orientation.rack_code_beside], [[0, 7], 'H12']);
+
+  const made = await as.ana('POST', '/chat/proposals/from-scan', { scan: 'ESC-7K3M9Q', responsable: 'Ana P.' });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const [rack] = made.body.deposit.racks;
+  assert.deepEqual([rack.code_beside, rack.code_options, rack.assumed, rack.problems], ['H12', ['H12', 'A1'], false, []]);
+  assert.deepEqual([rack.wells.A1.t, rack.wells.H12.t], [tubeAt('A1'), tubeAt('H12')]);
+  const turned = await as.ana('POST', `/chat/proposals/${made.body.proposal_id}/rack`, { racks: [{ rack: '1', code_beside: 'A1' }] });
+  assert.equal(turned.body.proposal.deposit.racks[0].wells.H12.t, tubeAt('A1'));
+
+  const sheet = await as.ana('POST', `${url}/xlsx`, { kind: 'anexo1', responsable: 'Ana P.' });
+  assert.equal(sheet.status, 200, JSON.stringify(sheet.body));
+  const [, token, file] = /rack-reports\/([a-f0-9]{24})\/(.+?)$/.exec(sheet.body.download);
+  const rows = cellsOf(unzip(readFileSync(join(rackReportsDir, token, file)))['xl/worksheets/sheet1.xml']);
+  assert.deepEqual([rows[2].G, rows[9].R], [tubeAt('A1'), tubeAt('H12')]);
+});
+
 test('a scan document: IDs tidied, unknown keys left out, what is wrong refused', () => {
   const doc = cleanDoc({ junk: 1, sections: [{ kind: 'rack', rackId: 'fk00274230', orientation: 'confirmed', codeSeen: true, wells: { a1: ' fs50849233 ' }, empty: ['B01'], photo: 'x' }, { kind: 'list', items: ['fs60000010', { divider: 'FK00000001' }] }] });
   assert.deepEqual(doc.sections[0], { kind: 'rack', rackId: RACK, order: 'columns', orientation: 'confirmed', codeSeen: true, cells: { A1: { id: 'FS50849233' }, B1: { id: null, empty: true } } });

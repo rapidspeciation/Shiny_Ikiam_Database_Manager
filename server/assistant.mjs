@@ -49,7 +49,7 @@ import { NO_SCAN, SCAN_TOOLS, SCAN_TOOL_NAMES, findScan, isStale, putScanRacks, 
 import { tokenFrom as driveToken } from './drive.mjs';
 import { DOC_TOOLS, DOC_TOOL_NAMES } from './doc-review.mjs';
 import { MEETING_DOC_TOOLS, MEETING_DOC_TOOL_NAMES, createMeetingDocs, googleBackend as meetingGoogle, simBackend as meetingSim } from './meeting-doc.mjs';
-import { RACK_FIELDS, RACK_ROW_FIELDS, changesProblems, depositIssues, newDeposit, rackInput, routeRowEdit, rowWell, scanIssue, turnWells, wellName } from './rack-deposit.mjs';
+import { RACK_FIELDS, RACK_ROW_FIELDS, changesProblems, depositIssues, newDeposit, rackInput, routeRowEdit, rowWell, scanIssue, turnWells, turnedWell, wellName } from './rack-deposit.mjs';
 import { MAPS_TOOLS, MAPS_TOOL_NAMES, createMapsTools } from './maps-tools.mjs';
 import { WEATHER_TOOLS, WEATHER_TOOL_NAMES, createWeatherTool } from './weather-tool.mjs';
 import { WA_SEARCH_TOOLS, WA_SEARCH_TOOL_NAMES, createWhatsAppSearch } from './wa-search.mjs';
@@ -6526,10 +6526,14 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
     if (name === 'rack_read_photos') {
       const out = await rackTools.run(name, args, context.user);
       if (out.error || !out.wells || !EDITORS.includes(context.user.role)) return out;
-      const confirmed = !!(args.rack_code_beside || args.a1_tube || args.corner_tube);
+      const confirmed = !!(args.rack_code_beside || args.a1_tube || args.corner_tube) && !out.orientation.assumed;
       const saved = saveDeposit(context, depositOf(context), d => {
         const entry = { reading: out.reading, photos: out.photos.map(p => p.photo).filter(Boolean), ...(confirmed ? { confirmed: true } : {}) };
         const at = out.rack_id ? d.racks.findIndex(r => r.rack_id === out.rack_id) : -1;
+        // The corner the person said before stands: a FluidX code read again would place it without asking.
+        const said = d.racks[at]?.confirmed === true ? d.racks[at].code_beside : null;
+        const read = out.orientation.rack_code_beside;
+        if (!confirmed && said && read && [read, turnedWell(read)].includes(said)) Object.assign(entry, { code_beside: said, confirmed: true });
         // The same rack read again: its fields kept, and the wells the person set in its rows (set, moves); the rest read anew.
         if (at >= 0) d.racks[at] = { ...Object.fromEntries([...RACK_FIELDS, 'set', 'moves'].filter(f => d.racks[at][f] !== undefined).map(f => [f, d.racks[at][f]])), ...entry };
         else if (d.racks.length >= 20) return { error: 'A deposit holds at most 20 racks: apply this one first.' };

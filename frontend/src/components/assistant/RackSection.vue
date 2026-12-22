@@ -12,8 +12,8 @@ import { t, tn } from '../../lib/i18n'
  * shelf, rack code, rack row and box on the left, the 8 × 12 grid of tube IDs on the right (row A at the top,
  * column 1 at the left, as seen from above), so the person checks it against the rack in hand. Each well
  * coloured by what the proposal does there: a new row of the tube-locations sheet, its rack or well changed,
- * already so, empty, or still without a tube. The corner the rack's code sits beside is assumed (A12 on the
- * team's racks) until the person confirms it or turns the rack. A click on a well shows it below the grid;
+ * already so, empty, or still without a tube. The corner the rack's code sits beside is known on a FluidX
+ * rack (A12 or H12), else assumed until the person confirms it; either way they can turn the rack. A click on a well shows it below the grid;
  * a well without a tube takes one (its side label) or is said empty. The fields and the wells are saved at
  * once (POST chat/proposals/<id>/rack): the grid and the rows follow.
  */
@@ -116,15 +116,17 @@ const wasText = (c: RackCell) => c.was.map(w => `${w.rack ?? '—'} ${w.well ?? 
       <span class="text-xs text-stone-500">{{
         $tn(rack.tubes_read ?? 0, '{n} tubo leído de las fotos', '{n} tubos leídos de las fotos')
       }}</span>
-      <!-- Which corner the code sits beside: assumed (the team's racks) until confirmed. -->
+      <!-- Which corner the code sits beside: known on a FluidX rack, else assumed until confirmed. -->
       <span
         v-if="rack.code_beside"
         class="corner"
         :class="rack.assumed ? 'is-assumed' : 'is-confirmed'"
         :title="
           rack.assumed
-            ? $t('Supuesto: en los racks del equipo el código está junto a A12. Míralo desde arriba y confírmalo')
-            : $t('Confirmado por la persona')
+            ? $t('Supuesto: el código estaría junto a {well}. Míralo desde arriba y confírmalo', { well: rack.code_beside })
+            : rack.confirmed
+              ? $t('Confirmado por la persona')
+              : $t('Los racks FluidX tienen el código junto a A12 o H12')
         "
       >
         <QrCode :size="12" />
