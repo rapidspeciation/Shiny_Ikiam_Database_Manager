@@ -1,10 +1,10 @@
 {
   "schema": "confirmar-guides-catalog/1",
   "counts": {
-    "total_guides": 74,
-    "ithomiini": 51,
-    "non_ithomiini": 22,
-    "cross_subfamily": 1
+    "total_guides": 91,
+    "ithomiini": 59,
+    "non_ithomiini": 29,
+    "cross_subfamily": 3
   },
   "guides": [
     {
@@ -37,7 +37,9 @@
         "latistriga",
         "xanthina"
       ],
-      "sibling_card_ids": [],
+      "sibling_card_ids": [
+        "w8_04"
+      ],
       "assets": {
         "en": {
           "path": "identificar/confirmar/cards/en/w4_10.webp",
@@ -227,6 +229,134 @@
         "field_note": {
           "title": "Cómo usarla en el campo",
           "body": "Mire primero el ala trasera: una barra negra que aísla una mancha redonda cerca de la punta indica Scada. Si la banda amarilla está entera, busque puntos blancos nítidos por arriba en cualquiera de las dos alas antes de llamarla Aeria: Aeria no tiene puntos blancos nítidos por arriba en ninguna ala, mientras que Scada sí los tiene, incluso en formas sin barra. Por debajo las dos tienen puntos blancos, así que no los use en el reverso. Esta ficha separa los dos géneros; distinguir Scada reckia de Scada zibia es otro paso y a menudo requiere revisar la genitalia. Basada en pocos ejemplares de museo del Oriente."
+        },
+        "field_tip": null
+      }
+    },
+    {
+      "card_id": "w8_04",
+      "pair_id": "w4_10",
+      "species_a": "Aeria eurimedia",
+      "species_b": "Scada zibia",
+      "taxon_a": "Aeria eurimedia negricola",
+      "taxon_b": "Scada zibia",
+      "genera": [
+        "Aeria",
+        "Scada"
+      ],
+      "family": "Nymphalidae",
+      "subfamily": "Danainae",
+      "tribe": "Ithomiini",
+      "subfamily_a": "Danainae",
+      "tribe_a": "Ithomiini",
+      "subfamily_b": "Danainae",
+      "tribe_b": "Ithomiini",
+      "taxonomic_scope": "ithomiini",
+      "group_key": "danainae:ithomiini",
+      "group_en": "Danainae · Ithomiini",
+      "group_es": "Danainae · Ithomiini",
+      "side_andes": [
+        "East"
+      ],
+      "region_bucket": "oriente",
+      "subspecies_aliases": [
+        "Aeria eurimedia negricola",
+        "Scada zibia batesi",
+        "Scada zibia perpuncta",
+        "Scada zibia quotidiana",
+        "Scada zibia zibia",
+        "batesi",
+        "negricola",
+        "perpuncta",
+        "quotidiana",
+        "zibia"
+      ],
+      "sibling_card_ids": [
+        "w4_10"
+      ],
+      "assets": {
+        "en": {
+          "path": "identificar/confirmar/cards/en/w8_04.webp",
+          "width": 1400,
+          "height": 2170,
+          "sha256": "3d560d75845174f2cac782e2c37d24a2270691a1890da5f15ce8d2a8f23d80d5"
+        },
+        "es": {
+          "path": "identificar/confirmar/cards/es/w8_04.webp",
+          "width": 1400,
+          "height": 2170,
+          "sha256": "93b833bb17731e239fec4128a27711ffb7882424af79d142a6003fca97e94884"
+        }
+      },
+      "en": {
+        "region": "East Ecuador",
+        "region_detail": null,
+        "view_badge": "Dorsal & ventral views",
+        "subtitle": null,
+        "wingspan_a": "Forewing: ~23–26 mm (4 individuals)",
+        "wingspan_b": "Forewing: ~15–20 mm (2 individuals)",
+        "steps": [
+          {
+            "title": "Outer border of the forewing (dorsal side)",
+            "view": "Dorsal view, same scale",
+            "caution": null,
+            "side_a": "Usually no clear white dots, at most faint grey smudges. The yellow patches have crisp edges.",
+            "side_b": "Row of white dots near the wing tip. The yellow patches have blurred, smoky edges."
+          },
+          {
+            "title": "Lower border of the hindwing (dorsal side)",
+            "view": "Dorsal view, same scale",
+            "caution": null,
+            "side_a": "Usually no clear white dots in the black border, at most faint grey smudges.",
+            "side_b": "Several round white dots in the black border."
+          },
+          {
+            "title": "Wing tip (ventral forewing)",
+            "view": "Ventral view, same scale",
+            "caution": "The chestnut can be faint, so look closely at the tip",
+            "side_a": "Chestnut-orange patch near the tip, and often another at the lower corner.",
+            "side_b": "Black and white only: white dots on a smoky-black border, no chestnut."
+          }
+        ],
+        "field_note": {
+          "title": "What NOT to use",
+          "body": "White dots on the ventral side: both species have them, so check dots on the dorsal side only. A dark bar across the hindwing: some eastern Scada have it and others do not. The chestnut marks were checked only on eastern specimens, so do not assume them elsewhere. Scada reckia also flies in the East and is very similar to S. zibia: these steps separate Aeria from Scada, not the two Scada from each other."
+        },
+        "field_tip": null
+      },
+      "es": {
+        "region": "Oriente",
+        "region_detail": null,
+        "view_badge": "Vistas dorsal y ventral",
+        "subtitle": null,
+        "wingspan_a": "Ala delantera: ~23–26 mm (4 individuos)",
+        "wingspan_b": "Ala delantera: ~15–20 mm (2 individuos)",
+        "steps": [
+          {
+            "title": "Borde externo del ala delantera (cara dorsal)",
+            "view": "Vista dorsal, misma escala",
+            "caution": null,
+            "side_a": "Por lo general, sin puntos blancos nítidos, a lo sumo borrones grises. Las manchas amarillas tienen bordes nítidos.",
+            "side_b": "Fila de puntos blancos cerca de la punta. Las manchas amarillas tienen bordes difusos, como ahumados."
+          },
+          {
+            "title": "Borde inferior del ala trasera (cara dorsal)",
+            "view": "Vista dorsal, misma escala",
+            "caution": null,
+            "side_a": "Por lo general, sin puntos blancos nítidos en el borde negro, a lo sumo borrones grises.",
+            "side_b": "Varios puntos blancos redondos en el borde negro."
+          },
+          {
+            "title": "Punta del ala (cara ventral del ala delantera)",
+            "view": "Vista ventral, misma escala",
+            "caution": "El castaño puede ser tenue: mire bien la punta",
+            "side_a": "Mancha castaño-anaranjada cerca de la punta, y a menudo otra en la esquina inferior.",
+            "side_b": "Solo negro y blanco: puntos blancos sobre un borde negro ahumado, sin castaño."
+          }
+        ],
+        "field_note": {
+          "title": "Qué NO usar",
+          "body": "Los puntos blancos ventrales: ambas especies los tienen, así que revise los puntos solo en la cara dorsal. Una barra oscura que cruza el ala trasera: algunas Scada del Oriente la tienen y otras no. Las marcas castañas solo se revisaron en ejemplares del Oriente, así que no las dé por hechas en otras regiones. Scada reckia también vuela en el Oriente y se parece mucho a S. zibia: estos pasos separan Aeria de Scada, no las dos Scada entre sí."
         },
         "field_tip": null
       }
@@ -548,6 +678,122 @@
         "field_note": {
           "title": "Nota de campo",
           "body": "Úsese solo como apoyo: hay pocos ejemplares de museo de C. lenea del Oriente. Comprobado en hembras de C. lenea; en los machos la barra puede ser fina o estar cortada en el medio, así que una zona clara solo en parte dividida no basta para decidir. Una barra oscura nítida que cruza la zona clara del ala trasera apunta a C. lenea; una sola ventana clara y entera apunta a G. zavaleta. Los puntos blancos y las marcas color óxido del borde del reverso aparecen en las dos especies, así que aquí no ayudan."
+        },
+        "field_tip": null
+      }
+    },
+    {
+      "card_id": "w8_07",
+      "pair_id": "w8_07",
+      "species_a": "Ceratinia tutia",
+      "species_b": "Hypothyris euclea",
+      "taxon_a": "Ceratinia tutia",
+      "taxon_b": "Hypothyris euclea",
+      "genera": [
+        "Ceratinia",
+        "Hypothyris"
+      ],
+      "family": "Nymphalidae",
+      "subfamily": "Danainae",
+      "tribe": "Ithomiini",
+      "subfamily_a": "Danainae",
+      "tribe_a": "Ithomiini",
+      "subfamily_b": "Danainae",
+      "tribe_b": "Ithomiini",
+      "taxonomic_scope": "ithomiini",
+      "group_key": "danainae:ithomiini",
+      "group_en": "Danainae · Ithomiini",
+      "group_es": "Danainae · Ithomiini",
+      "side_andes": [
+        "East"
+      ],
+      "region_bucket": "oriente",
+      "subspecies_aliases": [
+        "Ceratinia tutia callichroma",
+        "Ceratinia tutia poecila",
+        "Ceratinia tutia radiosa",
+        "Hypothyris euclea barii",
+        "Hypothyris euclea intermedia",
+        "Hypothyris euclea peruviana",
+        "Hypothyris euclea pyrippe",
+        "barii",
+        "callichroma",
+        "intermedia",
+        "peruviana",
+        "poecila",
+        "pyrippe",
+        "radiosa"
+      ],
+      "sibling_card_ids": [],
+      "assets": {
+        "en": {
+          "path": "identificar/confirmar/cards/en/w8_07.webp",
+          "width": 1400,
+          "height": 1550,
+          "sha256": "6602cbfa0ee9f0e8978741aaad14317c3d0e5018508206d92d33fdfdeaffdf81"
+        },
+        "es": {
+          "path": "identificar/confirmar/cards/es/w8_07.webp",
+          "width": 1400,
+          "height": 1550,
+          "sha256": "e7127ca4b50eac3468a32fafdf911aaed450dfcaab98b8ba6187005b0116ed07"
+        }
+      },
+      "en": {
+        "region": "East Ecuador",
+        "region_detail": null,
+        "view_badge": "Dorsal & ventral views",
+        "subtitle": null,
+        "wingspan_a": "Forewing: ~26–27 mm (8 individuals)",
+        "wingspan_b": "Forewing: ~27–29 mm (8 individuals)",
+        "steps": [
+          {
+            "title": "Forewing tip and yellow patch (dorsal side)",
+            "view": "Dorsal view",
+            "caution": "Use the dorsal side: the ventral wing tip of C. tutia can also show small white dots",
+            "side_a": "Plain dark tip, without a clear row of spots, and one broad pale-yellow patch (broken up in some).",
+            "side_b": "A row of small pale spots along the edge of the black tip, and jagged yellow or whitish marks."
+          },
+          {
+            "title": "Dark band across the hindwing (ventral side)",
+            "view": "Ventral view",
+            "caution": null,
+            "side_a": "A chain of soft, slanting blotches with blurred edges, like smudges side by side.",
+            "side_b": "One continuous black bar with sharp edges, usually with a bright yellow patch at the wing base."
+          }
+        ],
+        "field_note": {
+          "title": "What NOT to use on East Ecuador field photos",
+          "body": "White dots along the ventral side of the hindwing: both species have them. They are often larger in H. euclea, but not always. Size and the orange background do not separate them either. Both belong to the same group of look-alike tiger-patterned butterflies. If the forewing tip and the hindwing band are both hidden or blurred, leave unconfirmed."
+        },
+        "field_tip": null
+      },
+      "es": {
+        "region": "Oriente",
+        "region_detail": null,
+        "view_badge": "Vistas dorsal y ventral",
+        "subtitle": null,
+        "wingspan_a": "Ala delantera: ~26–27 mm (8 individuos)",
+        "wingspan_b": "Ala delantera: ~27–29 mm (8 individuos)",
+        "steps": [
+          {
+            "title": "Punta del ala delantera y mancha amarilla (cara dorsal)",
+            "view": "Vista dorsal",
+            "caution": "Use la cara dorsal: en la ventral, la punta de C. tutia también puede tener puntitos blancos",
+            "side_a": "Punta oscura sin una hilera clara de manchitas y una sola mancha amarilla pálida y ancha (dividida en algunas).",
+            "side_b": "Una hilera de manchitas pálidas a lo largo del borde de la punta negra, y marcas amarillas o blanquecinas en zigzag."
+          },
+          {
+            "title": "Banda oscura del ala trasera (cara ventral)",
+            "view": "Vista ventral",
+            "caution": null,
+            "side_a": "Una cadena de manchas inclinadas y difusas, como borrones uno al lado del otro.",
+            "side_b": "Una sola barra negra continua de bordes nítidos, casi siempre con una mancha amarilla intensa en la base del ala."
+          }
+        ],
+        "field_note": {
+          "title": "Qué NO usar en fotos de campo del Oriente",
+          "body": "Los puntos blancos del borde del ala trasera (cara ventral): ambas especies los tienen. Suelen ser más grandes en H. euclea, pero no siempre. El tamaño y el fondo naranja tampoco las separan. Ambas forman parte del mismo grupo de mariposas atigradas muy parecidas entre sí. Si la punta del ala delantera y la banda del ala trasera están tapadas o borrosas, déjela sin confirmar."
         },
         "field_tip": null
       }
@@ -2059,6 +2305,119 @@
       }
     },
     {
+      "card_id": "w8_05",
+      "pair_id": "w8_05",
+      "species_a": "Hypothyris anastasia",
+      "species_b": "Hypothyris ninonia",
+      "taxon_a": "Hypothyris anastasia",
+      "taxon_b": "Hypothyris ninonia",
+      "genera": [
+        "Hypothyris"
+      ],
+      "family": "Nymphalidae",
+      "subfamily": "Danainae",
+      "tribe": "Ithomiini",
+      "subfamily_a": "Danainae",
+      "tribe_a": "Ithomiini",
+      "subfamily_b": "Danainae",
+      "tribe_b": "Ithomiini",
+      "taxonomic_scope": "ithomiini",
+      "group_key": "danainae:ithomiini",
+      "group_en": "Danainae · Ithomiini",
+      "group_es": "Danainae · Ithomiini",
+      "side_andes": [
+        "East"
+      ],
+      "region_bucket": "oriente",
+      "subspecies_aliases": [
+        "Hypothyris anastasia bicolora",
+        "Hypothyris anastasia honesta",
+        "Hypothyris anastasia intermedia",
+        "Hypothyris ninonia mamercus",
+        "Hypothyris ninonia polymnides",
+        "bicolora",
+        "completa",
+        "completomaculata",
+        "honesta",
+        "intermedia",
+        "mamercus",
+        "polymnides"
+      ],
+      "sibling_card_ids": [],
+      "assets": {
+        "en": {
+          "path": "identificar/confirmar/cards/en/w8_05.webp",
+          "width": 1400,
+          "height": 1584,
+          "sha256": "77ce3bed4c83ee7dbefc81f6cfbfe3283e215d334a573108ea5668c70641bef4"
+        },
+        "es": {
+          "path": "identificar/confirmar/cards/es/w8_05.webp",
+          "width": 1400,
+          "height": 1584,
+          "sha256": "0e5c6a958f6d6f8381a68eaf411b8a3d266a9568290a74976071e0e8ab057905"
+        }
+      },
+      "en": {
+        "region": "East Ecuador",
+        "region_detail": null,
+        "view_badge": "Dorsal view",
+        "subtitle": null,
+        "wingspan_a": "Forewing: ~32–38 mm (8 individuals)",
+        "wingspan_b": "Forewing: ~30–33 mm (6 individuals)",
+        "steps": [
+          {
+            "title": "Black spot near the outer edge of the forewing",
+            "view": "Dorsal view",
+            "caution": "H. anastasia also has an orange form with no yellow band (bicolora) — it keeps this separate spot",
+            "side_a": "A separate round black spot, with orange all around it, just below the yellow band.",
+            "side_b": "No separate spot there: a black wedge grows in from the dark outer edge and stays joined to it."
+          },
+          {
+            "title": "Black patch on the hindwing",
+            "view": "Dorsal view",
+            "caution": "Some H. ninonia have an almost solid black patch — check Step 1 first",
+            "side_a": "One large solid black patch that fills the middle of the wing down to the lower edge.",
+            "side_b": "A smaller black patch, often cut by orange streaks, with more orange above it."
+          }
+        ],
+        "field_note": {
+          "title": "What NOT to use on East Ecuador field photos",
+          "body": "The yellow forewing band: H. anastasia has a yellow-banded form (honesta, pictured) that looks much like H. ninonia, and orange forms without the band (bicolora, intermedia). Size alone does not settle it either: H. anastasia is usually larger, but that is hard to judge in a photo. If the outer part of the forewing is hidden, torn or blurred, leave unconfirmed."
+        },
+        "field_tip": null
+      },
+      "es": {
+        "region": "Oriente",
+        "region_detail": null,
+        "view_badge": "Vista dorsal",
+        "subtitle": null,
+        "wingspan_a": "Ala delantera: ~32–38 mm (8 individuos)",
+        "wingspan_b": "Ala delantera: ~30–33 mm (6 individuos)",
+        "steps": [
+          {
+            "title": "Mancha negra cerca del borde externo del ala delantera",
+            "view": "Vista dorsal",
+            "caution": "H. anastasia tiene además una forma naranja sin banda amarilla (bicolora): conserva esta mancha separada",
+            "side_a": "Una mancha negra redonda y separada, rodeada de naranja, justo debajo de la banda amarilla.",
+            "side_b": "Sin mancha separada en ese lugar: una cuña negra entra desde el borde externo oscuro y queda unida a él."
+          },
+          {
+            "title": "Mancha negra del ala trasera",
+            "view": "Vista dorsal",
+            "caution": "Algunas H. ninonia tienen una mancha casi entera: revise primero el paso 1",
+            "side_a": "Una sola mancha negra grande y entera que llena el centro del ala hasta el borde inferior.",
+            "side_b": "Una mancha negra más pequeña, a menudo cortada por líneas naranjas, con más naranja por encima."
+          }
+        ],
+        "field_note": {
+          "title": "Qué NO usar en fotos de campo del Oriente",
+          "body": "La banda amarilla del ala delantera: H. anastasia tiene una forma con banda amarilla (honesta, en la foto) muy parecida a H. ninonia, y formas naranjas sin banda (bicolora, intermedia). El tamaño por sí solo tampoco basta: H. anastasia suele ser más grande, pero eso es difícil de juzgar en una foto. Si la parte externa del ala delantera está tapada, rota o borrosa, déjela sin confirmar."
+        },
+        "field_tip": null
+      }
+    },
+    {
       "card_id": "w4_05",
       "pair_id": "w4_05",
       "species_a": "Hypothyris anastasia",
@@ -2928,6 +3287,120 @@
       }
     },
     {
+      "card_id": "w8_06",
+      "pair_id": "w8_06",
+      "species_a": "Hypothyris semifulva",
+      "species_b": "Mechanitis messenoides",
+      "taxon_a": "Hypothyris semifulva",
+      "taxon_b": "Mechanitis messenoides",
+      "genera": [
+        "Hypothyris",
+        "Mechanitis"
+      ],
+      "family": "Nymphalidae",
+      "subfamily": "Danainae",
+      "tribe": "Ithomiini",
+      "subfamily_a": "Danainae",
+      "tribe_a": "Ithomiini",
+      "subfamily_b": "Danainae",
+      "tribe_b": "Ithomiini",
+      "taxonomic_scope": "ithomiini",
+      "group_key": "danainae:ithomiini",
+      "group_en": "Danainae · Ithomiini",
+      "group_es": "Danainae · Ithomiini",
+      "side_andes": [
+        "East"
+      ],
+      "region_bucket": "oriente",
+      "subspecies_aliases": [
+        "Hypothyris semifulva satura",
+        "Hypothyris semifulva semifulva",
+        "Mechanitis messenoides deceptus",
+        "Mechanitis messenoides intermedia",
+        "Mechanitis messenoides messenoides",
+        "Mechanitis messenoides phasianita",
+        "deceptus",
+        "intermedia",
+        "messenoides",
+        "phasianita",
+        "satura",
+        "semifulva"
+      ],
+      "sibling_card_ids": [],
+      "assets": {
+        "en": {
+          "path": "identificar/confirmar/cards/en/w8_06.webp",
+          "width": 1400,
+          "height": 1563,
+          "sha256": "2794fc55290064b7cc552bfe158abe54ac6552413f53344509d2d2bdfb6b6d39"
+        },
+        "es": {
+          "path": "identificar/confirmar/cards/es/w8_06.webp",
+          "width": 1400,
+          "height": 1588,
+          "sha256": "bb4767531773e030c0882a3bb19231fc67ef29488ba5eebc78bce62f2d35be1c"
+        }
+      },
+      "en": {
+        "region": "East Ecuador",
+        "region_detail": null,
+        "view_badge": "Dorsal & ventral views",
+        "subtitle": null,
+        "wingspan_a": "Forewing: ~28–32 mm (5 individuals)",
+        "wingspan_b": "Forewing: ~35–39 mm (8 individuals)",
+        "steps": [
+          {
+            "title": "Black tip of the forewing (dorsal side)",
+            "view": "Dorsal view",
+            "caution": null,
+            "side_a": "Yellow spots inside the black tip, plus a thin yellow zigzag. The foothill form keeps the spots but lacks the zigzag.",
+            "side_b": "Plain black tip, at most one tiny orange fleck. The centre of the wing is broadly orange, in some with a yellow band."
+          },
+          {
+            "title": "Orange or black hindwing (ventral side)",
+            "view": "Ventral view",
+            "caution": "Foothill H. semifulva (Macas) also has a mostly black hindwing — look for the yellow tip spots of Step 1",
+            "side_a": "Mostly orange with one short black bar in lowland butterflies. Small white dots on the outer edge, sometimes only one or two.",
+            "side_b": "Mostly black, with an orange patch at the outer end. No white edge dots on the individuals checked."
+          }
+        ],
+        "field_note": {
+          "title": "What NOT to use on East Ecuador field photos",
+          "body": "A mostly black hindwing alone: around Macas, a foothill form of H. semifulva is orange and black, has no yellow zigzag and can pass for M. messenoides (we checked only one individual of it). The ventral side of the forewing tip can mislead too: M. messenoides may show orange flecks or tiny white dots there. H. semifulva is usually smaller, but size is hard to judge in a photo. If the dorsal side of the tip is hidden or blurred, leave unconfirmed."
+        },
+        "field_tip": null
+      },
+      "es": {
+        "region": "Oriente",
+        "region_detail": null,
+        "view_badge": "Vistas dorsal y ventral",
+        "subtitle": null,
+        "wingspan_a": "Ala delantera: ~28–32 mm (5 individuos)",
+        "wingspan_b": "Ala delantera: ~35–39 mm (8 individuos)",
+        "steps": [
+          {
+            "title": "Punta negra del ala delantera (cara dorsal)",
+            "view": "Vista dorsal",
+            "caution": null,
+            "side_a": "Manchas amarillas dentro de la punta negra y un zigzag amarillo delgado. La forma de piedemonte conserva las manchas, pero no tiene el zigzag.",
+            "side_b": "Punta negra sin manchas, a lo sumo una motita naranja. En el centro hay una amplia zona naranja, a veces con una banda amarilla."
+          },
+          {
+            "title": "Ala trasera naranja o negra (cara ventral)",
+            "view": "Vista ventral",
+            "caution": "La H. semifulva de piedemonte (Macas) también tiene el ala trasera casi negra: busque las manchas amarillas del paso 1",
+            "side_a": "Casi toda naranja, con una barra negra corta en las de tierras bajas. Puntitos blancos en el borde externo, a veces solo uno o dos.",
+            "side_b": "Casi toda negra, con una mancha naranja en el extremo externo. Sin puntitos blancos en el borde en los individuos revisados."
+          }
+        ],
+        "field_note": {
+          "title": "Qué NO usar en fotos de campo del Oriente",
+          "body": "El ala trasera casi negra por sí sola: cerca de Macas, una forma de piedemonte de H. semifulva es naranja y negra, no tiene el zigzag amarillo y puede confundirse con M. messenoides (solo revisamos un individuo de esa forma). La cara ventral de la punta del ala delantera también puede engañar: M. messenoides a veces muestra ahí motas naranjas o puntitos blancos. H. semifulva suele ser más pequeña, pero el tamaño es difícil de juzgar en una foto. Si la cara dorsal de la punta está tapada o borrosa, déjela sin confirmar."
+        },
+        "field_tip": null
+      }
+    },
+    {
       "card_id": "p10",
       "pair_id": "p10",
       "species_a": "Ithomia agnosia",
@@ -3445,6 +3918,218 @@
       }
     },
     {
+      "card_id": "w8b_02",
+      "pair_id": "w8b_02",
+      "species_a": "Mechanitis lysimnia",
+      "species_b": "Mechanitis menapis",
+      "taxon_a": "Mechanitis lysimnia macrinus",
+      "taxon_b": "Mechanitis menapis mantineus",
+      "genera": [
+        "Mechanitis"
+      ],
+      "family": "Nymphalidae",
+      "subfamily": "Danainae",
+      "tribe": "Ithomiini",
+      "subfamily_a": "Danainae",
+      "tribe_a": "Ithomiini",
+      "subfamily_b": "Danainae",
+      "tribe_b": "Ithomiini",
+      "taxonomic_scope": "ithomiini",
+      "group_key": "danainae:ithomiini",
+      "group_en": "Danainae · Ithomiini",
+      "group_es": "Danainae · Ithomiini",
+      "side_andes": [
+        "West"
+      ],
+      "region_bucket": "occidente",
+      "subspecies_aliases": [
+        "Mechanitis lysimnia macrinus",
+        "Mechanitis menapis mantineus",
+        "macrinus",
+        "mantineus"
+      ],
+      "sibling_card_ids": [],
+      "assets": {
+        "en": {
+          "path": "identificar/confirmar/cards/en/w8b_02.webp",
+          "width": 1400,
+          "height": 1567,
+          "sha256": "3c5d4acf212f2ef3d8168b7d1343e94e09bfa02ce62c7ac972cc15fd2b837a4a"
+        },
+        "es": {
+          "path": "identificar/confirmar/cards/es/w8b_02.webp",
+          "width": 1400,
+          "height": 1567,
+          "sha256": "129172424fa1d00ec53686759066ebb433bfa4733e9bd9ac89136758412681e0"
+        }
+      },
+      "en": {
+        "region": "West Ecuador",
+        "region_detail": null,
+        "view_badge": "Dorsal view",
+        "subtitle": null,
+        "wingspan_a": "Forewing: ~35–38 mm (3 individuals)",
+        "wingspan_b": "Forewing: ~30–33 mm (3 individuals)",
+        "steps": [
+          {
+            "title": "Forewing base and tip (dorsal side)",
+            "view": "Dorsal view, same scale",
+            "caution": "Very few M. lysimnia references: 1 from West Ecuador + 2 from Panama",
+            "side_a": "Orange base, then one wide yellow bar. Yellow patch near the tip, plus a few small spots.",
+            "side_b": "Black base with thin yellow stripes; orange only in one small spot near the lower corner. Tip all black."
+          },
+          {
+            "title": "Hindwing background colour (dorsal side)",
+            "view": "Dorsal view, same scale",
+            "caution": null,
+            "side_a": "Orange with a black border. Males also have a black bar across the orange; most females do not.",
+            "side_b": "Black with one wide yellow stripe. Orange is only a thin, often broken line below it."
+          }
+        ],
+        "field_note": {
+          "title": "What NOT to use on West Ecuador field photos",
+          "body": "The black hindwing bar in M. lysimnia: males have it and most females do not, so a missing bar does not rule the species out. White dots along the wing edges: both species have them on the ventral side. Size: M. menapis was smaller in our few references, but that is too few to rely on. If neither the forewing nor the hindwing colour is clear, leave unconfirmed."
+        },
+        "field_tip": null
+      },
+      "es": {
+        "region": "Occidente",
+        "region_detail": null,
+        "view_badge": "Vista dorsal",
+        "subtitle": null,
+        "wingspan_a": "Ala delantera: ~35–38 mm (3 individuos)",
+        "wingspan_b": "Ala delantera: ~30–33 mm (3 individuos)",
+        "steps": [
+          {
+            "title": "Base y punta del ala delantera (cara dorsal)",
+            "view": "Vista dorsal, misma escala",
+            "caution": "Muy pocas referencias de M. lysimnia: 1 del Occidente de Ecuador + 2 de Panamá",
+            "side_a": "Base naranja y luego una barra amarilla ancha. Mancha amarilla cerca de la punta, más unas manchitas.",
+            "side_b": "Base negra con franjas amarillas finas; naranja solo en una mancha pequeña cerca de la esquina inferior. Punta toda negra."
+          },
+          {
+            "title": "Color de fondo del ala trasera (cara dorsal)",
+            "view": "Vista dorsal, misma escala",
+            "caution": null,
+            "side_a": "Naranja con borde negro. Los machos tienen además una barra negra que cruza el naranja; la mayoría de las hembras no.",
+            "side_b": "Negro con una franja amarilla ancha. El naranja es solo una línea fina, a menudo interrumpida, debajo de ella."
+          }
+        ],
+        "field_note": {
+          "title": "Qué NO usar en fotos de campo del Occidente",
+          "body": "La barra negra del ala trasera en M. lysimnia: los machos la tienen y la mayoría de las hembras no, así que su ausencia no descarta la especie. Los puntos blancos en el borde de las alas: ambas especies los tienen en la cara ventral. El tamaño: M. menapis fue más pequeña en nuestras referencias, pero son muy pocas para confiar en eso. Si no se distinguen bien los colores del ala delantera ni de la trasera, déjela sin confirmar."
+        },
+        "field_tip": null
+      }
+    },
+    {
+      "card_id": "w8b_03",
+      "pair_id": "w3a_05",
+      "species_a": "Mechanitis lysimnia",
+      "species_b": "Mechanitis polymnia",
+      "taxon_a": "Mechanitis lysimnia macrinus",
+      "taxon_b": "Mechanitis polymnia chimborazona",
+      "genera": [
+        "Mechanitis"
+      ],
+      "family": "Nymphalidae",
+      "subfamily": "Danainae",
+      "tribe": "Ithomiini",
+      "subfamily_a": "Danainae",
+      "tribe_a": "Ithomiini",
+      "subfamily_b": "Danainae",
+      "tribe_b": "Ithomiini",
+      "taxonomic_scope": "ithomiini",
+      "group_key": "danainae:ithomiini",
+      "group_en": "Danainae · Ithomiini",
+      "group_es": "Danainae · Ithomiini",
+      "side_andes": [
+        "West"
+      ],
+      "region_bucket": "occidente",
+      "subspecies_aliases": [
+        "Mechanitis lysimnia macrinus",
+        "Mechanitis polymnia chimborazona",
+        "chimborazona",
+        "macrinus"
+      ],
+      "sibling_card_ids": [
+        "w3a_05"
+      ],
+      "assets": {
+        "en": {
+          "path": "identificar/confirmar/cards/en/w8b_03.webp",
+          "width": 1400,
+          "height": 1667,
+          "sha256": "f52bce42536d4274e4b7b783eb2924a7f55ffa9f9726aab89675b3098b6659e3"
+        },
+        "es": {
+          "path": "identificar/confirmar/cards/es/w8b_03.webp",
+          "width": 1400,
+          "height": 1667,
+          "sha256": "8892feaac53aa1a5b3365402c2d1109d5a4c02c8c16192c80dd8424bc9edee57"
+        }
+      },
+      "en": {
+        "region": "West Ecuador",
+        "region_detail": null,
+        "view_badge": "Dorsal & ventral views",
+        "subtitle": null,
+        "wingspan_a": "Forewing: ~35–38 mm (3 individuals)",
+        "wingspan_b": "Forewing: ~33–34 mm (3 individuals)",
+        "steps": [
+          {
+            "title": "Yellow in the middle of the forewing (dorsal side)",
+            "view": "Dorsal view, same scale",
+            "caution": "Very few M. lysimnia references: 1 from West Ecuador + 2 from Panama",
+            "side_a": "One plain yellow bar with no black spot inside it. A black spot sits only at its inner edge.",
+            "side_b": "A black spot ringed by yellow, so the yellow spreads around it like a crooked star."
+          },
+          {
+            "title": "Yellow streak toward the outer edge (ventral side)",
+            "view": "Ventral view, enlarged",
+            "caution": null,
+            "side_a": "Short, separate streak, sometimes almost missing: black lies between it and the yellow bar.",
+            "side_b": "Long yellow arm joined to the yellow in the middle. The dorsal side shows the same difference."
+          }
+        ],
+        "field_note": {
+          "title": "What NOT to use on West Ecuador field photos",
+          "body": "The yellow patch near the forewing tip, the orange wing base and the white dots along the edges of the ventral side: both species have them. The black hindwing bar: it is missing in most M. lysimnia females, and in M. polymnia it is shortened in females and nearly gone on the ventral side of males. This card is only for West Ecuador; eastern M. lysimnia have the yellow bar split into spots. If the middle of the forewing is hidden or blurred, leave unconfirmed."
+        },
+        "field_tip": null
+      },
+      "es": {
+        "region": "Occidente",
+        "region_detail": null,
+        "view_badge": "Vistas dorsal y ventral",
+        "subtitle": null,
+        "wingspan_a": "Ala delantera: ~35–38 mm (3 individuos)",
+        "wingspan_b": "Ala delantera: ~33–34 mm (3 individuos)",
+        "steps": [
+          {
+            "title": "Amarillo en el centro del ala delantera (cara dorsal)",
+            "view": "Vista dorsal, misma escala",
+            "caution": "Muy pocas referencias de M. lysimnia: 1 del Occidente de Ecuador + 2 de Panamá",
+            "side_a": "Una barra amarilla lisa, sin punto negro en su interior. Solo hay un punto negro en su borde interno.",
+            "side_b": "Un punto negro rodeado de amarillo: el amarillo se extiende a su alrededor como una estrella irregular."
+          },
+          {
+            "title": "Rayita amarilla hacia el borde externo (cara ventral)",
+            "view": "Vista ventral, ampliada",
+            "caution": null,
+            "side_a": "Rayita corta y separada, a veces casi ausente: hay negro entre ella y la barra amarilla.",
+            "side_b": "Brazo amarillo largo, unido al amarillo del centro. La cara dorsal muestra la misma diferencia."
+          }
+        ],
+        "field_note": {
+          "title": "Qué NO usar en fotos de campo del Occidente",
+          "body": "La mancha amarilla cerca de la punta del ala delantera, la base naranja y los puntos blancos del borde en la cara ventral: ambas especies los tienen. La barra negra del ala trasera: falta en la mayoría de las hembras de M. lysimnia; en M. polymnia es más corta en las hembras y casi desaparece en la cara ventral de los machos. Esta ficha sirve solo para el Occidente; en el Oriente, M. lysimnia tiene la barra amarilla dividida en manchas. Si el centro del ala delantera está tapado o borroso, déjela sin confirmar."
+        },
+        "field_tip": null
+      }
+    },
+    {
       "card_id": "w3a_05",
       "pair_id": "w3a_05",
       "species_a": "Mechanitis lysimnia",
@@ -3480,7 +4165,9 @@
         "proceriformis",
         "roqueensis"
       ],
-      "sibling_card_ids": [],
+      "sibling_card_ids": [
+        "w8b_03"
+      ],
       "assets": {
         "en": {
           "path": "identificar/confirmar/cards/en/w3a_05.webp",
@@ -4329,6 +5016,113 @@
       }
     },
     {
+      "card_id": "w8_03",
+      "pair_id": "w8_03",
+      "species_a": "Methona confusa",
+      "species_b": "Methona curvifascia",
+      "taxon_a": "Methona confusa psamathe",
+      "taxon_b": "Methona curvifascia",
+      "genera": [
+        "Methona"
+      ],
+      "family": "Nymphalidae",
+      "subfamily": "Danainae",
+      "tribe": "Ithomiini",
+      "subfamily_a": "Danainae",
+      "tribe_a": "Ithomiini",
+      "subfamily_b": "Danainae",
+      "tribe_b": "Ithomiini",
+      "taxonomic_scope": "ithomiini",
+      "group_key": "danainae:ithomiini",
+      "group_en": "Danainae · Ithomiini",
+      "group_es": "Danainae · Ithomiini",
+      "side_andes": [
+        "East"
+      ],
+      "region_bucket": "oriente",
+      "subspecies_aliases": [
+        "Methona confusa confusa",
+        "Methona confusa psamathe",
+        "Methona curvifascia curvifascia",
+        "confusa",
+        "curvifascia",
+        "psamathe"
+      ],
+      "sibling_card_ids": [],
+      "assets": {
+        "en": {
+          "path": "identificar/confirmar/cards/en/w8_03.webp",
+          "width": 1400,
+          "height": 1699,
+          "sha256": "4f6bd2031613fe80bbb4228f99f0d8410f528f8a9cfe3e4265c6c55749df16db"
+        },
+        "es": {
+          "path": "identificar/confirmar/cards/es/w8_03.webp",
+          "width": 1400,
+          "height": 1699,
+          "sha256": "ca226a4571a10b1a0d3b4e717e6a0ac32ae72139eec41ae8ebbcc8a5463202bd"
+        }
+      },
+      "en": {
+        "region": "East Ecuador",
+        "region_detail": null,
+        "view_badge": "Dorsal & ventral views",
+        "subtitle": null,
+        "wingspan_a": "Forewing: ~41–43 mm (8 individuals)",
+        "wingspan_b": "Forewing: ~39–40 mm (only 2 males)",
+        "steps": [
+          {
+            "title": "Top of the outer window (ventral hindwing)",
+            "view": "Ventral close-up",
+            "caution": "Provisional: only 2 M. curvifascia males seen, no females",
+            "side_a": "Extra pale pane above the top vein of the outer window, narrow and often edged in white.",
+            "side_b": "Black in that place: the outer window ends lower, with no extra pane."
+          },
+          {
+            "title": "Size of the outer window (dorsal hindwing)",
+            "view": "Dorsal view, same scale",
+            "caution": "A modest difference: use it together with Step 1",
+            "side_a": "Larger outer window in proportion to the wing.",
+            "side_b": "Smaller outer window in proportion to the wing."
+          }
+        ],
+        "field_note": {
+          "title": "What NOT to use",
+          "body": "White dots on the ventral side: they can be present in both species. Width of the black bands on the forewing: it overlaps between individuals. Size: about the same, and only two M. curvifascia were measured. One of the two males had a clipped wing base, so its length is a minimum. Yellow tint: it changes with light and wear. Watch out for Methona grandior: it also has heavy black borders and a small outer window, so these steps do not separate it from M. curvifascia. If in doubt, leave it as Methona."
+        },
+        "field_tip": null
+      },
+      "es": {
+        "region": "Oriente",
+        "region_detail": null,
+        "view_badge": "Vistas dorsal y ventral",
+        "subtitle": null,
+        "wingspan_a": "Ala delantera: ~41–43 mm (8 individuos)",
+        "wingspan_b": "Ala delantera: ~39–40 mm (solo 2 machos)",
+        "steps": [
+          {
+            "title": "Parte superior de la ventana externa (cara ventral del ala trasera)",
+            "view": "Detalle ventral",
+            "caution": "Provisional: solo se revisaron 2 machos de M. curvifascia, ninguna hembra",
+            "side_a": "Celda pálida extra encima de la vena superior de la ventana externa, angosta y a menudo con filo blanco.",
+            "side_b": "Negro en ese lugar: la ventana externa termina más abajo, sin celda extra."
+          },
+          {
+            "title": "Tamaño de la ventana externa (cara dorsal del ala trasera)",
+            "view": "Vista dorsal, misma escala",
+            "caution": "Diferencia moderada: úsela junto con el paso 1",
+            "side_a": "Ventana externa más grande en proporción al ala.",
+            "side_b": "Ventana externa más pequeña en proporción al ala."
+          }
+        ],
+        "field_note": {
+          "title": "Qué NO usar",
+          "body": "Los puntos blancos de la cara ventral: pueden estar en ambas especies. El ancho de las bandas negras del ala delantera: se solapa entre individuos. El tamaño: es parecido, y solo se midieron dos M. curvifascia. Uno de los dos machos tenía la base del ala cortada, así que su longitud real podría ser mayor. El tono amarillo: cambia con la luz y el desgaste. Cuidado con Methona grandior: también tiene bordes negros anchos y una ventana externa pequeña, así que estos pasos no la separan de M. curvifascia. En caso de duda, déjela como Methona."
+        },
+        "field_tip": null
+      }
+    },
+    {
       "card_id": "w3a_12",
       "pair_id": "w3a_12",
       "species_a": "Methona confusa",
@@ -4447,6 +5241,128 @@
         "field_note": {
           "title": "Qué NO usar en el campo",
           "body": "No use la fila de puntos blancos del borde del ala trasera por debajo: ambas especies tienen una fila completa. Tenga en cuenta que existen formas de M. grandior con bordes algo más moderados; combine siempre el ancho del borde trasero, el grosor de las bandas delanteras y los puntos blancos de la punta ventral."
+        },
+        "field_tip": null
+      }
+    },
+    {
+      "card_id": "w8_02",
+      "pair_id": "w8_02",
+      "species_a": "Methona grandior",
+      "species_b": "Thyridia psidii",
+      "taxon_a": "Methona grandior",
+      "taxon_b": "Thyridia psidii ino",
+      "genera": [
+        "Methona",
+        "Thyridia"
+      ],
+      "family": "Nymphalidae",
+      "subfamily": "Danainae",
+      "tribe": "Ithomiini",
+      "subfamily_a": "Danainae",
+      "tribe_a": "Ithomiini",
+      "subfamily_b": "Danainae",
+      "tribe_b": "Ithomiini",
+      "taxonomic_scope": "ithomiini",
+      "group_key": "danainae:ithomiini",
+      "group_en": "Danainae · Ithomiini",
+      "group_es": "Danainae · Ithomiini",
+      "side_andes": [
+        "East"
+      ],
+      "region_bucket": "oriente",
+      "subspecies_aliases": [
+        "Methona grandior batesi",
+        "Methona grandior incana",
+        "Thyridia psidii ino",
+        "batesi",
+        "incana",
+        "ino"
+      ],
+      "sibling_card_ids": [],
+      "assets": {
+        "en": {
+          "path": "identificar/confirmar/cards/en/w8_02.webp",
+          "width": 1400,
+          "height": 2117,
+          "sha256": "003640691f1200029da1815315b0eadcd8be31f14aacd87c9f09e98bb7e4dc2e"
+        },
+        "es": {
+          "path": "identificar/confirmar/cards/es/w8_02.webp",
+          "width": 1400,
+          "height": 2117,
+          "sha256": "393d9cc41fcdc98c4252a813648e0c4f9cf651bb9a7460b8444a1636d53df7d4"
+        }
+      },
+      "en": {
+        "region": "East Ecuador",
+        "region_detail": null,
+        "view_badge": "Dorsal view",
+        "subtitle": null,
+        "wingspan_a": "Forewing: ~40–50 mm (6 individuals)",
+        "wingspan_b": "Forewing: ~39–43 mm (6 individuals)",
+        "steps": [
+          {
+            "title": "Forewing base (dorsal side)",
+            "view": "Dorsal close-up",
+            "caution": null,
+            "side_a": "Plain black base: no red spot, and solid black all along the rear edge.",
+            "side_b": "Small rust-red spot right at the base, and a pale streak inside the black rear edge."
+          },
+          {
+            "title": "Two clear windows of the hindwing",
+            "view": "Dorsal view",
+            "caution": null,
+            "side_a": "Small outer window, about a third of the inner one. A single vein reaches the black bar.",
+            "side_b": "Large outer window, more than half the inner one. The vein forks just before the bar, leaving a tiny extra pane."
+          },
+          {
+            "title": "Black border of the hindwing (dorsal side)",
+            "view": "Dorsal close-up",
+            "caution": "Dots help only when present: some Thyridia lack them",
+            "side_a": "No white dots along the border on the dorsal side.",
+            "side_b": "Small white dots often show along the lower border."
+          }
+        ],
+        "field_note": {
+          "title": "What NOT to use",
+          "body": "White dots on the ventral side: both species have them. Overall size and the amount of black: both overlap or vary between subspecies. Yellowish or whitish windows: the tint changes with light and wear. Methona confusa and Methona curvifascia also fly in the East and share the plain base of M. grandior, so these steps separate Methona from Thyridia, not one Methona from another."
+        },
+        "field_tip": null
+      },
+      "es": {
+        "region": "Oriente",
+        "region_detail": null,
+        "view_badge": "Vista dorsal",
+        "subtitle": null,
+        "wingspan_a": "Ala delantera: ~40–50 mm (6 individuos)",
+        "wingspan_b": "Ala delantera: ~39–43 mm (6 individuos)",
+        "steps": [
+          {
+            "title": "Base del ala delantera (cara dorsal)",
+            "view": "Detalle dorsal",
+            "caution": null,
+            "side_a": "Base negra lisa: sin mancha roja y con el borde posterior todo negro.",
+            "side_b": "Pequeña mancha rojiza justo en la base, y una franja pálida dentro del borde posterior negro."
+          },
+          {
+            "title": "Dos ventanas claras del ala trasera",
+            "view": "Vista dorsal",
+            "caution": null,
+            "side_a": "Ventana externa pequeña, cerca de un tercio de la interna. Una sola vena llega a la barra negra.",
+            "side_b": "Ventana externa grande, más de la mitad de la interna. La vena se bifurca justo antes de la barra y deja una pequeña celda extra."
+          },
+          {
+            "title": "Borde negro del ala trasera (cara dorsal)",
+            "view": "Detalle dorsal",
+            "caution": "Los puntos solo ayudan si están: algunas Thyridia no los tienen",
+            "side_a": "Sin puntos blancos en el borde de la cara dorsal.",
+            "side_b": "Puntitos blancos que suelen verse en el borde inferior."
+          }
+        ],
+        "field_note": {
+          "title": "Qué NO usar",
+          "body": "Los puntos blancos de la cara ventral: ambas especies los tienen. El tamaño y la cantidad de negro: se solapan o varían entre subespecies. El tono amarillento o blanquecino de las ventanas: cambia con la luz y el desgaste. Methona confusa y Methona curvifascia también vuelan en el Oriente y comparten la base lisa de M. grandior, así que estos pasos separan Methona de Thyridia, no una Methona de otra."
         },
         "field_tip": null
       }
@@ -5953,6 +6869,119 @@
       }
     },
     {
+      "card_id": "w8b_01",
+      "pair_id": "w8b_01",
+      "species_a": "Heliconius doris",
+      "species_b": "Heliconius burneyi",
+      "taxon_a": "Heliconius doris",
+      "taxon_b": "Heliconius burneyi",
+      "genera": [
+        "Heliconius"
+      ],
+      "family": "Nymphalidae",
+      "subfamily": "Heliconiinae",
+      "tribe": "Heliconiini",
+      "subfamily_a": "Heliconiinae",
+      "tribe_a": "Heliconiini",
+      "subfamily_b": "Heliconiinae",
+      "tribe_b": "Heliconiini",
+      "taxonomic_scope": "non_ithomiini",
+      "group_key": "heliconiinae:heliconiini",
+      "group_en": "Heliconiinae · Heliconiini",
+      "group_es": "Heliconiinae · Heliconiini",
+      "side_andes": [
+        "East"
+      ],
+      "region_bucket": "oriente",
+      "subspecies_aliases": [
+        "Heliconius burneyi huebneri",
+        "Heliconius burneyi jamesi",
+        "Heliconius doris doris",
+        "Heliconius doris viridis",
+        "ada",
+        "burneyi",
+        "dives",
+        "doris",
+        "huebneri",
+        "jamesi",
+        "obscurus",
+        "viridis"
+      ],
+      "sibling_card_ids": [],
+      "assets": {
+        "en": {
+          "path": "identificar/confirmar/cards/en/w8b_01.webp",
+          "width": 1400,
+          "height": 1655,
+          "sha256": "d6e6d14308e6e327ddb4e0a6674bf834786454d560a054092113acec53796e29"
+        },
+        "es": {
+          "path": "identificar/confirmar/cards/es/w8b_01.webp",
+          "width": 1400,
+          "height": 1680,
+          "sha256": "6b1f6c0771fec662f7ab23c85a11e0618edff27373509eed5894878046bcac63"
+        }
+      },
+      "en": {
+        "region": "East Ecuador",
+        "region_detail": null,
+        "view_badge": "Dorsal & ventral views",
+        "subtitle": null,
+        "wingspan_a": "Forewing: ~42–45 mm (4 individuals, 2 morphs)",
+        "wingspan_b": "Forewing: ~46 mm (1 individual)",
+        "steps": [
+          {
+            "title": "Forewing base (ventral side)",
+            "view": "Ventral close-up",
+            "caution": "Very few H. burneyi references (1 East-Peru specimen + museum plates)",
+            "side_a": "Dark base, no orange patch: only a very thin crimson line along the front edge.",
+            "side_b": "Broad orange patch spreading from the wing base, just behind the front edge."
+          },
+          {
+            "title": "Wing tip and yellow patch (dorsal side)",
+            "view": "Dorsal view",
+            "caution": "Patch shape varies by subspecies — use together with Step 1",
+            "side_a": "3–4 stacked yellow dashes near the tip, and a compact yellow block that the red base almost touches.",
+            "side_b": "Two small flecks near the tip in this specimen, and a wide black gap between the yellow patch and the orange-red base."
+          }
+        ],
+        "field_note": {
+          "title": "What NOT to use on East Ecuador (Napo & Amazonia) field photos",
+          "body": "Red hindwing rays alone: many Amazonian Heliconius share them. H. doris also has blue and green forms, so hindwing colour neither confirms it nor rules it out. Both species can be similar in size. A broad orange patch at the base of the ventral forewing points away from H. doris, but other red-rayed species have it as well. If the forewing base and tip are hidden or blurred, leave unconfirmed."
+        },
+        "field_tip": null
+      },
+      "es": {
+        "region": "Oriente",
+        "region_detail": null,
+        "view_badge": "Vistas dorsal y ventral",
+        "subtitle": null,
+        "wingspan_a": "Ala delantera: ~42–45 mm (4 individuos, 2 morfos)",
+        "wingspan_b": "Ala delantera: ~46 mm (1 individuo)",
+        "steps": [
+          {
+            "title": "Base del ala delantera (cara ventral)",
+            "view": "Detalle ventral",
+            "caution": "Muy pocas referencias de H. burneyi (1 ejemplar de Perú oriental + láminas de museo)",
+            "side_a": "Base oscura, sin mancha naranja: solo una línea carmesí muy fina en el borde delantero.",
+            "side_b": "Mancha naranja ancha que sale de la base del ala, justo detrás del borde delantero."
+          },
+          {
+            "title": "Punta del ala y mancha amarilla (cara dorsal)",
+            "view": "Vista dorsal",
+            "caution": "La forma de la mancha varía según la subespecie — úsela junto con el paso 1",
+            "side_a": "3–4 rayitas amarillas paralelas cerca de la punta, y un bloque amarillo compacto que la base roja casi toca.",
+            "side_b": "Dos motitas cerca de la punta en este ejemplar, y una franja negra ancha entre la mancha amarilla y la base rojo anaranjada."
+          }
+        ],
+        "field_note": {
+          "title": "Qué NO usar en fotos de campo del Oriente (Napo y Amazonía)",
+          "body": "Los rayos rojos del ala trasera por sí solos: muchos Heliconius amazónicos los comparten. H. doris también tiene formas azules y verdes, así que el color del ala trasera no la confirma ni la descarta. Ambas especies pueden tener tamaños similares. Una mancha naranja ancha en la base del ala delantera (cara ventral) hace menos probable que sea H. doris, pero otras especies de rayos rojos también la tienen. Si la base y la punta del ala delantera están tapadas o borrosas, déjela sin confirmar."
+        },
+        "field_tip": null
+      }
+    },
+    {
       "card_id": "w3a_14",
       "pair_id": "w3a_14",
       "species_a": "Heliconius eleuchia",
@@ -6291,6 +7320,237 @@
       }
     },
     {
+      "card_id": "w8b_04",
+      "pair_id": "w8b_04",
+      "species_a": "Heliconius hecale",
+      "species_b": "Heliconius numata",
+      "taxon_a": "Heliconius hecale",
+      "taxon_b": "Heliconius numata",
+      "genera": [
+        "Heliconius"
+      ],
+      "family": "Nymphalidae",
+      "subfamily": "Heliconiinae",
+      "tribe": "Heliconiini",
+      "subfamily_a": "Heliconiinae",
+      "tribe_a": "Heliconiini",
+      "subfamily_b": "Heliconiinae",
+      "tribe_b": "Heliconiini",
+      "taxonomic_scope": "non_ithomiini",
+      "group_key": "heliconiinae:heliconiini",
+      "group_en": "Heliconiinae · Heliconiini",
+      "group_es": "Heliconiinae · Heliconiini",
+      "side_andes": [
+        "East"
+      ],
+      "region_bucket": "oriente",
+      "subspecies_aliases": [
+        "Heliconius hecale felix",
+        "Heliconius hecale quitalena",
+        "Heliconius numata aurora",
+        "Heliconius numata bicoloratus",
+        "Heliconius numata euphone",
+        "arcuella",
+        "aristiona",
+        "aurora",
+        "bicoloratus",
+        "euphone",
+        "felix",
+        "hecale",
+        "humboldti",
+        "lenaeus",
+        "lyrcaeus",
+        "novatus",
+        "numata",
+        "quitalena",
+        "silvana",
+        "sisyphus"
+      ],
+      "sibling_card_ids": [],
+      "assets": {
+        "en": {
+          "path": "identificar/confirmar/cards/en/w8b_04.webp",
+          "width": 1400,
+          "height": 1534,
+          "sha256": "831d268c19ec4084e7c9c0cb7609564ea44dcab41a5524353d8fbb222daa7e13"
+        },
+        "es": {
+          "path": "identificar/confirmar/cards/es/w8b_04.webp",
+          "width": 1400,
+          "height": 1534,
+          "sha256": "c83d6f29282388bb773aad50929b65786709bbb9587a91c505d041863c9f7753"
+        }
+      },
+      "en": {
+        "region": "East Ecuador",
+        "region_detail": null,
+        "view_badge": "Variable species · Caution",
+        "subtitle": "Orange-and-black tiger-patterned butterflies: compare the pale spots on the outer forewing first.",
+        "wingspan_a": "Wingspan: 82–95 mm",
+        "wingspan_b": null,
+        "steps": [
+          {
+            "title": "Pale spots on the dorsal side of the forewing",
+            "view": null,
+            "caution": null,
+            "side_a": "Pale-yellow spots stay separate and form rows: one spot in the cell, a middle row and a curved row of four near the tip.",
+            "side_b": "In this form the pale marks join into two short bands of blocks. Other forms have a single band or no yellow at all."
+          },
+          {
+            "title": "Outer forewing on the ventral side",
+            "view": null,
+            "caution": null,
+            "side_a": "The ventral side repeats the rows of separate pale spots across the dark outer half of the forewing.",
+            "side_b": "In this form a single, joined yellow band borders a plain black wingtip without a row of spots."
+          }
+        ],
+        "field_note": {
+          "title": "What NOT to use on its own",
+          "body": "Do not decide on hindwing color or on the tiny white dots along the wing edge: H. numata has many forms, and both species can show those dots. Some heavily spotted H. numata forms come close to H. hecale, so leave worn or intermediate individuals unconfirmed. The ventral photo of H. hecale is from Peru; the other photos are from East Ecuador."
+        },
+        "field_tip": null
+      },
+      "es": {
+        "region": "Oriente",
+        "region_detail": null,
+        "view_badge": "Especie variable · Cautela",
+        "subtitle": "Mariposas de patrón atigrado naranja y negro: compara primero las manchas pálidas del ala anterior.",
+        "wingspan_a": "Envergadura: 82–95 mm",
+        "wingspan_b": null,
+        "steps": [
+          {
+            "title": "Manchas pálidas en la cara dorsal del ala anterior",
+            "view": null,
+            "caution": null,
+            "side_a": "Las manchas amarillo pálido están separadas y en hileras: una en la celda, una hilera media y otra curva de cuatro cerca del ápice.",
+            "side_b": "En esta forma, las manchas pálidas se unen en dos bandas cortas de bloques. Otras formas tienen una sola banda o nada de amarillo."
+          },
+          {
+            "title": "Parte externa del ala anterior en la cara ventral",
+            "view": null,
+            "caution": null,
+            "side_a": "La cara ventral repite las hileras de manchas pálidas separadas en la mitad externa y oscura del ala anterior.",
+            "side_b": "En esta forma, una sola banda amarilla continua bordea un ápice negro liso, sin hilera de manchas."
+          }
+        ],
+        "field_note": {
+          "title": "Qué NO usar por sí solo",
+          "body": "No decidas por el color del ala posterior ni por los puntitos blancos del borde de las alas: H. numata tiene muchas formas y ambas especies pueden mostrar esos puntos. Algunas formas muy manchadas de H. numata se acercan a H. hecale; deja sin confirmar los individuos gastados o intermedios. La foto ventral de H. hecale es de Perú; las demás son del Oriente ecuatoriano."
+        },
+        "field_tip": null
+      }
+    },
+    {
+      "card_id": "w8b_05",
+      "pair_id": "w8b_05",
+      "species_a": "Heliconius leucadia",
+      "species_b": "Heliconius sara",
+      "taxon_a": "Heliconius leucadia",
+      "taxon_b": "Heliconius sara sara",
+      "genera": [
+        "Heliconius"
+      ],
+      "family": "Nymphalidae",
+      "subfamily": "Heliconiinae",
+      "tribe": "Heliconiini",
+      "subfamily_a": "Heliconiinae",
+      "tribe_a": "Heliconiini",
+      "subfamily_b": "Heliconiinae",
+      "tribe_b": "Heliconiini",
+      "taxonomic_scope": "non_ithomiini",
+      "group_key": "heliconiinae:heliconiini",
+      "group_en": "Heliconiinae · Heliconiini",
+      "group_es": "Heliconiinae · Heliconiini",
+      "side_andes": [
+        "East"
+      ],
+      "region_bucket": "oriente",
+      "subspecies_aliases": [
+        "Heliconius leucadia leucadia",
+        "Heliconius leucadia pseudorhea",
+        "Heliconius sara sara",
+        "Heliconius sara sprucei",
+        "andromeda",
+        "leucadia",
+        "pseudorhea",
+        "sara",
+        "sprucei"
+      ],
+      "sibling_card_ids": [],
+      "assets": {
+        "en": {
+          "path": "identificar/confirmar/cards/en/w8b_05.webp",
+          "width": 1400,
+          "height": 1700,
+          "sha256": "bc47ef9bd35bb3f8f31954e7d7f9a9ab27bad0e2b73d6b4943d85ac21889e58c"
+        },
+        "es": {
+          "path": "identificar/confirmar/cards/es/w8b_05.webp",
+          "width": 1400,
+          "height": 1700,
+          "sha256": "652c4ac775eebe487b18b3fa926f18fb0faf8f41434dc8d66f72b3fd04e1ceaf"
+        }
+      },
+      "en": {
+        "region": "East Ecuador",
+        "region_detail": null,
+        "view_badge": "Dorsal & ventral views",
+        "subtitle": null,
+        "wingspan_a": "Forewing: ~38 mm (1 individual)",
+        "wingspan_b": "Forewing: ~29–36 mm (3 individuals)",
+        "steps": [
+          {
+            "title": "Red marks at the hindwing base (ventral side)",
+            "view": "Ventral view, enlarged, same scale",
+            "caution": "Only one H. leucadia reference specimen from East Ecuador",
+            "side_a": "Long red streaks stretching out from the base; lower down, the red marks almost join into a curved band.",
+            "side_b": "Short, separate red spots: a cluster at the base and a few more curving along the inner edge."
+          },
+          {
+            "title": "Lower end of the inner yellow band (dorsal side)",
+            "view": "Dorsal view, same scale",
+            "caution": "Not always reliable — use together with Step 1",
+            "side_a": "Only two rounded pieces; below them the wing is black.",
+            "side_b": "A third, smaller piece below a thin black line, so the band reaches lower."
+          }
+        ],
+        "field_note": {
+          "title": "What NOT to use on East Ecuador field photos",
+          "body": "White streaks on the hindwing edge: the H. leucadia pictured has them, but others in the East have little or no white there. Blue sheen: both species can show it. Size: they can be similar, and we measured only one H. leucadia. H. congener and H. wallacei also look much like these two, and this card does not separate them. If the ventral hindwing is not visible, leave unconfirmed."
+        },
+        "field_tip": null
+      },
+      "es": {
+        "region": "Oriente",
+        "region_detail": null,
+        "view_badge": "Vistas dorsal y ventral",
+        "subtitle": null,
+        "wingspan_a": "Ala delantera: ~38 mm (1 individuo)",
+        "wingspan_b": "Ala delantera: ~29–36 mm (3 individuos)",
+        "steps": [
+          {
+            "title": "Marcas rojas en la base del ala trasera (cara ventral)",
+            "view": "Vista ventral, ampliada, misma escala",
+            "caution": "Un solo ejemplar de referencia de H. leucadia del Oriente",
+            "side_a": "Rayas rojas largas que salen de la base; más abajo, las marcas rojas casi se unen en una banda curva.",
+            "side_b": "Manchas rojas cortas y separadas: un grupo en la base y unas pocas más en curva junto al borde interno."
+          },
+          {
+            "title": "Extremo inferior de la banda amarilla interna (cara dorsal)",
+            "view": "Vista dorsal, misma escala",
+            "caution": "No siempre es fiable — úselo junto con el paso 1",
+            "side_a": "Solo dos partes redondeadas; debajo de ellas el ala es negra.",
+            "side_b": "Una tercera parte más pequeña debajo de una línea negra fina; la banda llega más abajo."
+          }
+        ],
+        "field_note": {
+          "title": "Qué NO usar en fotos de campo del Oriente",
+          "body": "Las rayas blancas en el borde del ala trasera: la H. leucadia de la foto las tiene, pero otras del Oriente tienen poco o nada de blanco ahí. El brillo azul: ambas especies pueden mostrarlo. El tamaño: puede ser similar, y solo medimos una H. leucadia. H. congener y H. wallacei también se parecen mucho a estas dos, y esta ficha no las diferencia. Si no se ve la cara ventral del ala trasera, déjela sin confirmar."
+        },
+        "field_tip": null
+      }
+    },
+    {
       "card_id": "w7_01",
       "pair_id": "w7_01",
       "species_a": "Heliconius sara",
@@ -6503,6 +7763,236 @@
       }
     },
     {
+      "card_id": "w8_09",
+      "pair_id": "w8_09",
+      "species_a": "Dismorphia theucharila",
+      "species_b": "Napeogenes sylphis",
+      "taxon_a": "Dismorphia theucharila",
+      "taxon_b": "Napeogenes sylphis corena",
+      "genera": [
+        "Dismorphia",
+        "Napeogenes"
+      ],
+      "family": "Pieridae / Nymphalidae",
+      "subfamily": "Dismorphiinae / Danainae",
+      "tribe": "Dismorphiini / Ithomiini",
+      "subfamily_a": "Dismorphiinae",
+      "tribe_a": "Dismorphiini",
+      "subfamily_b": "Danainae",
+      "tribe_b": "Ithomiini",
+      "taxonomic_scope": "mixed_ithomiini_non_ithomiini",
+      "group_key": "cross-subfamily:dismorphiinae-ithomiini",
+      "group_en": "Cross-family mimicry · Dismorphiinae × Ithomiini",
+      "group_es": "Mimetismo entre familias · Dismorphiinae × Ithomiini",
+      "side_andes": [
+        "East"
+      ],
+      "region_bucket": "oriente",
+      "subspecies_aliases": [
+        "Dismorphia theucharila leuconoe",
+        "Dismorphia theucharila theucharila",
+        "Napeogenes sylphis corena",
+        "corena",
+        "leuconoe",
+        "lysinoe",
+        "theucharila",
+        "vitrea"
+      ],
+      "sibling_card_ids": [],
+      "assets": {
+        "en": {
+          "path": "identificar/confirmar/cards/en/w8_09.webp",
+          "width": 1400,
+          "height": 2096,
+          "sha256": "22851509f102d0a7f49bbf293138b1eaa179c34f1d4b91524bbc1123df735a3d"
+        },
+        "es": {
+          "path": "identificar/confirmar/cards/es/w8_09.webp",
+          "width": 1400,
+          "height": 2172,
+          "sha256": "a4d02b58b439813b9aa2b2d3190e2718b6d12cb41fd7c177e28c8da19a3c2d05"
+        }
+      },
+      "en": {
+        "region": "East Ecuador",
+        "region_detail": null,
+        "view_badge": "Dorsal & ventral views",
+        "subtitle": null,
+        "wingspan_a": "Forewing: ~23–27 mm (6 individuals)",
+        "wingspan_b": "Forewing: ~22–24 mm (8 individuals)",
+        "steps": [
+          {
+            "title": "Inner half of the forewing (ventral side)",
+            "view": "Ventral view",
+            "caution": null,
+            "side_a": "Silvery grey and opaque: you cannot see through it.",
+            "side_b": "Clear window with a thick black bar between it and the orange."
+          },
+          {
+            "title": "Front part of the hindwing (ventral side)",
+            "view": "Ventral view",
+            "caution": null,
+            "side_a": "Two large pale spots in a wide front area, separate from the white dots on the outer edge.",
+            "side_b": "No pale spots in front: just an orange strip and a black band, then the clear window."
+          },
+          {
+            "title": "Inner half of the forewing (dorsal side)",
+            "view": "Dorsal view",
+            "caution": null,
+            "side_a": "Dark, scaly inner half with only small pale streaks.",
+            "side_b": "Large clear window crossed by one thin dark vein."
+          }
+        ],
+        "field_note": {
+          "title": "What NOT to use on East Ecuador (Napo & Amazonia) field photos",
+          "body": "The orange wing tip: D. theucharila copies it closely. The orange ring and the white dots along the edges of the ventral side: both species have them. Size: they overlap. D. theucharila also has a dark form with white patches instead of the orange tip; these steps work for both forms. If the legs are visible, they help: D. theucharila stands on six legs, N. sylphis on four. If no step is clear, leave unconfirmed."
+        },
+        "field_tip": null
+      },
+      "es": {
+        "region": "Oriente",
+        "region_detail": null,
+        "view_badge": "Vistas dorsal y ventral",
+        "subtitle": null,
+        "wingspan_a": "Ala delantera: ~23–27 mm (6 individuos)",
+        "wingspan_b": "Ala delantera: ~22–24 mm (8 individuos)",
+        "steps": [
+          {
+            "title": "Mitad interna del ala delantera (cara ventral)",
+            "view": "Vista ventral",
+            "caution": null,
+            "side_a": "Gris plateado y opaco: no se ve a través del ala.",
+            "side_b": "Ventana transparente con una barra negra gruesa entre ella y el naranja."
+          },
+          {
+            "title": "Parte delantera del ala trasera (cara ventral)",
+            "view": "Vista ventral",
+            "caution": null,
+            "side_a": "Dos manchas claras grandes en una zona delantera ancha, aparte de los puntos blancos del borde externo.",
+            "side_b": "Sin manchas claras adelante: solo una franja naranja y una banda negra, y luego la ventana transparente."
+          },
+          {
+            "title": "Mitad interna del ala delantera (cara dorsal)",
+            "view": "Vista dorsal",
+            "caution": null,
+            "side_a": "Mitad interna oscura y con escamas, solo con vetas claras pequeñas.",
+            "side_b": "Ventana transparente grande cruzada por una vena oscura fina."
+          }
+        ],
+        "field_note": {
+          "title": "Qué NO usar en fotos de campo del Oriente (Napo y Amazonía)",
+          "body": "La punta naranja del ala: D. theucharila la imita muy bien. El anillo naranja y los puntos blancos en los bordes de la cara ventral: ambas especies los tienen. Los rangos de tamaño se superponen. D. theucharila también tiene una forma oscura con manchas blancas en lugar de la punta naranja; estos pasos sirven para las dos formas. Si se ven las patas, ayudan: D. theucharila se apoya en seis y N. sylphis en cuatro. Si ningún paso se ve claro, déjela sin confirmar."
+        },
+        "field_tip": null
+      }
+    },
+    {
+      "card_id": "w8_08",
+      "pair_id": "w8_08",
+      "species_a": "Dismorphia theucharila",
+      "species_b": "Oleria zelica",
+      "taxon_a": "Dismorphia theucharila avonia",
+      "taxon_b": "Oleria zelica zelica",
+      "genera": [
+        "Dismorphia",
+        "Oleria"
+      ],
+      "family": "Pieridae / Nymphalidae",
+      "subfamily": "Dismorphiinae / Danainae",
+      "tribe": "Dismorphiini / Ithomiini",
+      "subfamily_a": "Dismorphiinae",
+      "tribe_a": "Dismorphiini",
+      "subfamily_b": "Danainae",
+      "tribe_b": "Ithomiini",
+      "taxonomic_scope": "mixed_ithomiini_non_ithomiini",
+      "group_key": "cross-subfamily:dismorphiinae-ithomiini",
+      "group_en": "Cross-family mimicry · Dismorphiinae × Ithomiini",
+      "group_es": "Mimetismo entre familias · Dismorphiinae × Ithomiini",
+      "side_andes": [
+        "West"
+      ],
+      "region_bucket": "occidente",
+      "subspecies_aliases": [
+        "Dismorphia theucharila avonia",
+        "Oleria zelica zelica",
+        "avonia",
+        "zelica"
+      ],
+      "sibling_card_ids": [],
+      "assets": {
+        "en": {
+          "path": "identificar/confirmar/cards/en/w8_08.webp",
+          "width": 1400,
+          "height": 1577,
+          "sha256": "5d3e0147790040a4b1f284a9493996847cb151c6a03e6cb9756c91436f0021d4"
+        },
+        "es": {
+          "path": "identificar/confirmar/cards/es/w8_08.webp",
+          "width": 1400,
+          "height": 1577,
+          "sha256": "9099820ed531b69faafb0cd29428260a1396be25c1867b068aa2d2c538da8a76"
+        }
+      },
+      "en": {
+        "region": "West Ecuador",
+        "region_detail": null,
+        "view_badge": "Dorsal & ventral views",
+        "subtitle": null,
+        "wingspan_a": "Forewing: ~25 mm (2 individuals)",
+        "wingspan_b": "Forewing: ~25–28 mm (8 individuals)",
+        "steps": [
+          {
+            "title": "Front edge of the hindwing (ventral side)",
+            "view": "Ventral view",
+            "caution": "Provisional: very few western D. theucharila references (only 2)",
+            "side_a": "Long cream stripe along the front edge, from the wing base to beyond the middle.",
+            "side_b": "Dark front edge: pale only in a small corner right at the wing base."
+          },
+          {
+            "title": "Forewing pale marks (dorsal side)",
+            "view": "Dorsal view",
+            "caution": null,
+            "side_a": "One slanted spot near the tip. The yellow patch stays low, with a wide dark band in front of it.",
+            "side_b": "Two small white dots near the tip. The big yellow patch almost reaches the front edge."
+          }
+        ],
+        "field_note": {
+          "title": "What NOT to use on West Ecuador field photos",
+          "body": "Size: both are about the same. The row of white spots along the edges of the ventral side: both species have it. Brown instead of black: some O. zelica look brown too. The yellow hindwing patch alone does not separate them either. If the legs are visible, they help: D. theucharila stands on six legs, O. zelica on four. If neither step is clear, leave unconfirmed."
+        },
+        "field_tip": null
+      },
+      "es": {
+        "region": "Occidente",
+        "region_detail": null,
+        "view_badge": "Vistas dorsal y ventral",
+        "subtitle": null,
+        "wingspan_a": "Ala delantera: ~25 mm (2 individuos)",
+        "wingspan_b": "Ala delantera: ~25–28 mm (8 individuos)",
+        "steps": [
+          {
+            "title": "Borde delantero del ala trasera (cara ventral)",
+            "view": "Vista ventral",
+            "caution": "Provisional: muy pocas referencias occidentales de D. theucharila (solo 2)",
+            "side_a": "Franja crema larga a lo largo del borde delantero, desde la base hasta pasar la mitad del ala.",
+            "side_b": "Borde delantero oscuro: claro solo en una esquina pequeña, justo en la base del ala."
+          },
+          {
+            "title": "Manchas claras del ala delantera (cara dorsal)",
+            "view": "Vista dorsal",
+            "caution": null,
+            "side_a": "Una mancha inclinada cerca de la punta. La mancha amarilla queda abajo, con una banda oscura ancha por delante.",
+            "side_b": "Dos puntos blancos pequeños cerca de la punta. La gran mancha amarilla casi llega al borde delantero."
+          }
+        ],
+        "field_note": {
+          "title": "Qué NO usar en fotos de campo del occidente del Ecuador",
+          "body": "El tamaño: es casi el mismo. La hilera de puntos blancos en los bordes de la cara ventral: ambas especies la tienen. El color café en lugar de negro: algunas O. zelica también se ven cafés. La mancha amarilla del ala trasera por sí sola tampoco las separa. Si se ven las patas, ayudan: D. theucharila se apoya en seis y O. zelica en cuatro. Si ningún paso se ve claro, déjela sin confirmar."
+        },
+        "field_tip": null
+      }
+    },
+    {
       "card_id": "w6_01",
       "pair_id": "w6_01",
       "species_a": "Heliconius numata",
@@ -6615,6 +8105,243 @@
           "title": "Rasgo en vivo: revise primero las antenas",
           "body": "En mariposas vivas posadas, el color de las antenas separa ambos géneros de inmediato: Melinaea menophilus tiene antenas largas amarillas (de amarillo brillante a pálido), mientras que Heliconius numata tiene antenas negras. Use los pasos 1–2 si las antenas quedan ocultas."
         }
+      }
+    },
+    {
+      "card_id": "w8f_03",
+      "pair_id": "w8f_03",
+      "species_a": "Hamadryas amphinome",
+      "species_b": "Hamadryas arinome",
+      "taxon_a": "Hamadryas amphinome",
+      "taxon_b": "Hamadryas arinome",
+      "genera": [
+        "Hamadryas"
+      ],
+      "family": "Nymphalidae",
+      "subfamily": "Biblidinae",
+      "tribe": "Ageroniini",
+      "subfamily_a": "Biblidinae",
+      "tribe_a": "Ageroniini",
+      "subfamily_b": "Biblidinae",
+      "tribe_b": "Ageroniini",
+      "taxonomic_scope": "non_ithomiini",
+      "group_key": "biblidinae:ageroniini",
+      "group_en": "Biblidinae · Ageroniini",
+      "group_es": "Biblidinae · Ageroniini",
+      "side_andes": [
+        "East",
+        "West"
+      ],
+      "region_bucket": "both",
+      "subspecies_aliases": [
+        "Hamadryas amphinome amphinome",
+        "Hamadryas amphinome fumosa",
+        "Hamadryas arinome arienis",
+        "Hamadryas arinome arinome",
+        "amphinome",
+        "arienis",
+        "arinome",
+        "fumosa",
+        "mazai",
+        "mexicana",
+        "obnubila"
+      ],
+      "sibling_card_ids": [],
+      "assets": {
+        "en": {
+          "path": "identificar/confirmar/cards/en/w8f_03.webp",
+          "width": 1400,
+          "height": 1566,
+          "sha256": "f9f46a72dfb51db1d0da30859f440f109fdf0f54eb5b484f10b3fefb0e45be94"
+        },
+        "es": {
+          "path": "identificar/confirmar/cards/es/w8f_03.webp",
+          "width": 1400,
+          "height": 1566,
+          "sha256": "44e550ad3b624a99361e38c96fee61038dbf1d946a1ac1991764b861faac4edd"
+        }
+      },
+      "en": {
+        "region": "East & West Ecuador",
+        "region_detail": null,
+        "view_badge": "Ventral view only",
+        "subtitle": "Cracker butterflies that rest flat on tree trunks: the ventral side of the hindwing separates them.",
+        "wingspan_a": "Wingspan: 74–86 mm vs. 72–84 mm",
+        "wingspan_b": null,
+        "steps": [
+          {
+            "title": "Color of the ventral hindwing",
+            "view": null,
+            "caution": null,
+            "side_a": "Brick-red to orange covers most of the hindwing, from the body outward, inside a black outer border.",
+            "side_b": "Blackish hindwing with only a few red streaks near the body and small red spots near the outer edge. The blue wing shows the dorsal side."
+          },
+          {
+            "title": "Dorsal view on tree trunks: why it misleads",
+            "view": null,
+            "caution": "Do not identify from this view alone",
+            "side_a": "White forewing band, blue-and-black marbling, and a row of ringed spots on the hindwing.",
+            "side_b": "The same white band, marbling, and ringed spots: this view does not separate the two species reliably."
+          }
+        ],
+        "field_note": {
+          "title": "What NOT to use & photo origin",
+          "body": "Do not confirm from a dorsal photo alone: the band and the blue tint vary with light and wear. Wait until the wings close or lift and show the ventral side. Reference photos: H. amphinome from Peru (ventral) and Brazil (dorsal); H. arinome from Colombia (ventral) and Yasuní, East Ecuador (dorsal). No photo from West Ecuador is shown."
+        },
+        "field_tip": null
+      },
+      "es": {
+        "region": "Oriente y Occidente",
+        "region_detail": null,
+        "view_badge": "Solo vista ventral",
+        "subtitle": "Mariposas tronadoras que se posan con las alas extendidas sobre los troncos: la cara ventral del ala posterior las separa.",
+        "wingspan_a": "Envergadura: 74–86 mm vs. 72–84 mm",
+        "wingspan_b": null,
+        "steps": [
+          {
+            "title": "Color de la cara ventral del ala posterior",
+            "view": null,
+            "caution": null,
+            "side_a": "Una zona de color rojo ladrillo o anaranjado cubre gran parte del ala posterior, desde el cuerpo, dentro de un borde externo negro.",
+            "side_b": "Ala posterior negruzca, con apenas unas vetas rojas cerca del cuerpo y puntos rojos pequeños cerca del borde externo. El azul es la cara dorsal."
+          },
+          {
+            "title": "Vista dorsal sobre los troncos: por qué confunde",
+            "view": null,
+            "caution": "No identificar solo con esta vista",
+            "side_a": "Banda blanca en el ala anterior, jaspeado azul y negro, y una hilera de manchas anilladas en el ala posterior.",
+            "side_b": "La misma banda blanca, el jaspeado y las manchas anilladas: esta vista no separa de forma confiable las dos especies."
+          }
+        ],
+        "field_note": {
+          "title": "Qué NO usar y origen de las fotos",
+          "body": "No confirmar solo con una foto dorsal: la banda y el tono azul varían con la luz y el desgaste. Conviene esperar a que la mariposa cierre o levante las alas y muestre la cara ventral. Fotos de referencia: H. amphinome de Perú (ventral) y Brasil (dorsal); H. arinome de Colombia (ventral) y Yasuní, Oriente de Ecuador (dorsal). No se muestra ninguna foto del Occidente de Ecuador."
+        },
+        "field_tip": null
+      }
+    },
+    {
+      "card_id": "w8f_05",
+      "pair_id": "w8f_05",
+      "species_a": "Diaethria clymena",
+      "species_b": "Diaethria euclides",
+      "taxon_a": "Diaethria clymena",
+      "taxon_b": "Diaethria euclides",
+      "genera": [
+        "Diaethria"
+      ],
+      "family": "Nymphalidae",
+      "subfamily": "Biblidinae",
+      "tribe": "Callicorini",
+      "subfamily_a": "Biblidinae",
+      "tribe_a": "Callicorini",
+      "subfamily_b": "Biblidinae",
+      "tribe_b": "Callicorini",
+      "taxonomic_scope": "non_ithomiini",
+      "group_key": "biblidinae:callicorini",
+      "group_en": "Biblidinae · Callicorini",
+      "group_es": "Biblidinae · Callicorini",
+      "side_andes": [
+        "East",
+        "West"
+      ],
+      "region_bucket": "both",
+      "subspecies_aliases": [
+        "Diaethria clymena bourcieri",
+        "Diaethria clymena clymena",
+        "Diaethria clymena peruviana",
+        "Diaethria euclides gueneei",
+        "Diaethria euclides metiscus",
+        "artemis",
+        "aurelia",
+        "beleses",
+        "bourcieri",
+        "clymena",
+        "colombiana",
+        "consobrina",
+        "dodone",
+        "gueneei",
+        "janeira",
+        "juani",
+        "marchalii",
+        "meridionalis",
+        "metiscus",
+        "peruviana",
+        "phlogea",
+        "phlogeides"
+      ],
+      "sibling_card_ids": [],
+      "assets": {
+        "en": {
+          "path": "identificar/confirmar/cards/en/w8f_05.webp",
+          "width": 1400,
+          "height": 1566,
+          "sha256": "5abf61e26dfce379507ff173b316cd1fd47d092d67beefdffd3f4cdf3036e120"
+        },
+        "es": {
+          "path": "identificar/confirmar/cards/es/w8f_05.webp",
+          "width": 1400,
+          "height": 1566,
+          "sha256": "31c1557f005dc291ca7fb32f250d3bfd567c2a84fb22c1628e410a83b8acf415"
+        }
+      },
+      "en": {
+        "region": "East & West Ecuador",
+        "region_detail": null,
+        "view_badge": "Ventral view only",
+        "subtitle": "Small “88” butterflies: follow the red stripe along the leading edge of the ventral hindwing.",
+        "wingspan_a": "Wingspan: 36–44 mm vs. 38–46 mm",
+        "wingspan_b": null,
+        "steps": [
+          {
+            "title": "Where the red stripe ends on the ventral hindwing",
+            "view": null,
+            "caution": null,
+            "side_a": "The red runs along the leading edge and reaches the outer of the two large black rings.",
+            "side_b": "The red is shorter and stops at the inner ring; a pale gap separates it from the outer ring."
+          },
+          {
+            "title": "Ground color and weight of the black rings",
+            "view": null,
+            "caution": "Supporting cue: confirm with the red stripe",
+            "side_a": "Cream to beige ground, often with heavy black rings around the “88”.",
+            "side_b": "Whitish to pale gray ground, often with finer rings, although some individuals have fairly bold ones."
+          }
+        ],
+        "field_note": {
+          "title": "What NOT to use & photo origin",
+          "body": "Do not rely on whether the marks read “88” or “89”, or on the blue-green dorsal band: the first varies within each species and the second occurs in both. Ring weight overlaps. Follow the red on the hindwing, not the forewing red that may show above it. The D. euclides reference photos are from Colombia; the D. clymena photos are from West Ecuador."
+        },
+        "field_tip": null
+      },
+      "es": {
+        "region": "Oriente y Occidente",
+        "region_detail": null,
+        "view_badge": "Solo vista ventral",
+        "subtitle": "Mariposas «88» pequeñas: seguir la franja roja del borde anterior en la cara ventral del ala posterior.",
+        "wingspan_a": "Envergadura: 36–44 mm vs. 38–46 mm",
+        "wingspan_b": null,
+        "steps": [
+          {
+            "title": "Dónde termina la franja roja en la cara ventral del ala posterior",
+            "view": null,
+            "caution": null,
+            "side_a": "El rojo recorre el borde anterior y llega hasta el anillo externo de los dos anillos negros grandes.",
+            "side_b": "El rojo es más corto y termina en el anillo interno; una zona clara lo separa del anillo externo."
+          },
+          {
+            "title": "Color de fondo y grosor de los anillos negros",
+            "view": null,
+            "caution": "Rasgo de apoyo: confirmar con la franja roja",
+            "side_a": "Fondo crema a beige, a menudo con anillos negros gruesos alrededor de las marcas «88».",
+            "side_b": "Fondo blanquecino a gris pálido, a menudo con anillos más finos, aunque algunos individuos los tienen bastante marcados."
+          }
+        ],
+        "field_note": {
+          "title": "Qué NO usar y origen de las fotos",
+          "body": "No basarse en si las marcas forman «88» u «89», ni en la banda azul verdosa de la cara dorsal: lo primero varía dentro de cada especie y lo segundo aparece en ambas. El grosor de los anillos se superpone. Seguir el rojo del ala posterior, no el del ala anterior que puede asomar por encima. Las fotos de referencia de D. euclides son de Colombia; las de D. clymena son del Occidente de Ecuador."
+        },
+        "field_tip": null
       }
     },
     {
@@ -7506,6 +9233,113 @@
       }
     },
     {
+      "card_id": "w8f_04",
+      "pair_id": "w8f_04",
+      "species_a": "Colobura annulata",
+      "species_b": "Colobura dirce",
+      "taxon_a": "Colobura annulata",
+      "taxon_b": "Colobura dirce",
+      "genera": [
+        "Colobura"
+      ],
+      "family": "Nymphalidae",
+      "subfamily": "Nymphalinae",
+      "tribe": "Nymphalini",
+      "subfamily_a": "Nymphalinae",
+      "tribe_a": "Nymphalini",
+      "subfamily_b": "Nymphalinae",
+      "tribe_b": "Nymphalini",
+      "taxonomic_scope": "non_ithomiini",
+      "group_key": "nymphalinae:nymphalini",
+      "group_en": "Nymphalinae · Nymphalini",
+      "group_es": "Nymphalinae · Nymphalini",
+      "side_andes": [
+        "East",
+        "West"
+      ],
+      "region_bucket": "both",
+      "subspecies_aliases": [
+        "Colobura annulata",
+        "Colobura dirce dirce",
+        "dirce",
+        "prepupa",
+        "wolcotti"
+      ],
+      "sibling_card_ids": [],
+      "assets": {
+        "en": {
+          "path": "identificar/confirmar/cards/en/w8f_04.webp",
+          "width": 1400,
+          "height": 1645,
+          "sha256": "279dcf06c24cb61ddd39de5dd5182371a0c82c8b34cd2b3bd942da46f42949dc"
+        },
+        "es": {
+          "path": "identificar/confirmar/cards/es/w8f_04.webp",
+          "width": 1400,
+          "height": 1645,
+          "sha256": "5b4a28f8a8853eea95bb1e457c1eb0fdd9e9471f754825a933a4a55a7012303a"
+        }
+      },
+      "en": {
+        "region": "East & West Ecuador",
+        "region_detail": null,
+        "view_badge": "Ventral view only",
+        "subtitle": "Zebra-striped butterflies that rest with closed wings: count the dark lines near the forewing tip.",
+        "wingspan_a": "Wingspan: 64–76 mm vs. 60–72 mm",
+        "wingspan_b": null,
+        "steps": [
+          {
+            "title": "Third dark line on the ventral forewing",
+            "view": null,
+            "caution": "Count inward from the wing edge, without the dark border",
+            "side_a": "The third line keeps nearly the same width along its whole length, without a swelling at the lower end.",
+            "side_b": "The third line starts thin near the wing tip and swells into a broad dark wedge in its lower half."
+          },
+          {
+            "title": "Leading-edge spot and pale gap by the third line",
+            "view": null,
+            "caution": "Supporting cue: confirm with the third line",
+            "side_a": "Narrow dark spot near the leading edge, and a wide pale gap between the second and third lines.",
+            "side_b": "Broad oval dark spot near the leading edge, and a narrower pale gap where the third line swells."
+          }
+        ],
+        "field_note": {
+          "title": "What NOT to use & photo origin",
+          "body": "This card separates C. dirce from the pair C. annulata and C. cryptica. If the even third line stops short of the cream band, leave the ID unconfirmed — the closely related Colobura cryptica can look the same. The C. annulata photos shown here do not show clear contact with the band, so they do not rule out C. cryptica. Do not use the dorsal side or body size, and leave the ID unconfirmed if the forewing tip is worn or out of focus. Step 1 photos are from Peru; Step 2 photos are from Ecuador (C. annulata from the West, C. dirce from the East)."
+        },
+        "field_tip": null
+      },
+      "es": {
+        "region": "Oriente y Occidente",
+        "region_detail": null,
+        "view_badge": "Solo vista ventral",
+        "subtitle": "Mariposas con rayas de cebra que se posan con las alas cerradas: contar las líneas oscuras cerca del ápice del ala anterior.",
+        "wingspan_a": "Envergadura: 64–76 mm vs. 60–72 mm",
+        "wingspan_b": null,
+        "steps": [
+          {
+            "title": "Tercera línea oscura en la cara ventral del ala anterior",
+            "view": null,
+            "caution": "Contar desde el borde del ala hacia adentro, sin incluir el margen oscuro",
+            "side_a": "La tercera línea mantiene casi el mismo ancho en toda su longitud, sin ensancharse en el extremo inferior.",
+            "side_b": "La tercera línea empieza delgada cerca del ápice y se ensancha en una cuña oscura en su mitad inferior."
+          },
+          {
+            "title": "Mancha del borde anterior y espacio claro junto a la tercera línea",
+            "view": null,
+            "caution": "Rasgo de apoyo: confirmar con la tercera línea",
+            "side_a": "Mancha oscura angosta cerca del borde anterior y espacio claro amplio entre la segunda y la tercera línea.",
+            "side_b": "Mancha oscura ovalada y ancha cerca del borde anterior, y espacio claro más angosto donde la tercera línea se ensancha."
+          }
+        ],
+        "field_note": {
+          "title": "Qué NO usar y origen de las fotos",
+          "body": "Esta ficha separa a C. dirce del par C. annulata y C. cryptica. Si la tercera línea es uniforme pero no llega a la banda crema, dejar la identificación sin confirmar: la especie cercana Colobura cryptica puede verse igual. Las fotos de C. annulata de esta ficha no muestran un contacto claro con la banda, así que no descartan C. cryptica. No usar la cara dorsal ni el tamaño, y dejar la identificación sin confirmar si el ápice del ala anterior está gastado o desenfocado. Las fotos del paso 1 son de Perú; las del paso 2 son de Ecuador (C. annulata del Occidente y C. dirce del Oriente)."
+        },
+        "field_tip": null
+      }
+    },
+    {
       "card_id": "w3b_08",
       "pair_id": "w3b_08",
       "species_a": "Caligo brasiliensis",
@@ -7604,6 +9438,123 @@
         "field_note": {
           "title": "Nota de campo",
           "body": "Use siempre una foto nítida del reverso del ala anterior. Evite guiarse solo por la sombra oscura sobre el gran ocelo posterior, ya que aparece en ambas especies; en ejemplares muy desgastados el contraste negro y crema puede atenuarse. Nota: las referencias de C. brasiliensis incluyen ejemplares de Brasil y las de C. eurilochus incluyen el Oriente de Ecuador."
+        },
+        "field_tip": null
+      }
+    },
+    {
+      "card_id": "w8f_02",
+      "pair_id": "w8f_02",
+      "species_a": "Caligo illioneus",
+      "species_b": "Caligo teucer",
+      "taxon_a": "Caligo illioneus",
+      "taxon_b": "Caligo teucer",
+      "genera": [
+        "Caligo"
+      ],
+      "family": "Nymphalidae",
+      "subfamily": "Satyrinae",
+      "tribe": "Brassolini",
+      "subfamily_a": "Satyrinae",
+      "tribe_a": "Brassolini",
+      "subfamily_b": "Satyrinae",
+      "tribe_b": "Brassolini",
+      "taxonomic_scope": "non_ithomiini",
+      "group_key": "satyrinae:brassolini",
+      "group_en": "Satyrinae · Brassolini",
+      "group_es": "Satyrinae · Brassolini",
+      "side_andes": [
+        "East"
+      ],
+      "region_bucket": "oriente",
+      "subspecies_aliases": [
+        "Caligo illioneus illioneus",
+        "Caligo teucer ecuadora",
+        "Caligo teucer teucer",
+        "ecuadora",
+        "illioneus",
+        "insulanus",
+        "japetus",
+        "nubilus",
+        "oberon",
+        "obidonus",
+        "pampeiro",
+        "pheidriades",
+        "phorkys",
+        "praxsiodus",
+        "semicaerulea",
+        "teucer"
+      ],
+      "sibling_card_ids": [],
+      "assets": {
+        "en": {
+          "path": "identificar/confirmar/cards/en/w8f_02.webp",
+          "width": 1400,
+          "height": 1598,
+          "sha256": "a10476d5d73bb321305db360e63760666e391cf07349679769544171d3dbff6c"
+        },
+        "es": {
+          "path": "identificar/confirmar/cards/es/w8f_02.webp",
+          "width": 1400,
+          "height": 1598,
+          "sha256": "a2a2e1956b1a5735b8caebf4b1eb2d397b15bd4e1d5b42a340966d44f7e1b710"
+        }
+      },
+      "en": {
+        "region": "East Ecuador",
+        "region_detail": null,
+        "view_badge": "Compare both sides · Caution",
+        "subtitle": "Giant owl butterflies that rest with wings closed: the ventral side gives clues, the dorsal side a clearer contrast.",
+        "wingspan_a": null,
+        "wingspan_b": null,
+        "steps": [
+          {
+            "title": "Two lines on the ventral side of the forewing",
+            "view": null,
+            "caution": "Use both lines together — one alone is not enough",
+            "side_a": "The dark inner line near the outer edge forms an even row of arcs. The pale line across the wing is strong and fairly straight.",
+            "side_b": "The same inner line is uneven, with steps between the veins. The pale line is less straight and shifts at the veins."
+          },
+          {
+            "title": "Forewing pattern on the dorsal side",
+            "view": null,
+            "caution": "Only when the open wings are visible",
+            "side_a": "Two yellowish lines cross the outer forewing, the outer one in zigzag, with brown blotches between them.",
+            "side_b": "One soft, broad pale band crosses the forewing, and the dark outer border has no yellowish zigzag line."
+          }
+        ],
+        "field_note": {
+          "title": "What NOT to use on its own",
+          "body": "Do not decide on the large owl eyespot or the amount of blue: both species have them, and blue changes with light and wear. The ventral clues were described from Trinidad and may vary here; leave the ID unconfirmed if they disagree. Photo origins: C. illioneus from East Ecuador (ventral) and Colombia (dorsal); C. teucer from Peru (ventral) and East Ecuador (dorsal)."
+        },
+        "field_tip": null
+      },
+      "es": {
+        "region": "Oriente",
+        "region_detail": null,
+        "view_badge": "Compara ambas caras · Cautela",
+        "subtitle": "Grandes mariposas búho que reposan con las alas cerradas: la cara ventral da pistas; la dorsal, un contraste más claro.",
+        "wingspan_a": null,
+        "wingspan_b": null,
+        "steps": [
+          {
+            "title": "Dos líneas en la cara ventral del ala anterior",
+            "view": null,
+            "caution": "Usa ambas líneas juntas: una sola no basta",
+            "side_a": "La línea oscura interna cercana al borde forma una fila de arcos regulares. La línea pálida que cruza el ala es marcada y bastante recta.",
+            "side_b": "Esa misma línea interna es irregular, con escalones entre las venas. La línea pálida es menos recta y se desplaza en las venas."
+          },
+          {
+            "title": "Patrón del ala anterior en la cara dorsal",
+            "view": null,
+            "caution": "Solo cuando se ven las alas abiertas",
+            "side_a": "Dos líneas amarillentas cruzan la parte externa del ala anterior, la externa en zigzag, con manchas pardas entre ellas.",
+            "side_b": "Una sola banda pálida, ancha y difusa, cruza el ala anterior; el borde oscuro no tiene una línea amarillenta en zigzag."
+          }
+        ],
+        "field_note": {
+          "title": "Qué NO usar por sí solo",
+          "body": "No decidas por el gran ocelo ni por la cantidad de azul: ambas especies los tienen, y el azul cambia con la luz y el desgaste. Las pistas de la cara ventral se describieron en Trinidad y pueden variar aquí; deja la identificación sin confirmar si no coinciden. Origen de las fotos: C. illioneus, del Oriente ecuatoriano (ventral) y Colombia (dorsal); C. teucer, de Perú (ventral) y el Oriente ecuatoriano (dorsal)."
         },
         "field_tip": null
       }

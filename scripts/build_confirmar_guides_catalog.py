@@ -46,6 +46,33 @@ DEFAULT_INVENTORY_PATH = Path(
     "/home/manuel/agent-work/WingsClassificator/reports/confirmar_pointers_broad_sex_20261215/confirmar_audit/confirmar_74_inventory.json"
 )
 DEFAULT_RENDERED_BUNDLE = REPO_ROOT / ".work" / "confirmar_guides_tab_20261215" / "rendered_text_src" / "all_rendered_text.json"
+DEFAULT_WAVE8_TEXT_PATH = Path(
+    "/home/manuel/agent-work/WingsClassificator/reports/confirmar_wave8_unified_dv_20261223/CARD_TEXT_EN_ES.json"
+)
+DEFAULT_TAXONOMY_PATH = REPO_ROOT / "tools" / "identifier" / "taxonomy_6fa6ab78.json"
+
+TRIBE_TO_SUBFAMILY: dict[str, str] = {
+    "Heliconiini": "Heliconiinae",
+    "Brassolini": "Satyrinae",
+    "Morphini": "Satyrinae",
+    "Pronophilini": "Satyrinae",
+    "Ithomiini": "Danainae",
+    "Ageroniini": "Biblidinae",
+    "Callicorini": "Biblidinae",
+    "Catonephelini": "Biblidinae",
+    "Nymphalini": "Nymphalinae",
+    "Melitaeini": "Nymphalinae",
+    "Limenitini": "Limenitidinae",
+    "Preponini": "Charaxinae",
+}
+
+SUBFAMILY_TO_FAMILY: dict[str, str] = {
+    "Dismorphiinae": "Pieridae",
+}
+
+SUBFAMILY_DEFAULT_TRIBE: dict[str, str] = {
+    "Dismorphiinae": "Dismorphiini",
+}
 
 CAM_RE = re.compile(r"\bCAM\d{5,7}\b", re.IGNORECASE)
 
@@ -397,8 +424,10 @@ def verify_catalog(catalog: dict[str, Any], manifest: dict[str, Any]) -> None:
     guides = catalog.get("guides")
     if not isinstance(guides, list):
         raise RuntimeError("catalog.guides must be a list")
-    if len(guides) != 74 or len(manifest_cards) != 74:
-        raise RuntimeError(f"Expected 74 active guides; catalog={len(guides)} manifest={len(manifest_cards)}")
+    if len(guides) != len(manifest_cards) or len(guides) < 74:
+        raise RuntimeError(f"Catalog/manifest active card count mismatch: catalog={len(guides)} manifest={len(manifest_cards)}")
+    if catalog.get("counts", {}).get("total_guides") != len(guides):
+        raise RuntimeError(f"catalog.counts.total_guides mismatch: {catalog.get('counts', {}).get('total_guides')} vs {len(guides)}")
 
     seen: set[str] = set()
     for g in guides:
@@ -438,14 +467,74 @@ def verify_catalog(catalog: dict[str, Any], manifest: dict[str, Any]) -> None:
         raise RuntimeError(f"CAM ID leak detected in public catalog: {cam_hits}")
 
 
+def resolve_species_taxonomy(species: str, tax: dict[str, Any]) -> tuple[str, str, str]:
+    """Return (family, subfamily, tribe) for a species from taxonomy_6fa6ab78.json."""
+    sp_norm = " ".join(species.strip().split()[:2])
+    rec = tax.get("species", {}).get(sp_norm)
+    if rec is None:
+        raise RuntimeError(f"Species missing from taxonomy.json: {species!r}")
+    tr_idx, sf_idx = rec
+    tribes = tax.get("tribes", [])
+    subfams = tax.get("subfamilies", [])
+    tribe = tribes[tr_idx] if isinstance(tr_idx, int) and tr_idx >= 0 else None
+    subfamily = subfams[sf_idx] if isinstance(sf_idx, int) and sf_idx >= 0 else None
+    if not subfamily and tribe:
+        subfamily = TRIBE_TO_SUBFAMILY.get(tribe)
+    if not tribe and subfamily:
+        tribe = SUBFAMILY_DEFAULT_TRIBE.get(subfamily)
+    if not subfamily or not tribe:
+        raise RuntimeError(f"Could not resolve subfamily/tribe for {species!r} (rec={rec!r})")
+    family = SUBFAMILY_TO_FAMILY.get(subfamily, "Nymphalidae")
+    return family, subfamily, tribe
+
+
+def resolve_pair_taxonomy(species_a: str, species_b: str, tax: dict[str, Any]) -> dict[str, str]:
+    fam_a, sf_a, tr_a = resolve_species_taxonomy(species_a, tax)
+    fam_b, sf_b, tr_b = resolve_species_taxonomy(species_b, tax)
+    family = fam_a if fam_a == fam_b else f"{fam_a} / {fam_b}"
+    subfamily = sf_a if sf_a == sf_b else f"{sf_a} / {sf_b}"
+    tribe = tr_a if tr_a == tr_b else f"{tr_a} / {tr_b}"
+    a_ith = tr_a == "Ithomiini"
+    b_ith = tr_b == "Ithomiini"
+    if a_ith and b_ith:
+        scope = "ithomiini"
+    elif a_ith != b_ith:
+        scope = "mixed_ithomiini_non_ithomiini"
+    else:
+        scope = "non_ithomiini"
+    return {
+        "family": family,
+        "subfamily": subfamily,
+        "tribe": tribe,
+        "subfamily_a": sf_a,
+        "tribe_a": tr_a,
+        "subfamily_b": sf_b,
+        "tribe_b": tr_b,
+        "taxonomic_scope": scope,
+    }
+
+
 def build_catalog(
     manifest_path: Path,
     inventory_path: Path,
     rendered_bundle_path: Path,
+    wave8_text_path: Path | None = DEFAULT_WAVE8_TEXT_PATH,
+    taxonomy_path: Path = DEFAULT_TAXONOMY_PATH,
 ) -> dict[str, Any]:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
     rendered = load_rendered_map(rendered_bundle_path)
+    if wave8_text_path and wave8_text_path.is_file():
+        w8_raw = json.loads(wave8_text_path.read_text(encoding="utf-8"))
+        w8_cards = w8_raw.get("cards", w8_raw) if isinstance(w8_raw, dict) else {}
+        for ck, items in w8_cards.items():
+            if not isinstance(items, list):
+                continue
+            if ck.endswith("_en"):
+                rendered[ck[:-3]]["en"] = items
+            elif ck.endswith("_es"):
+                rendered[ck[:-3]]["es"] = items
+    taxonomy = json.loads(taxonomy_path.read_text(encoding="utf-8")) if taxonomy_path.is_file() else {}
 
     inv_by_card = {c["card_id"]: c for c in inventory["cards"]}
 
@@ -461,7 +550,9 @@ def build_catalog(
     guides: list[dict[str, Any]] = []
     for pair, route in active_entries:
         cid = route["card_id"]
-        inv_row = inv_by_card[cid]
+        inv_row = inv_by_card.get(cid)
+        if inv_row is None:
+            inv_row = resolve_pair_taxonomy(pair["species_a"], pair["species_b"], taxonomy)
         en_parsed = apply_patches(cid, "en", parse_rendered_items(rendered[cid]["en"]))
         es_parsed = apply_patches(cid, "es", parse_rendered_items(rendered[cid]["es"]))
 
@@ -471,9 +562,14 @@ def build_catalog(
 
         is_cross_subfamily = inv_row["taxonomic_scope"] == "mixed_ithomiini_non_ithomiini"
         if is_cross_subfamily:
-            group_key = "cross-subfamily:heliconiini-ithomiini"
-            group_en = "Cross-subfamily mimicry · Heliconiini × Ithomiini"
-            group_es = "Mimetismo entre subfamilias · Heliconiini × Ithomiini"
+            if "Dismorphiinae" in (inv_row["subfamily_a"], inv_row["subfamily_b"]):
+                group_key = "cross-subfamily:dismorphiinae-ithomiini"
+                group_en = "Cross-family mimicry · Dismorphiinae × Ithomiini"
+                group_es = "Mimetismo entre familias · Dismorphiinae × Ithomiini"
+            else:
+                group_key = "cross-subfamily:heliconiini-ithomiini"
+                group_en = "Cross-subfamily mimicry · Heliconiini × Ithomiini"
+                group_es = "Mimetismo entre subfamilias · Heliconiini × Ithomiini"
         else:
             group_key = f"{inv_row['subfamily'].lower()}:{inv_row['tribe'].lower()}"
             group_en = f"{inv_row['subfamily']} · {inv_row['tribe']}"
@@ -567,12 +663,14 @@ def build_catalog(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build or check the 74-card Confirmar Field Guides browser catalog.")
+    parser = argparse.ArgumentParser(description="Build or check the Confirmar Field Guides browser catalog.")
     parser.add_argument("--check", action="store_true", help="Verify existing catalog JSON against live manifest without writing.")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT_PATH)
     parser.add_argument("--manifest", type=Path, default=MANIFEST_PATH)
     parser.add_argument("--inventory", type=Path, default=DEFAULT_INVENTORY_PATH)
     parser.add_argument("--rendered", type=Path, default=DEFAULT_RENDERED_BUNDLE)
+    parser.add_argument("--wave8-text", type=Path, default=DEFAULT_WAVE8_TEXT_PATH)
+    parser.add_argument("--taxonomy", type=Path, default=DEFAULT_TAXONOMY_PATH)
     args = parser.parse_args()
 
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
@@ -584,7 +682,7 @@ def main() -> int:
         print(f"OK: {args.out} verified ({existing['counts']['total_guides']} guides, 0 CAM leaks)")
         return 0
 
-    catalog = build_catalog(args.manifest, args.inventory, args.rendered)
+    catalog = build_catalog(args.manifest, args.inventory, args.rendered, args.wave8_text, args.taxonomy)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(catalog, ensure_ascii=False, indent=2) + "\n"
     args.out.write_text(text, encoding="utf-8")

@@ -26,7 +26,7 @@ describe('confirmarVisualRouter — bundle integrity & feature flag', () => {
     expect(confirmVisualCardsEnabled(false)).toBe(false)
   })
 
-  it('ships 101 unified pairs, 74 active cards, 148 SHA-256 verified 1400px ES/EN WebP assets, 17 verified overrides, and locked_overlap=0 across all 9 waves', () => {
+  it('ships 120 unified pairs, 91 active cards, 182 SHA-256 verified 1400px ES/EN WebP assets, 17 verified overrides, and locked_overlap=0 across all 10 waves', () => {
     expect(manifest.schema).toBe('confirmar-visual-cards/1')
     expect(manifest.waves.map(w => w.wave)).toEqual([
       'wave2_regional',
@@ -38,23 +38,29 @@ describe('confirmarVisualRouter — bundle integrity & feature flag', () => {
       'wave7_dv',
       'wave7_2_dv',
       'wave7_3_dv',
+      'wave8_unified',
     ])
     expect(manifest.verification?.all_wave_receipts_passed).toBe(true)
     expect(manifest.verification?.locked_or_blind_overlap).toBe(0)
     expect(manifest.verification?.verified_override_cards_applied).toBe(17)
-    expect(manifest.counts.total_pairs).toBe(101)
-    expect(manifest.counts.active_pairs).toBe(73)
-    expect(manifest.counts.active_cards).toBe(74)
-    expect(manifest.counts.assets_total).toBe(148)
-    expect(manifest.counts.non_active_pairs).toBe(28)
-    expect(manifest.counts.superseded_pairs).toBe(2)
+    expect(manifest.counts.total_pairs).toBe(120)
+    expect(manifest.counts.active_pairs).toBe(88)
+    expect(manifest.counts.active_cards).toBe(91)
+    expect(manifest.counts.assets_total).toBe(182)
+    expect(manifest.counts.non_active_pairs).toBe(32)
+    expect(manifest.counts.superseded_pairs).toBe(4)
     expect(manifest.counts.deferred_routes).toBe(2)
     expect(manifest.superseded_pairs).toEqual({
       w3a_01: 'w5_01',
       w3a_03: 'w5_02',
+      w8_04: 'w4_10',
+      w8b_03: 'w3a_05',
     })
     expect(manifest.pairs.w3a_01).toBeUndefined()
     expect(manifest.pairs.w3a_03).toBeUndefined()
+    expect(manifest.pairs.w8_04).toBeUndefined()
+    expect(manifest.pairs.w8b_03).toBeUndefined()
+    expect(readFileSync(MANIFEST_PATH, 'utf8')).not.toMatch(/CAM\d{5,7}/i)
 
     let checkedAssets = 0
     for (const pair of Object.values(manifest.pairs)) {
@@ -78,7 +84,7 @@ describe('confirmarVisualRouter — bundle integrity & feature flag', () => {
         }
       }
     }
-    expect(checkedAssets).toBe(148)
+    expect(checkedAssets).toBe(182)
   })
 })
 
@@ -366,7 +372,10 @@ describe('confirmarVisualRouter — deterministic Wave 2/3A/3B routing contract'
     expect(w410West.cardId).toBe('w4_10')
     expect(w410West.taxonA).toBe('Aeria eurimedia latistriga')
     expect(w410West.taxonB).toBe('Scada zibia xanthina')
-    expect(resolveRegionalRoute(manifest, { pairId: 'w4_10', sideAndes: 'East', locale: 'en' }).status).toBe('no_card_for_side')
+    const w410East = resolveRegionalRoute(manifest, { pairId: 'w4_10', sideAndes: 'East', locale: 'en', rootUrl: ROOT_URL })
+    expect(w410East.status).toBe('active')
+    expect(w410East.cardId).toBe('w8_04')
+    expect(w410East.taxonA).toBe('Aeria eurimedia negricola')
 
     const w413Held = resolveConfirmarVisualCard(manifest, {
       topPredictions: [
@@ -614,8 +623,8 @@ describe('confirmarVisualRouter — subspecies names as the head sends them reac
     expect(aliases).toBeGreaterThan(250)
     // The builder checked every active side against the subspecies the head names.
     expect(manifest.verification?.head_subspecies_checked).toBe(true)
-    expect(manifest.verification?.subspecies_sides_reachable).toBe(119)
-    expect(manifest.verification?.subspecies_sides_without_head_subspecies).toBe(5)
+    expect(manifest.verification?.subspecies_sides_reachable).toBe(152)
+    expect(manifest.verification?.subspecies_sides_without_head_subspecies).toBe(6)
   })
 
   // The head's leading subspecies, with no side known: before, each of these four sides gave `unknown_subspecies`.
@@ -708,7 +717,7 @@ describe('confirmarVisualRouter — no side known (audit 25 Nov 2026, 3.2)', () 
     expect(ecuadorSideLeanFromGps(Number.NaN, -78.6)).toBeNull()
   })
 
-  it('counts what a photo with no side shows: 73 pairs, 62 of them a guide for one side only', () => {
+  it('counts what a photo with no side shows: 88 pairs, 72 of them a guide for one side only', () => {
     let shown = 0
     let oneSide = 0
     for (const pair of Object.values(manifest.pairs)) {
@@ -718,8 +727,8 @@ describe('confirmarVisualRouter — no side known (audit 25 Nov 2026, 3.2)', () 
       expect(r.regionFallback).toBe(true)
       if (r.guideSide && !r.canSwitchRegion) oneSide++
     }
-    expect(shown).toBe(73)
-    expect(oneSide).toBe(62)
+    expect(shown).toBe(88)
+    expect(oneSide).toBe(72)
   })
 
   it('Tandayapa: a guide for the East alone is hidden, a guide for the West is shown as a fallback, a guide for both stays', () => {
@@ -762,8 +771,8 @@ describe('confirmarVisualRouter — no side known (audit 25 Nov 2026, 3.2)', () 
           expect(leaned, pair.pair_id).toEqual(plain)
         }
       }
-      // 49 pairs have a guide for the East alone, 13 for the West alone.
-      expect(hidden).toBe(lean === 'West' ? 49 : 13)
+      // 58 pairs have a guide for the East alone, 14 for the West alone.
+      expect(hidden).toBe(lean === 'West' ? 58 : 14)
     }
     // A side the person chose, or the GPS gave, is the answer; the lean is not asked.
     expect(resolveRegionalRoute(manifest, { pairId: 'w6_05', sideAndes: 'East', sideLean: 'West', locale: 'es', rootUrl: ROOT_URL }).cardId).toBe('w6_05')
@@ -1672,5 +1681,108 @@ describe('confirmarVisualRouter — runner-up pair & compared fallback guides (p
     expect(comparedW721?.displayKind).toBe('card')
     expect(comparedW721?.cardId).toBe('w7_21')
     expect(comparedW721?.source).toBe('compared')
+  })
+})
+
+describe('confirmarVisualRouter — Wave 8 (17 dorsal/ventral guides, 2 regional splits, 4 honest holds)', () => {
+  it('merges disjoint-slope regional complements cleanly on w4_10+w8_04 and w3a_05+w8b_03 without overwriting either side', () => {
+    // 1. Aeria eurimedia vs Scada zibia: West (w4_10) + East (w8_04)
+    expect(manifest.pairs.w4_10.classification).toBe('multi_region_morph_split')
+    expect(manifest.pairs.w4_10.routes.map(r => r.card_id)).toEqual(['w4_10', 'w8_04'])
+
+    const aeriaWest = resolveRegionalRoute(manifest, { pairId: 'w4_10', sideAndes: 'West', locale: 'en', rootUrl: ROOT_URL })
+    expect(aeriaWest.cardId).toBe('w4_10')
+    expect(aeriaWest.canSwitchRegion).toBe(false)
+
+    const aeriaEast = resolveRegionalRoute(manifest, { pairId: 'w4_10', sideAndes: 'East', locale: 'en', rootUrl: ROOT_URL })
+    expect(aeriaEast.cardId).toBe('w8_04')
+    expect(aeriaEast.viewBadge).toBe('Dorsal & ventral views')
+    expect(aeriaEast.imageUrl).toContain('/cards/en/w8_04.webp?v=')
+
+    const aeriaSspEast = resolveRegionalRoute(manifest, { pairId: 'w8_04', subspeciesA: 'Aeria eurimedia negricola', locale: 'es', rootUrl: ROOT_URL })
+    expect(aeriaSspEast.pairId).toBe('w4_10')
+    expect(aeriaSspEast.cardId).toBe('w8_04')
+    expect(aeriaSspEast.viewBadge).toBe('Vistas dorsal y ventral')
+
+    const aeriaFallback = resolveRegionalRoute(manifest, { pairId: 'w4_10', locale: 'en', rootUrl: ROOT_URL })
+    expect(aeriaFallback.cardId).toBe('w4_10')
+    expect(aeriaFallback.canSwitchRegion).toBe(true)
+    expect(aeriaFallback.alternateCards.map(a => a.cardId)).toEqual(['w4_10', 'w8_04'])
+
+    const aeriaSwitched = resolveRegionalRoute(manifest, { pairId: 'w4_10', preferredCardId: 'w8_04', locale: 'en', rootUrl: ROOT_URL })
+    expect(aeriaSwitched.cardId).toBe('w8_04')
+    expect(aeriaSwitched.canSwitchRegion).toBe(true)
+
+    expect(
+      resolveRegionalRoute(manifest, { pairId: 'w4_10', sideAndes: 'West', subspeciesA: 'Aeria eurimedia negricola', locale: 'en' }).status,
+    ).toBe('conflicting_side_and_subspecies')
+
+    // 2. Mechanitis lysimnia vs Mechanitis polymnia: East (w3a_05) + West (w8b_03)
+    expect(manifest.pairs.w3a_05.classification).toBe('multi_region_morph_split')
+    expect(manifest.pairs.w3a_05.routes.map(r => r.card_id)).toEqual(['w3a_05', 'w8b_03'])
+
+    const mechEast = resolveRegionalRoute(manifest, { pairId: 'w3a_05', sideAndes: 'East', locale: 'en', rootUrl: ROOT_URL })
+    expect(mechEast.cardId).toBe('w3a_05')
+
+    const mechWest = resolveRegionalRoute(manifest, { pairId: 'w3a_05', sideAndes: 'West', locale: 'en', rootUrl: ROOT_URL })
+    expect(mechWest.cardId).toBe('w8b_03')
+    expect(mechWest.viewBadge).toBe('Dorsal & ventral views')
+    expect(mechWest.imageUrl).toContain('/cards/en/w8b_03.webp?v=')
+
+    const mechSspWest = resolveRegionalRoute(manifest, {
+      pairId: 'w8b_03',
+      subspeciesA: 'Mechanitis lysimnia macrinus',
+      subspeciesB: 'Mechanitis polymnia chimborazona',
+      locale: 'es',
+      rootUrl: ROOT_URL,
+    })
+    expect(mechSspWest.pairId).toBe('w3a_05')
+    expect(mechSspWest.cardId).toBe('w8b_03')
+    expect(mechSspWest.viewBadge).toBe('Vistas dorsal y ventral')
+
+    const mechFallback = resolveRegionalRoute(manifest, { pairId: 'w3a_05', locale: 'en', rootUrl: ROOT_URL })
+    expect(mechFallback.cardId).toBe('w3a_05')
+    expect(mechFallback.canSwitchRegion).toBe(true)
+    expect(mechFallback.alternateCards.map(a => a.cardId)).toEqual(['w3a_05', 'w8b_03'])
+
+    expect(
+      resolveRegionalRoute(manifest, { pairId: 'w3a_05', sideAndes: 'East', subspeciesA: 'Mechanitis lysimnia macrinus', locale: 'en' }).status,
+    ).toBe('conflicting_side_and_subspecies')
+  })
+
+  it('routes Wave 8 dorsal/ventral guides in EN & ES and keeps all 4 honest holds cardless', () => {
+    const w8b01 = resolveConfirmarVisualCard(manifest, {
+      topPredictions: [
+        { name: 'Heliconius doris', p: 0.58, subspecies: [{ name: 'Heliconius doris doris', p: 0.51 }] },
+        { name: 'Heliconius burneyi', p: 0.34, subspecies: [{ name: 'Heliconius burneyi huebneri', p: 0.28 }] },
+      ],
+      sideAndes: 'East',
+      locale: 'en',
+      rootUrl: ROOT_URL,
+    })
+    expect(w8b01?.displayKind).toBe('card')
+    expect(w8b01?.cardId).toBe('w8b_01')
+    expect(w8b01?.viewBadge).toBe('Dorsal & ventral views')
+
+    const w8f03Es = resolveRegionalRoute(manifest, { pairId: 'w8f_03', sideAndes: 'West', locale: 'es', rootUrl: ROOT_URL })
+    expect(w8f03Es.cardId).toBe('w8f_03')
+    expect(w8f03Es.viewBadge).toBe('Solo vista ventral')
+
+    const w8f04En = resolveRegionalRoute(manifest, { pairId: 'w8f_04', sideAndes: 'East', locale: 'en', rootUrl: ROOT_URL })
+    expect(w8f04En.cardId).toBe('w8f_04')
+    expect(w8f04En.viewBadge).toBe('Ventral view only')
+
+    for (const [heldId, expectedStatus] of [
+      ['w8_01', 'held_sex_confounded_small_n'],
+      ['w8b_06', 'held_small_n_co_mimics'],
+      ['w8b_07', 'inseparable_or_unverified_refs'],
+      ['w8f_01', 'not_reliably_separable_in_photos'],
+    ] as const) {
+      const r = resolveRegionalRoute(manifest, { pairId: heldId, sideAndes: 'East', locale: 'en' })
+      expect(r.cardId, heldId).toBeNull()
+      expect(r.status, heldId).toBe(expectedStatus)
+      expect(r.imageUrl, heldId).toBeNull()
+      expect(r.honestNote, heldId).toBeTruthy()
+    }
   })
 })

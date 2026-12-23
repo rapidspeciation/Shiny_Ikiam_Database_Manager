@@ -19,14 +19,14 @@ const MANIFEST = JSON.parse(
   readFileSync(resolve(PUBLIC_CONFIRMAR, 'confirmar_visual_manifest.json'), 'utf8'),
 ) as ConfirmarVisualManifest
 
-describe('confirmarGuides 74-card catalog integrity', () => {
-  it('matches all 74 active cards in confirmar_visual_manifest.json 1-to-1 with EN/ES parity', () => {
+describe('confirmarGuides 91-card catalog integrity', () => {
+  it('matches all 91 active cards in confirmar_visual_manifest.json 1-to-1 with EN/ES parity', () => {
     expect(CATALOG.schema).toBe('confirmar-guides-catalog/1')
-    expect(CATALOG.counts.total_guides).toBe(74)
-    expect(CATALOG.counts.ithomiini).toBe(51)
-    expect(CATALOG.counts.non_ithomiini).toBe(22)
-    expect(CATALOG.counts.cross_subfamily).toBe(1)
-    expect(CATALOG.guides).toHaveLength(74)
+    expect(CATALOG.counts.total_guides).toBe(91)
+    expect(CATALOG.counts.ithomiini).toBe(59)
+    expect(CATALOG.counts.non_ithomiini).toBe(29)
+    expect(CATALOG.counts.cross_subfamily).toBe(3)
+    expect(CATALOG.guides).toHaveLength(91)
 
     const manifestCards = new Map<string, { en: { path: string; sha256: string; width: number; height: number }; es: { path: string; sha256: string; width: number; height: number } }>()
     for (const pair of Object.values(MANIFEST.pairs)) {
@@ -36,7 +36,7 @@ describe('confirmarGuides 74-card catalog integrity', () => {
         }
       }
     }
-    expect(manifestCards.size).toBe(74)
+    expect(manifestCards.size).toBe(91)
 
     for (const guide of CATALOG.guides) {
       const m = manifestCards.get(guide.card_id)
@@ -128,13 +128,13 @@ describe('confirmarGuides search & taxonomic tree', () => {
     expect(filterGuides(CATALOG.guides, 'amazonia').map(g => g.card_id)).toContain('p01_east_napo')
 
     // Standalone Andes-side tokens must match strictly by side_andes (never "este" matching "oeste" or "napo" matching all East)
-    expect(filterGuides(CATALOG.guides, 'este')).toHaveLength(60)
-    expect(filterGuides(CATALOG.guides, 'east')).toHaveLength(60)
-    expect(filterGuides(CATALOG.guides, 'oeste')).toHaveLength(24)
-    expect(filterGuides(CATALOG.guides, 'west')).toHaveLength(24)
+    expect(filterGuides(CATALOG.guides, 'este')).toHaveLength(74)
+    expect(filterGuides(CATALOG.guides, 'east')).toHaveLength(74)
+    expect(filterGuides(CATALOG.guides, 'oeste')).toHaveLength(30)
+    expect(filterGuides(CATALOG.guides, 'west')).toHaveLength(30)
     const napoHits = filterGuides(CATALOG.guides, 'napo').map(g => g.card_id)
     expect(napoHits[0]).toBe('p01_east_napo')
-    expect(napoHits.length).toBeLessThanOrEqual(2)
+    expect(napoHits.length).toBeLessThanOrEqual(5)
   })
 
   it('filters cleanly by Andes side (East / West / all)', () => {
@@ -148,19 +148,22 @@ describe('confirmarGuides search & taxonomic tree', () => {
     expect(west.map(g => g.card_id)).not.toContain('p01_east_napo')
   })
 
-  it('builds a taxonomic tree whose top-level group counts sum strictly to 74 and lists cross-genus pairs under both genera', () => {
+  it('builds a taxonomic tree whose top-level group counts sum strictly to 91 and lists cross-genus pairs under both genera', () => {
     const treeEn = buildTaxonomicTree(CATALOG.guides, 'en')
     const total = treeEn.reduce((sum, group) => sum + group.count, 0)
-    expect(total).toBe(74)
+    expect(total).toBe(91)
 
     expect(treeEn[0].key).toBe('danainae:ithomiini')
-    expect(treeEn[0].count).toBe(51)
+    expect(treeEn[0].count).toBe(59)
     expect(treeEn[1].key).toBe('heliconiinae:heliconiini')
-    expect(treeEn[1].count).toBe(9)
+    expect(treeEn[1].count).toBe(12)
 
     const cross = treeEn.find(g => g.key === 'cross-subfamily:heliconiini-ithomiini')
     expect(cross?.count).toBe(1)
     expect(cross?.genera[0].genus).toBe('Heliconius × Melinaea')
+
+    const crossDism = treeEn.find(g => g.key === 'cross-subfamily:dismorphiinae-ithomiini')
+    expect(crossDism?.count).toBe(2)
 
     // Cross-genus Ithomiini pair p03 (Methona confusa vs Thyridia psidii) appears under both Methona and Thyridia
     const methona = treeEn[0].genera.find(gen => gen.genus === 'Methona')

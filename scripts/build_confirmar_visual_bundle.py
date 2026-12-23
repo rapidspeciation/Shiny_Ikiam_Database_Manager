@@ -38,7 +38,11 @@ sys.dont_write_bytecode = True
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT_DIR = REPO_ROOT / "frontend" / "public" / "identificar" / "confirmar"
-WINGS_REPORTS = Path("/home/franz/Documents/CodeProjs/WingsClassificator/reports")
+_WINGS_REPORTS_CANDIDATES = (
+    REPO_ROOT.parent / "WingsClassificator" / "reports",
+    Path("/home/franz/Documents/CodeProjs/WingsClassificator/reports"),
+)
+WINGS_REPORTS = next((p for p in _WINGS_REPORTS_CANDIDATES if p.is_dir()), _WINGS_REPORTS_CANDIDATES[-1])
 
 DEFAULT_WAVES = [
     (
@@ -85,6 +89,11 @@ DEFAULT_WAVES = [
         "wave7_3_dv",
         WINGS_REPORTS / "confirmar_wave7_3_20261128" / "unified_w7_3_20261128",
         "REGIONAL_MAP_W7_3.json",
+    ),
+    (
+        "wave8_unified",
+        WINGS_REPORTS / "confirmar_wave8_unified_dv_20261223",
+        "REGIONAL_MAP_W8.json",
     ),
 ]
 
@@ -308,7 +317,9 @@ KNOWN_WAVE_REQUIRED_OVERLAP_KEY = {
 }
 
 WAVE7_GUARDED_WAVES = ("wave7_dv", "wave7_2_dv", "wave7_3_dv")
-# Wave 7.3 staged WebPs were encoded with Pillow's default method=4 (all earlier waves used method=6).
+WAVE8_GUARDED_WAVES = ("wave8_unified",)
+STAGED_WEBP_GUARDED_WAVES = (*WAVE7_GUARDED_WAVES, *WAVE8_GUARDED_WAVES)
+# Wave 7.3 staged WebPs were encoded with Pillow's default method=4 (all earlier waves and Wave 8 use method=6).
 WAVE_WEBP_METHOD: dict[str, int] = {
     "wave7_3_dv": 4,
 }
@@ -432,6 +443,7 @@ def resolve_verified_override_png(
         f"{lang}/{card_id}.png",
         f"fixed_cards/{lang}/{card_id}.png",
         str(override_png),
+        f"/home/franz/Documents/CodeProjs/WingsClassificator/reports/confirmar_opus_audit_20261127/{shard_dir.name}/fixed_cards/{lang}/{card_id}.png",
     )
     expected_sha = next((sums[k] for k in candidate_keys if k in sums), None)
     if not expected_sha:
@@ -492,7 +504,7 @@ def verify_receipt_dict(
             "locked_inat_photo_overlap",
             "ref_blind_sha256_overlap",
         ]
-        if wave_id == "wave5_non_ithomiini":
+        if wave_id in ("wave5_non_ithomiini", *WAVE8_GUARDED_WAVES):
             required_cohort_keys.extend(
                 ["fresh_s3_overlap", "w3b_blind_overlap", "ref_blind_pixel_sha256_overlap"]
             )
@@ -553,6 +565,38 @@ def verify_receipt_dict(
             if extra_blind_field not in required_blind_fields and extra_blind_field in receipt:
                 reserved_w7 |= _validate_cam_id_list(receipt.get(extra_blind_field), extra_blind_field, wave_id)
         blind_overlap = sorted(used_w7 & reserved_w7)
+        measured_overlap += len(blind_overlap)
+        if blind_overlap:
+            raise RuntimeError(f"[{wave_id}] Reserved blind CAM overlap detected: {blind_overlap}")
+    elif wave_id in WAVE8_GUARDED_WAVES:
+        if not isinstance(receipt_locked, dict):
+            raise RuntimeError(f"[{wave_id}] Missing required 'locked_cohorts' object")
+        if "leakage_hits" not in receipt:
+            raise RuntimeError(f"[{wave_id}] AUDIT_RECEIPT must have empty list 'leakage_hits'")
+        _require_zero_int(receipt, "leakage_hits_count", f"[{wave_id}] AUDIT_RECEIPT")
+        if "reserved_blind_jpegs_in_wave8_dir" not in receipt:
+            raise RuntimeError(f"[{wave_id}] AUDIT_RECEIPT missing required empty list 'reserved_blind_jpegs_in_wave8_dir'")
+        if receipt.get("cam074935_excluded") is not True:
+            raise RuntimeError(f"[{wave_id}] AUDIT_RECEIPT must confirm cam074935_excluded=true")
+        map_sha = receipt.get("regional_map_sha256")
+        if not isinstance(map_sha, str) or not SHA256_HEX_RE.fullmatch(map_sha):
+            raise RuntimeError(f"[{wave_id}] AUDIT_RECEIPT missing required 64-hex 'regional_map_sha256'")
+        if map_bytes is None:
+            raise RuntimeError(f"[{wave_id}] Regional map bytes are required to verify 'regional_map_sha256'")
+        _validate_locked_cams_checked(receipt, wave_id)
+        used_w8 = _extract_receipt_cams_used(receipt, wave_id, strict=True)
+        if "CAM074935" in used_w8:
+            raise RuntimeError(f"[{wave_id}] Excluded locked specimen CAM074935 found in cams_used")
+        reserved_w8: set[str] = set()
+        for blind_field in (
+            "wave7_reserved_blind_cams_checked",
+            "wave7_2_reserved_blind_cams_checked",
+            "wave7_3_reserved_blind_cams",
+            "wave8a_reserved_blind_cams",
+            "extra_defensive_excl",
+        ):
+            reserved_w8 |= _validate_cam_id_list(receipt.get(blind_field), blind_field, wave_id)
+        blind_overlap = sorted(used_w8 & reserved_w8)
         measured_overlap += len(blind_overlap)
         if blind_overlap:
             raise RuntimeError(f"[{wave_id}] Reserved blind CAM overlap detected: {blind_overlap}")
@@ -703,28 +747,87 @@ def resolve_taxon_display(route: dict[str, Any], pair: dict[str, Any], side_key:
     return raw_taxon or species
 
 
+def _alias_match_keys(routes: list[dict[str, Any]], side_key: str, species: str) -> set[str]:
+    """Normalized aliases and bare infraspecific epithets for disjoint-slope collision checks."""
+    sp_norm = " ".join(species.strip().lower().split()[:2])
+    keys: set[str] = set()
+    for route in routes:
+        for raw in route.get(f"subspecies_{side_key}_aliases", []) or []:
+            n = norm_subspecies(str(raw))
+            if not n:
+                continue
+            keys.add(n)
+            if sp_norm and n.startswith(sp_norm + " "):
+                keys.add(n[len(sp_norm) + 1 :])
+    return keys
+
+
 def resolve_species_pair_collision(
     sp_key: tuple[str, str],
     prev_pair_id: str,
     prev_pair: dict[str, Any],
     new_pair_id: str,
     new_routes: list[dict[str, Any]],
+    prev_species_order: tuple[str, str] | None = None,
+    new_species_order: tuple[str, str] | None = None,
+    new_routing_mode: str | None = None,
 ) -> str:
     """Validate cross-wave collision for the same species pair.
 
-    Returns 'supersede_prev' when the incoming pair cleanly supersedes an earlier
-    non-active hold (active rescues null hold, or newer verified null hold replaces
-    earlier null hold on the same region/sides). Raises RuntimeError fail-closed on
-    any active-vs-active conflict, active-vs-null regression, or disjoint-region hold.
+    Returns:
+      - 'merge_disjoint_sides' when both pairs have active routes on strictly disjoint
+        Andes slopes, with distinct card_ids, matching species_a/species_b ordering, and
+        disjoint normalized subspecies aliases on both sides.
+      - 'supersede_prev' when the incoming pair cleanly supersedes an earlier
+        non-active hold (active rescues null hold, or newer verified null hold replaces
+        earlier null hold on the same region/sides).
+    Raises RuntimeError fail-closed on any overlapping active-vs-active conflict,
+    active-vs-null regression, or disjoint-region hold.
     """
     prev_routes = prev_pair.get("routes", [])
     prev_has_active = any(str(r.get("status", "")).strip() == "active" for r in prev_routes)
     new_has_active = any(str(r.get("status", "")).strip() == "active" for r in new_routes)
 
     if prev_has_active and new_has_active:
-        raise RuntimeError(
-            f"Duplicate active species pair {sp_key!r}: {new_pair_id!r} conflicts with active {prev_pair_id!r}"
-        )
+        prev_sides = {str(s).strip() for r in prev_routes for s in (r.get("side_andes") or []) if str(s).strip()}
+        new_sides = {str(s).strip() for r in new_routes for s in (r.get("side_andes") or []) if str(s).strip()}
+        if not prev_sides or not new_sides or (prev_sides & new_sides):
+            raise RuntimeError(
+                f"Duplicate active species pair {sp_key!r}: {new_pair_id!r} (sides={sorted(new_sides)}) "
+                f"conflicts with active {prev_pair_id!r} (sides={sorted(prev_sides)})"
+            )
+        if prev_species_order is not None and new_species_order is not None:
+            norm_prev = tuple(" ".join(x.strip().lower().split()) for x in prev_species_order)
+            norm_new = tuple(" ".join(x.strip().lower().split()) for x in new_species_order)
+            if norm_prev != norm_new:
+                raise RuntimeError(
+                    f"Active regional merge for {sp_key!r} has reversed species order: "
+                    f"{prev_pair_id!r}={prev_species_order!r} vs {new_pair_id!r}={new_species_order!r}"
+                )
+        prev_mode = prev_pair.get("routing_mode")
+        if prev_mode and new_routing_mode and prev_mode != new_routing_mode:
+            raise RuntimeError(
+                f"Active regional merge for {sp_key!r} has mismatched routing_mode: "
+                f"{prev_pair_id!r}={prev_mode!r} vs {new_pair_id!r}={new_routing_mode!r}"
+            )
+        prev_cards = {str(r.get("card_id")).strip() for r in prev_routes if r.get("card_id")}
+        new_cards = {str(r.get("card_id")).strip() for r in new_routes if r.get("card_id")}
+        if prev_cards & new_cards:
+            raise RuntimeError(
+                f"Duplicate active card_id in regional merge for {sp_key!r}: {sorted(prev_cards & new_cards)}"
+            )
+        sp_a = prev_species_order[0] if prev_species_order else str(prev_pair.get("species_a", ""))
+        sp_b = prev_species_order[1] if prev_species_order else str(prev_pair.get("species_b", ""))
+        for side_key, sp_name in (("a", sp_a), ("b", sp_b)):
+            prev_aliases = _alias_match_keys(prev_routes, side_key, sp_name)
+            new_aliases = _alias_match_keys(new_routes, side_key, sp_name)
+            overlap = sorted(prev_aliases & new_aliases)
+            if overlap:
+                raise RuntimeError(
+                    f"Active regional merge for {sp_key!r} ({prev_pair_id!r} + {new_pair_id!r}) "
+                    f"has overlapping subspecies_{side_key}_aliases: {overlap}"
+                )
+        return "merge_disjoint_sides"
     if prev_has_active and not new_has_active:
         raise RuntimeError(
             f"Non-active species pair {sp_key!r} ({new_pair_id!r}) cannot overwrite active {prev_pair_id!r}"
@@ -852,25 +955,35 @@ def build_bundle(
             species_b = str(pair["species_b"]).strip()
             sp_key = norm_species_pair(species_a, species_b)
             supersedes_list: list[str] = []
+            merge_target_pair_id: str | None = None
             if sp_key in seen_species_pairs:
                 prev_pair_id = seen_species_pairs[sp_key]
                 prev_pair = unified_pairs[prev_pair_id]
-                resolve_species_pair_collision(
+                collision_action = resolve_species_pair_collision(
                     sp_key=sp_key,
                     prev_pair_id=prev_pair_id,
                     prev_pair=prev_pair,
                     new_pair_id=pair_id,
                     new_routes=list(pair.get("routes", [])),
+                    prev_species_order=(str(prev_pair["species_a"]), str(prev_pair["species_b"])),
+                    new_species_order=(species_a, species_b),
+                    new_routing_mode=routing_mode,
                 )
-                # Remove superseded non-active hold so it can never shadow the newer entry
-                prior_supersedes = list(prev_pair.get("supersedes", []))
-                for old_id in prior_supersedes:
-                    superseded_pairs[old_id] = pair_id
-                superseded_pairs[prev_pair_id] = pair_id
-                supersedes_list = [*prior_supersedes, prev_pair_id]
-                del unified_pairs[prev_pair_id]
-                total_non_active_pairs -= 1
-            seen_species_pairs[sp_key] = pair_id
+                if collision_action == "merge_disjoint_sides":
+                    merge_target_pair_id = prev_pair_id
+                    superseded_pairs[pair_id] = prev_pair_id
+                else:
+                    # Remove superseded non-active hold so it can never shadow the newer entry
+                    prior_supersedes = list(prev_pair.get("supersedes", []))
+                    for old_id in prior_supersedes:
+                        superseded_pairs[old_id] = pair_id
+                    superseded_pairs[prev_pair_id] = pair_id
+                    supersedes_list = [*prior_supersedes, prev_pair_id]
+                    del unified_pairs[prev_pair_id]
+                    total_non_active_pairs -= 1
+                    seen_species_pairs[sp_key] = pair_id
+            else:
+                seen_species_pairs[sp_key] = pair_id
 
             routes_out: list[dict[str, Any]] = []
             pair_has_active = False
@@ -969,7 +1082,7 @@ def build_bundle(
                             asset_rec["override_source"] = f"confirmar_opus_audit_20261127/{override_shard.name}"
                         expected_webp_sha: str | None = None
                         webp_method = 6
-                        if wave_id in WAVE7_GUARDED_WAVES and override_shard is None:
+                        if wave_id in STAGED_WEBP_GUARDED_WAVES and override_shard is None:
                             receipt_webp_sha = receipt.get("output_webp_sha256")
                             if not isinstance(receipt_webp_sha, dict) or not receipt_webp_sha:
                                 raise RuntimeError(
@@ -1004,25 +1117,34 @@ def build_bundle(
 
                 routes_out.append(route_entry)
 
-            if pair_has_active:
-                total_active_pairs += 1
+            if merge_target_pair_id is not None:
+                target_pair = unified_pairs[merge_target_pair_id]
+                target_pair["routes"].extend(routes_out)
+                target_pair["classification"] = "multi_region_morph_split"
+                merged_waves = list(target_pair.get("merged_waves", []))
+                if wave_id not in merged_waves:
+                    merged_waves.append(wave_id)
+                target_pair["merged_waves"] = merged_waves
             else:
-                total_non_active_pairs += 1
-                wave_non_active_pairs += 1
+                if pair_has_active:
+                    total_active_pairs += 1
+                else:
+                    total_non_active_pairs += 1
+                    wave_non_active_pairs += 1
 
-            pair_record: dict[str, Any] = {
-                "pair_id": pair_id,
-                "wave": wave_id,
-                "routing_mode": routing_mode,
-                "species_a": species_a,
-                "species_b": species_b,
-                "classification": str(pair.get("classification", "single_region")),
-                "default_card_id": pair.get("default_card_id"),
-                "routes": routes_out,
-            }
-            if supersedes_list:
-                pair_record["supersedes"] = supersedes_list
-            unified_pairs[pair_id] = pair_record
+                pair_record: dict[str, Any] = {
+                    "pair_id": pair_id,
+                    "wave": wave_id,
+                    "routing_mode": routing_mode,
+                    "species_a": species_a,
+                    "species_b": species_b,
+                    "classification": str(pair.get("classification", "single_region")),
+                    "default_card_id": pair.get("default_card_id"),
+                    "routes": routes_out,
+                }
+                if supersedes_list:
+                    pair_record["supersedes"] = supersedes_list
+                unified_pairs[pair_id] = pair_record
 
         wave_summaries.append(
             {
@@ -1315,9 +1437,31 @@ def run_self_tests() -> None:
     )
     assert ov5 == 0
 
-    # 4. Cross-wave species-pair superseding & fail-closed conflict checks
+    # 4. Cross-wave species-pair superseding, disjoint-slope regional merge & fail-closed conflict checks
     held_east = {"routes": [{"status": "held_sex_confounded_small_n", "card_id": None, "side_andes": ["East"]}]}
-    active_east = {"routes": [{"status": "active", "card_id": "w5_02", "side_andes": ["East"]}]}
+    active_east = {
+        "routing_mode": "subspecies_and_side",
+        "species_a": "Mechanitis lysimnia",
+        "species_b": "Mechanitis polymnia",
+        "routes": [
+            {
+                "status": "active",
+                "card_id": "w3a_05",
+                "side_andes": ["East"],
+                "subspecies_a_aliases": ["roqueensis"],
+                "subspecies_b_aliases": ["eurydice"],
+            }
+        ],
+    }
+    active_west_disjoint = [
+        {
+            "status": "active",
+            "card_id": "w8b_03",
+            "side_andes": ["West"],
+            "subspecies_a_aliases": ["macrinus"],
+            "subspecies_b_aliases": ["chimborazona"],
+        }
+    ]
     cryptic_east = [{"status": "not_reliably_separable_in_photos", "card_id": None, "side_andes": ["East"]}]
 
     assert (
@@ -1332,13 +1476,44 @@ def run_self_tests() -> None:
         )
         == "supersede_prev"
     )
-    for conflict_label, prev_p, new_r in [
-        ("active_vs_active", active_east, [{"status": "active", "card_id": "w6_99", "side_andes": ["East"]}]),
-        ("active_vs_null", active_east, cryptic_east),
-        ("disjoint_region_hold", held_east, [{"status": "active", "card_id": "w5_99", "side_andes": ["West"]}]),
+    assert (
+        resolve_species_pair_collision(
+            ("mechanitis lysimnia", "mechanitis polymnia"),
+            "w3a_05",
+            active_east,
+            "w8b_03",
+            active_west_disjoint,
+            prev_species_order=("Mechanitis lysimnia", "Mechanitis polymnia"),
+            new_species_order=("Mechanitis lysimnia", "Mechanitis polymnia"),
+            new_routing_mode="subspecies_and_side",
+        )
+        == "merge_disjoint_sides"
+    )
+    for conflict_label, prev_p, new_r, kwargs in [
+        ("active_vs_active_same_side", active_east, [{"status": "active", "card_id": "w6_99", "side_andes": ["East"]}], {}),
+        (
+            "active_vs_active_overlapping_alias",
+            active_east,
+            [{"status": "active", "card_id": "w8b_03", "side_andes": ["West"], "subspecies_a_aliases": ["Mechanitis lysimnia roqueensis"], "subspecies_b_aliases": ["chimborazona"]}],
+            {"prev_species_order": ("Mechanitis lysimnia", "Mechanitis polymnia"), "new_species_order": ("Mechanitis lysimnia", "Mechanitis polymnia")},
+        ),
+        (
+            "active_vs_active_reversed_species",
+            active_east,
+            active_west_disjoint,
+            {"prev_species_order": ("Mechanitis lysimnia", "Mechanitis polymnia"), "new_species_order": ("Mechanitis polymnia", "Mechanitis lysimnia")},
+        ),
+        (
+            "active_vs_active_duplicate_card_id",
+            active_east,
+            [{"status": "active", "card_id": "w3a_05", "side_andes": ["West"], "subspecies_a_aliases": ["macrinus"], "subspecies_b_aliases": ["chimborazona"]}],
+            {},
+        ),
+        ("active_vs_null", active_east, cryptic_east, {}),
+        ("disjoint_region_hold", held_east, [{"status": "active", "card_id": "w5_99", "side_andes": ["West"]}], {}),
     ]:
         try:
-            resolve_species_pair_collision(("a", "b"), "prev_id", prev_p, "new_id", new_r)
+            resolve_species_pair_collision(("a", "b"), "prev_id", prev_p, "new_id", new_r, **kwargs)
         except RuntimeError:
             pass
         else:
@@ -1524,7 +1699,55 @@ def run_self_tests() -> None:
         else:
             raise AssertionError("Self-test failed: unlisted override PNG was accepted")
 
-    total_receipt_checks = 20 + w7_checks
+    # 7. Wave 8 unified hybrid receipt checks (museum CAM + iNat cohorts + reserved blinds + CAM074935 guard)
+    good_w8_receipt = {
+        "status": "PASS",
+        "locked_cams_checked": 1583,
+        "cam074935_excluded": True,
+        "cams_used": ["CAM070794"],
+        "card_cams_used": ["CAM070794"],
+        "wave7_reserved_blind_cams_checked": ["CAM071585"],
+        "wave7_2_reserved_blind_cams_checked": ["CAM070502"],
+        "wave7_3_reserved_blind_cams": ["CAM077693"],
+        "wave8a_reserved_blind_cams": ["CAM070967"],
+        "extra_defensive_excl": ["CAM070526"],
+        "reserved_blind_jpegs_in_wave8_dir": [],
+        "regional_map_sha256": sample_map_sha,
+        "leakage_hits": [],
+        "leakage_hits_count": 0,
+        "errors": [],
+        "locked_cohorts": {
+            "locked_cams": 1583,
+            "locked_cam_overlap": 0,
+            "locked_inat_obs_overlap": 0,
+            "locked_inat_photo_overlap": 0,
+            "fresh_s3_overlap": 0,
+            "w3b_blind_overlap": 0,
+            "ref_blind_sha256_overlap": 0,
+            "ref_blind_pixel_sha256_overlap": 0,
+        },
+        "output_png_sha256": {"cards/en/w8_02.png": "0" * 64},
+        "output_webp_sha256": {"cards/en/w8_02.webp": "0" * 64},
+    }
+    _, ov8 = verify_receipt_dict("wave8_unified", good_w8_receipt, ({"CAM999999"}, {"111"}, {"222"}), map_bytes=sample_map_bytes)
+    assert ov8 == 0
+    w8_checks = 1
+    for bad_w8_label, bad_w8_rec, want_msg in [
+        ("w8_cam074935_in_used", {**good_w8_receipt, "cams_used": ["CAM074935"]}, "CAM074935"),
+        ("w8_cam074935_not_excluded", {**good_w8_receipt, "cam074935_excluded": False}, "cam074935_excluded=true"),
+        ("w8_blind_overlap", {**good_w8_receipt, "card_cams_used": ["CAM070967"]}, "Reserved blind CAM overlap"),
+        ("w8_missing_w8a_blinds", {k: v for k, v in good_w8_receipt.items() if k != "wave8a_reserved_blind_cams"}, "wave8a_reserved_blind_cams"),
+        ("w8_nonempty_blind_jpegs", {**good_w8_receipt, "reserved_blind_jpegs_in_wave8_dir": ["x.jpg"]}, "reserved_blind_jpegs_in_wave8_dir"),
+    ]:
+        try:
+            verify_receipt_dict("wave8_unified", bad_w8_rec, None, map_bytes=sample_map_bytes)
+        except RuntimeError as exc:
+            assert want_msg in str(exc), (bad_w8_label, str(exc))
+        else:
+            raise AssertionError(f"Self-test failed: {bad_w8_label} was accepted")
+        w8_checks += 1
+
+    total_receipt_checks = 24 + w7_checks + w8_checks
     print(
         f"SELF-TEST PASS ({total_receipt_checks}/{total_receipt_checks} receipt & cross-wave superseding checks, "
         "25/25 subspecies alias checks, 4/4 override checks)"

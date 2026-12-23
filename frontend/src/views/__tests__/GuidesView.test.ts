@@ -54,12 +54,12 @@ async function mountGuides(initialPath = '/guias', initialLocale: 'en' | 'es' = 
   return { host, router, flush }
 }
 
-describe('GuidesView (74-card Confirmar Field Guides browser)', () => {
-  it('loads all 74 guides, shows the taxonomic tree with counts, and renders the preview pane with Identify link', async () => {
+describe('GuidesView (91-card Confirmar Field Guides browser)', () => {
+  it('loads all 91 guides, shows the taxonomic tree with counts, and renders the preview pane with Identify link', async () => {
     const { host } = await mountGuides('/guias', 'en')
-    expect(host.querySelector('[data-testid="guides-tree-count"]')?.textContent).toContain('74 guides')
-    expect(host.querySelector('[data-testid="tree-group-danainae:ithomiini"]')?.textContent).toContain('51')
-    expect(host.querySelector('[data-testid="tree-group-heliconiinae:heliconiini"]')?.textContent).toContain('9')
+    expect(host.querySelector('[data-testid="guides-tree-count"]')?.textContent).toContain('91 guides')
+    expect(host.querySelector('[data-testid="tree-group-danainae:ithomiini"]')?.textContent).toContain('59')
+    expect(host.querySelector('[data-testid="tree-group-heliconiinae:heliconiini"]')?.textContent).toContain('12')
     expect(host.querySelector('[data-testid="guide-preview-pane"]')).not.toBeNull()
     expect(host.querySelector('[data-testid="guide-plate-image"]')?.getAttribute('src')).toContain('/cards/en/')
     expect(host.querySelector('[data-testid="guides-top-identify-link"]')?.getAttribute('href')).toContain('identificar/')
