@@ -2,10 +2,12 @@
 import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
-import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { copyFile, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { availableParallelism, homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { brotliCompress, constants } from 'node:zlib'
+import { brotliCompress, brotliDecompress, constants } from 'node:zlib'
 
 // The app is served under a configurable base path (default /ithomiini/), so
 // production assets use relative URLs. The dev server proxies the API to a
@@ -18,6 +20,59 @@ const version = {
   generateBundle(this: { emitFile: (file: { type: 'asset'; fileName: string; source: string }) => void }) {
     this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build: buildId }) })
   },
+}
+
+const compress = promisify(brotliCompress)
+// With `info`, the decoder too: its bytesWritten is how much of the input it took (Node's types leave this form out).
+const decompress = promisify(brotliDecompress) as unknown as (data: Buffer, options: { info: true; maxOutputLength: number }) => Promise<{ buffer: Buffer; engine: { bytesWritten: number } }>
+let tmpSeq = 0
+/** Kept from one build to the next, in the deploy cache (scripts/deploy.sh): the brotli copies by what they are of. */
+export const brotliCacheDir = () => join(process.env.ITHOMIINI_DEPLOY_CACHE || join(homedir(), '.cache', 'ithomiini-deploy'), 'brotli')
+/** Files compressed at once: ITHOMIINI_BUILD_THREADS, else UV_THREADPOOL_SIZE (the threads that compress), else the cores up to 4. */
+export function buildThreads(env = process.env) {
+  for (const given of [env.ITHOMIINI_BUILD_THREADS, env.UV_THREADPOOL_SIZE]) if (Number.isInteger(Number(given)) && Number(given) > 0) return Number(given)
+  return Math.min(availableParallelism(), 4)
+}
+/**
+ * `data` at brotli's highest level (11), kept in `dir` by its own hash (and brotli's version), so a file that did not
+ * change is not compressed again: at this level that is most of a build's time. A kept copy counts only when it
+ * unpacks to exactly `data`, to its last byte (node ignores what follows the end of the stream, a browser may not); a cache that cannot be written costs the time, never the build.
+ */
+export async function brotliCached(data: Buffer, dir = brotliCacheDir()): Promise<{ packed: Buffer; hit: boolean }> {
+  const kept = join(dir, `${createHash('sha256').update(data).digest('hex')}.q11-${process.versions.brotli}.br`)
+  try {
+    const packed = await readFile(kept)
+    const { buffer, engine } = await decompress(packed, { info: true, maxOutputLength: Math.max(data.length, 1) })
+    if (data.equals(buffer) && engine.bytesWritten === packed.length) {
+      // Its last use, for pruneBrotliCache.
+      await utimes(kept, new Date(), new Date()).catch(() => {})
+      return { packed, hit: true }
+    }
+  } catch {
+    // Not kept yet, or damaged: made again.
+  }
+  const packed = await compress(data, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: data.length } })
+  // One per call: two files with the same bytes are packed at the same time.
+  const tmp = `${kept}.${process.pid}.${++tmpSeq}.tmp`
+  try {
+    await mkdir(dir, { recursive: true })
+    await writeFile(tmp, packed)
+    await rename(tmp, kept)
+  } catch (error) {
+    console.warn(`Brotli copy not kept (${(error as Error).message})`)
+    await rm(tmp, { force: true }).catch(() => {})
+  }
+  return { packed, hit: false }
+}
+/** Drops the copies no build used for `days`. */
+export async function pruneBrotliCache(dir = brotliCacheDir(), days = 30) {
+  const before = Date.now() - days * 24 * 3600_000
+  for (const name of await readdir(dir).catch(() => [] as string[])) {
+    if (!/^[0-9a-f]{64}\.q11-.*\.(br|tmp)$/.test(name)) continue
+    const path = join(dir, name)
+    const { mtimeMs } = await stat(path).catch(() => ({ mtimeMs: Infinity }))
+    if (mtimeMs < before) await rm(path, { force: true }).catch(() => {})
+  }
 }
 
 // Every built script, style, font and page also as <file>.br, at brotli's highest level: the server
@@ -40,17 +95,23 @@ const precompress = {
     await writeFile(worker, (await readFile(worker, 'utf8')).replace('__BUILD__', buildId)
       .replace('/*__CORE_ASSETS__*/', JSON.stringify(core).slice(1, -1))
       .replace('/*__TAB_ASSETS__*/', JSON.stringify(assets).slice(1, -1)))
-    const brotli = promisify(brotliCompress)
     const files = (await readdir(outDir, { recursive: true })).filter(f => /\.(js|css|html|svg|ttf|json|webmanifest)$/.test(f))
-    await Promise.all(
-      files.map(async name => {
+    let made = 0
+    let kept = 0
+    const next = files.values()
+    const take = async () => {
+      for (const name of next) {
         const data = await readFile(join(outDir, name))
-        if (data.length < 1024) return
-        const params = { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: data.length }
-        const packed = await brotli(data, { params })
+        if (data.length < 1024) continue
+        const { packed, hit } = await brotliCached(data)
+        if (hit) kept++
+        else made++
         if (packed.length < data.length * 0.9) await writeFile(join(outDir, `${name}.br`), packed)
-      }),
-    )
+      }
+    }
+    await Promise.all(Array.from({ length: buildThreads() }, take))
+    await pruneBrotliCache()
+    console.log(`Brotli copies: ${made} compressed, ${kept} from the cache`)
   },
 }
 
@@ -110,6 +171,8 @@ export default defineConfig(({ command, mode }) => {
     outDir: '../web',
     emptyOutDir: true,
     chunkSizeWarningLimit: 900,
+    // The gzip size of each chunk, only for the printed list: no browser gets gzip from here.
+    reportCompressedSize: false,
     rollupOptions: { input: { main: resolve(import.meta.dirname, 'index.html'), offline: resolve(import.meta.dirname, 'prueba-offline/index.html'), identify: resolve(import.meta.dirname, 'identificar/index.html') } },
   },
   server: {

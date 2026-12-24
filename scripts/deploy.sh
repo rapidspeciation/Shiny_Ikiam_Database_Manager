@@ -11,6 +11,8 @@ cd "$(dirname "$0")/.."
 #                               only a commit a PC has staged after a passing run; DEPLOY_LOCAL_TESTS=1 runs the full
 #                               tests here instead (slow on its 4 arm cores: for when the PC is off).
 # claudeclaw tests every release again each night, off the deploy path (deploy/ithomiini-nightly-tests.timer).
+# The time of each step is printed at the end. DEPLOY_THREADS=<n> (or TEST_SERVER_CONCURRENCY) keeps the tests and the
+# build to n cores; ITHOMIINI_BUILD_CACHE=1 takes the built web/ of an earlier run when nothing it is made of changed.
 stage_only=""
 case "${1:-}" in
   --stage) stage_only=1 ;;
@@ -66,6 +68,17 @@ else
   fi
   [ -n "$remote" ] || git remote get-url origin >/dev/null 2>&1 || { echo "No origin or team remote: the release must be on GitHub." >&2; exit 1; }
 fi
+# By the time since boot (10 ms steps): the clock can be set back during a deploy (WSL does it), and a step would take less than nothing.
+ms() {
+  local up=""
+  read -r up _ 2>/dev/null </proc/uptime || true
+  if [[ "$up" =~ ^([0-9]+)\.([0-9][0-9])$ ]]; then echo $(( 10#${BASH_REMATCH[1]}${BASH_REMATCH[2]} * 10 )); else echo $(( $(date +%s%N) / 1000000 )); fi
+}
+started=$(ms)
+# The time of each step, printed at the end: took <name> <ms>.
+times=""
+took() { times="$times$(printf '  %-22s %7d ms' "$1" "$2")"$'\n'; }
+show_times() { printf 'Deploy times (the test jobs run side by side):\n%s  %-22s %7d ms\n' "$times" total $(( $(ms) - started )); }
 commit="$(git rev-parse HEAD)"
 tree="$(git rev-parse 'HEAD^{tree}')"
 # Kept from one deploy to the next on this machine, outside the releases: node's compiled code of each
@@ -75,17 +88,91 @@ mkdir -p "$cache"
 export NODE_COMPILE_CACHE="$cache/node-compile"
 # The test jobs keep theirs there too: the type check's incremental file, the server tests' durations, the slow tests' last green run.
 export ITHOMIINI_DEPLOY_CACHE="$cache"
+# How many cores the tests and the build may use (unset: all). This shell is kept to that many of the cores it has, and
+# so is everything it starts: what counts the cores then finds that many.
+threads="${DEPLOY_THREADS:-${TEST_SERVER_CONCURRENCY:-}}"
+[[ "$threads" =~ ^([1-9][0-9]*)?$ ]] || { echo "DEPLOY_THREADS is a number of cores, not $threads" >&2; exit 2; }
+vitest_args=()
+if [ -n "$threads" ]; then
+  export TEST_SERVER_CONCURRENCY="$threads" ITHOMIINI_BUILD_THREADS="$threads" UV_THREADPOOL_SIZE="$threads"
+  vitest_args=(-- "--maxWorkers=$threads")
+  cores="$(awk '/^Cpus_allowed_list:/ {n = split($2, part, ","); for (i = 1; i <= n; i++) {m = split(part[i], r, "-"); for (c = r[1]; c <= r[m]; c++) print c}}' "/proc/$$/status" 2>/dev/null | tail -n "$threads" | paste -sd, - || true)"
+  if [ -n "$cores" ] && command -v taskset >/dev/null; then taskset -pc "$cores" $$ >/dev/null || true; fi
+fi
+
+# The build kept from an earlier run (ITHOMIINI_BUILD_CACHE=1): by everything web/ is made of. The page's sources and
+# public files, what it imports from outside frontend/ (tests/build-cache.test.mjs checks that it is only these), the
+# installed packages and node, and the settings: each .env file by its name (they are not all in git, and vite reads only
+# some), what vite makes of them for a build, and the shell's. Fails when that cannot be told: then nothing is reused.
+web_key() {
+  local sources packages files pub vite shell
+  sources="$(git ls-tree HEAD frontend tools/identifier server/vendor)" || return 1
+  packages="$(installed)" || return 1
+  files="$(sha256sum frontend/.env frontend/.env.* 2>/dev/null || true)"
+  # Vite recursively copies every file in frontend/public/ (including git-ignored assets) into web/.
+  pub="$(if [ -d frontend/public ]; then web_sum frontend/public; fi)" || return 1
+  # Only VITE_*: with no prefix loadEnv gives the whole shell environment, never the same twice.
+  vite="$(cd frontend && node -e "import('vite').then(v => console.log(JSON.stringify(v.loadEnv('production', process.cwd(), 'VITE_'))))")" && [ -n "$vite" ] || return 1
+  shell="$(env | grep -E '^(VITE_|NODE_ENV=)' | LC_ALL=C sort || true)"
+  printf '%s\n--\n' "$sources" "$packages" "$files" "$pub" "$vite" "$shell" | sha256sum | cut -d' ' -f1
+}
+web_sum() { (cd "$1" && find -L . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1); }
+# The build job: the instructions' history (always of this commit) and web/. One that may be kept leaves its key and its
+# sum in $logs/web-built, for keep_web.
+build() {
+  nice -n 10 node scripts/instructions-history.mjs || return 1
+  local key="" kept sum
+  if [ "${ITHOMIINI_BUILD_CACHE:-}" = 1 ]; then
+    key="$(web_key)" || { key=""; echo "ITHOMIINI_BUILD_CACHE: what the frontend is made of cannot be told; built, and not kept"; }
+  fi
+  if [ -n "$key" ]; then
+    kept="$cache/web/$key"
+    # Its version.json too: the page is the same, so an open one is not asked to reload. The copy is what is checked:
+    # another run may take the kept one away or replace it meanwhile. Then, or when it is damaged, web/ is built.
+    if [ -s "$kept/sum" ] && [ -d "$kept/web" ]; then
+      sum="$(cat "$kept/sum" || true)"
+      rm -rf -- web
+      if [ -n "$sum" ] && cp -a "$kept/web" web && [ "$(web_sum web)" = "$sum" ]; then
+        touch -c "$kept" || true
+        echo "Frontend not built again: built in an earlier run from the same files"
+        return 0
+      fi
+      rm -rf -- web
+    fi
+  fi
+  (cd frontend && nice -n 10 npx vite build) || return 1
+  [ -z "$key" ] || printf '%s %s\n' "$key" "$(web_sum web)" >"$logs/web-built"
+}
+# keep_web <key> <sum>: web/ for later runs, once every test passed and the checkout is still the one tested. Not when
+# what it is made of changed since the build began, nor web/ itself; not from a checkout with files git does not know.
+# Copied under a name of its own, then put in place in one step. The newest 3 are kept (110 MB each); of the copies
+# being made (tmp.*), only those a day old go: their run was killed.
+keep_web() {
+  local tmp
+  [ -n "$2" ] && [ -z "$(git status --porcelain -- frontend tools/identifier server/vendor)" ] && [ "$(web_key)" = "$1" ] || return 1
+  mkdir -p "$cache/web" && tmp="$(mktemp -d "$cache/web/tmp.XXXXXX")" || return 1
+  if ! { cp -a web "$tmp/web" && [ "$(web_sum "$tmp/web")" = "$2" ] && echo "$2" >"$tmp/sum" && rm -rf -- "${cache:?}/web/$1" && mv -T "$tmp" "$cache/web/$1"; }; then
+    rm -rf -- "$tmp"
+    return 1
+  fi
+  find "$cache/web" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended -regex '.*/[0-9a-f]{64}' -printf '%T@ %p\n' | sort -rn | tail -n +4 | cut -d' ' -f2- | while read -r old; do rm -rf -- "$old"; done || true
+  find "$cache/web" -mindepth 1 -maxdepth 1 -type d -name 'tmp.*' -mmin +1440 -exec rm -rf -- {} + || true
+}
+
+# The frontend's packages are installed again only when the lockfile, what is installed or node changed.
+installed() { cat frontend/package-lock.json frontend/node_modules/.package-lock.json 2>/dev/null | sha256sum | cut -d' ' -f1; node --version; }
 
 # The full tests and the build of this checkout; every job's result goes to the test record.
 run_tests() {
-# The frontend's packages are installed again only when the lockfile, what is installed or node changed.
-installed() { cat frontend/package-lock.json frontend/node_modules/.package-lock.json 2>/dev/null | sha256sum | cut -d' ' -f1; node --version; }
+local s
+s=$(ms)
 if [ "$(installed)" = "$(cat frontend/node_modules/.deploy-installed 2>/dev/null)" ]; then
   echo "Frontend packages as installed: npm ci not needed."
 else
   npm --prefix frontend ci
   installed > frontend/node_modules/.deploy-installed
 fi
+took packages $(( $(ms) - s ))
 # The one full test run of a change (the app-dev skill runs only the quick checks while developing):
 # syntax and types (incremental: the cache above), server tests (scripts/test-server.mjs: a process per core) and
 # frontend tests side by side, at low priority (on the server the app keeps answering meanwhile); the
@@ -97,27 +184,41 @@ fi
 # scripts/test-slow.mjs): only when one of its inputs differs, byte for byte, from its last green run on this machine;
 # the record says whether it ran ("pass") or was not needed ("unchanged"), with its inputs' hash.
 logs="$(mktemp -d)"
+# job <name> <command...>: its output in $logs/<name>, its time in $logs/<name>.ms.
+job() {
+  local name="$1" s rc=0
+  shift
+  s=$(ms)
+  "$@" >"$logs/$name" 2>&1 || rc=$?
+  echo $(( $(ms) - s )) >"$logs/$name.ms"
+  return "$rc"
+}
+s=$(ms)
 # --- the test jobs (one block) ---
-nice -n 5 node scripts/check.mjs >"$logs/check" 2>&1 & check=$!
-nice -n 10 node scripts/test-server.mjs >"$logs/server" 2>&1 & server=$!
-NO_COLOR=1 nice -n 10 npm --prefix frontend test >"$logs/frontend" 2>&1 & frontend=$!
-nice -n 10 bash -c 'node scripts/instructions-history.mjs && cd frontend && npx vite build' >"$logs/build" 2>&1 & build=$!
-nice -n 10 node scripts/test-slow.mjs --if-changed --result "$logs/slow.json" >"$logs/slow" 2>&1 & slow=$!
+job check nice -n 5 node scripts/check.mjs & check=$!
+job server nice -n 10 node scripts/test-server.mjs & server=$!
+job frontend env NO_COLOR=1 nice -n 10 npm --prefix frontend test "${vitest_args[@]}" & frontend=$!
+job build build & build=$!
+job slow nice -n 10 node scripts/test-slow.mjs --if-changed --result "$logs/slow.json" & slow=$!
 # --- end of the test jobs ---
 failed=0
 jobs_result=""
 for job in check:$check server:$server frontend:$frontend build:$build slow:$slow; do
   if ! wait "${job#*:}"; then failed=1; echo "== ${job%%:*} failed:" >&2; tail -n 80 "$logs/${job%%:*}" >&2; fi
   [ "${job%%:*}" = slow ] || jobs_result="$jobs_result${jobs_result:+,}${job%%:*}=pass"
+  took "  ${job%%:*}" "$(cat "$logs/${job%%:*}.ms" 2>/dev/null || echo 0)"
 done
+took "tests and build" $(( $(ms) - s ))
 # The slow suite's result for the record: {"slow":"pass"|"unchanged","inputs":...}.
 slow_result="$(cat "$logs/slow.json" 2>/dev/null || true)"
 [ "$failed" = 1 ] || [ -n "$slow_result" ] || { failed=1; echo "== slow: no result from scripts/test-slow.mjs" >&2; }
-grep -h -E '^ℹ (pass|fail) |Tests +[0-9]|^Type checked|^Instructions history|built in|^Slow tests' "$logs"/* || true
+grep -h -E '^ℹ (pass|fail) |Tests +[0-9]|^Type checked|^Instructions history|built in|^Slow tests|^Brotli copies|^Frontend not built|^ITHOMIINI_BUILD_CACHE' "$logs"/* || true
+web_built="$(cat "$logs/web-built" 2>/dev/null || true)"
 rm -rf "$logs"
-[ "$failed" = 0 ] || { echo "Checks failed: nothing was deployed. Fix, commit, push and run scripts/deploy.sh again." >&2; exit 1; }
+[ "$failed" = 0 ] || { show_times; echo "Checks failed: nothing was deployed. Fix, commit, push and run scripts/deploy.sh again." >&2; exit 1; }
 # The run tested exactly HEAD: nothing may have changed meanwhile.
 [ "$(git rev-parse HEAD)" = "$commit" ] && [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "The checkout changed during the tests: nothing was deployed." >&2; exit 1; }
+[ -z "$web_built" ] || keep_web "${web_built% *}" "${web_built#* }" || echo "The built frontend was not kept for later runs."
 }
 
 # assemble <release dir> <dir holding the build>: the commit's files and the build of the run.
@@ -129,7 +230,6 @@ assemble() {
   cp -al "$2/web" "$1/" 2>/dev/null || cp -a "$2/web" "$1/"
   cp -a "$2/server/instructions-history.json" "$1/server/"
 }
-ms() { echo $(( $(date +%s%N) / 1000000 )); }
 # A release's name: the UTC time, a second later when a release of that second exists here (claudeclaw); the upload
 # from a PC refuses a name that exists there (never rsync into a release, the live one least of all).
 new_release() {
@@ -180,11 +280,14 @@ if [ -n "$local_install" ]; then
     echo "With the PC off: DEPLOY_LOCAL_TESTS=1 scripts/deploy.sh runs the full tests here (minutes, on the app's cores)." >&2
     exit 1
   fi
+  s=$(ms)
   if ! bash "$dir/scripts/install-release.sh" "$release" "$commit"; then
     bash -c "$remove_failed" _ "$app" "$release"
     exit 1
   fi
+  took install $(( $(ms) - s ))
   after_install
+  show_times
   exit 0
 fi
 
@@ -194,15 +297,19 @@ stage="$(mktemp -d "$cache/release.XXXXXX")"
 ssh_opts="-o ControlMaster=auto -o ControlPath=$cache/ssh-%C -o ControlPersist=60"
 # shellcheck disable=SC2086
 trap 'rm -rf -- "$stage"; ssh $ssh_opts -O exit "$host" 2>/dev/null || true' EXIT
+s=$(ms)
 assemble "$stage" .
 node scripts/deploy-record.mjs write "$stage" --commit "$commit" --tree "$tree" --jobs "$jobs_result" --slow "$slow_result" --source pc
+took "assemble and record" $(( $(ms) - s ))
 if [ -n "$stage_only" ]; then dest="$app/staged/$commit"; fresh=""; else dest="$app/releases/$release"; fresh="test ! -e '$dest' && "; fi
 # Only what changed since the live release travels: the rest is hard-linked from it (rsync --link-dest).
 s=$(ms)
 rsync -rlpD --checksum --delete --link-dest="$app/current/" -e "ssh $ssh_opts" \
   --rsync-path="mkdir -p '$(dirname "$dest")' && ${fresh}rsync" "$stage/" "$host:$dest/"
 echo "Uploaded to $host:$dest in $(( $(ms) - s )) ms."
+took upload $(( $(ms) - s ))
 if [ -n "$stage_only" ]; then
+  show_times
   echo "Staged $commit: scripts/deploy.sh on claudeclaw (its checkout at this commit) installs it."
   exit 0
 fi
@@ -223,4 +330,6 @@ if ! ssh $ssh_opts "$host" "env$forward bash $dest/scripts/install-release.sh $r
   exit 1
 fi
 echo "Installed on $host in $(( $(ms) - s )) ms."
+took install $(( $(ms) - s ))
 after_install
+show_times

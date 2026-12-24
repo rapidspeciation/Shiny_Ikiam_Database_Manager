@@ -190,7 +190,10 @@ async function main(argv) {
     ...extra,
     ...paths,
   ];
-  const child = spawn(process.execPath, args, { cwd: ROOT, stdio: 'inherit' });
+  // node's compiled code of each file, kept by its content from one run to the next (as scripts/deploy.sh sets it): every
+  // test process loads the server's modules, about half of its start. NODE_DISABLE_COMPILE_CACHE=1 turns it off.
+  const env = { ...process.env, NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE || join(cache, 'node-compile') };
+  const child = spawn(process.execPath, args, { cwd: ROOT, env, stdio: 'inherit' });
   for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => child.kill(s));
   const code = await new Promise(done => child.on('close', (c, signal) => done(c ?? (signal ? 1 : 0))));
   // This run's times, for the next one (kept for files that did not run this time).

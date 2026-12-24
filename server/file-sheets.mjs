@@ -10,11 +10,19 @@
 // goes last until the sheet is sorted again), so the rows read here are those LocalSheets would give. A write loads the
 // rows it touches (liveRow), changes them with LocalSheets' own code and writes them back before it returns
 // (commitRows), with no await in between, as LocalSheets does.
+//
+// Read only (`readOnly`, LOCAL_SHEETS=readonly): any number of instances share the one rows file, opened read only and
+// never copied or written (442 MB each otherwise). What an instance writes lives in its own memory, in TEMP tables of
+// its connection, until it closes: a sheet's first write lists its rows there (row, place, and which row of the file
+// holds the cells), and from then on only changed rows carry cells of their own. The same SQL runs on both, so both
+// modes answer alike. Nothing is written beside the snapshot either: a rows file there is used when it is fresh and
+// left as it is when not, and the one made instead goes in a folder shared by the instances (rowsFolder).
 
 import { spawn } from 'node:child_process';
-import { constants, copyFileSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, accessSync } from 'node:fs';
+import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, accessSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { basename, dirname, join } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { deserialize, serialize } from 'node:v8';
@@ -27,46 +35,96 @@ const READ_ROWS = 500;
 
 const hasFormula = cells => cells.some(cell => cell?.userEnteredValue?.formulaValue !== undefined);
 
+/** The statements of a rows table: `rows` has each row's place, `cells` its cells too; `rows` is the one written. */
+function rowStatements(db, { rows, cells = rows, write = true }) {
+  const q = sql => db.prepare(sql);
+  return {
+    get: q(`SELECT cells FROM ${cells} WHERE sheet = ? AND row = ?`),
+    maxSeq: q(`SELECT MAX(seq) AS n FROM ${rows} WHERE sheet = ?`),
+    piece: q(`SELECT row, seq, cells FROM ${cells} WHERE sheet = ? AND seq > ? ORDER BY seq LIMIT ?`),
+    all: q(`SELECT row, cells FROM ${cells} WHERE sheet = ? ORDER BY seq`),
+    maxRow: q(`SELECT MAX(row) AS n FROM ${rows} WHERE sheet = ?`),
+    maxColumns: q(`SELECT MAX(columns) AS n FROM ${cells} WHERE sheet = ?`),
+    formulaRows: q(`SELECT row, cells FROM ${cells} WHERE sheet = ? AND formulas = 1`),
+    ...(write && {
+      put: q(`UPDATE ${rows} SET cells = ?, columns = ?, formulas = ? WHERE sheet = ? AND row = ?`),
+      add: q(`INSERT INTO ${rows} (sheet, row, seq, cells, columns, formulas) VALUES (?, ?, ?, ?, 0, 0)`),
+      // Rows in row order again (as LocalSheets sorts its array), in two steps so no place is taken twice.
+      sortOut: q(`UPDATE ${rows} SET seq = -row WHERE sheet = ? AND seq != row`),
+      sortBack: q(`UPDATE ${rows} SET seq = -seq WHERE sheet = ? AND seq < 0`),
+      remove: q(`DELETE FROM ${rows} WHERE sheet = ? AND row = ?`),
+      shiftOut: q(`UPDATE ${rows} SET row = -(row + ?) WHERE sheet = ? AND row >= ?`),
+      shiftBack: q(`UPDATE ${rows} SET row = -row WHERE sheet = ? AND row < 0`),
+      setCells: q(`UPDATE ${rows} SET cells = ? WHERE sheet = ? AND row = ?`),
+    }),
+  };
+}
+
+/** The writes of a read-only FileSheets, in its connection's memory. A row whose `cells` are NULL has those of the file's row `src`. */
+const OVERLAY = `
+  CREATE TEMP TABLE own_rows (
+    sheet TEXT NOT NULL, row INTEGER NOT NULL, seq INTEGER NOT NULL, cells BLOB, columns INTEGER, formulas INTEGER, src INTEGER
+  );
+  CREATE UNIQUE INDEX temp.own_rows_at ON own_rows (sheet, row);
+  CREATE UNIQUE INDEX temp.own_rows_order ON own_rows (sheet, seq);
+  CREATE TEMP VIEW own_cells AS
+    SELECT o.sheet, o.row, o.seq, COALESCE(o.cells, b.cells) AS cells, COALESCE(o.columns, b.columns) AS columns,
+      COALESCE(o.formulas, b.formulas) AS formulas
+    FROM temp.own_rows o LEFT JOIN main.rows b ON b.rowid = o.src;
+`;
+
 export class FileSheets extends LocalSheets {
-  /** `path`: a rows file of buildRowsFile, changed in place (open a copy of it). */
-  constructor(path, options = {}) {
+  /**
+   * `path`: a rows file of buildRowsFile, changed in place (open a copy of it); with `readOnly`, the shared file
+   * itself, never changed: this instance's writes stay in its memory.
+   */
+  constructor(path, { readOnly = false, ...options } = {}) {
     super({}, options);
     // Nothing of LocalSheets may reach rows in memory: they are in the file.
     this.rows = undefined;
     this.path = path;
-    this.db = new DatabaseSync(path);
-    // A working copy, thrown away at the next start: no need to survive a crash.
-    this.db.exec('PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF; PRAGMA cache_size = -8000');
-    const q = sql => this.db.prepare(sql);
-    this.q = {
-      get: q('SELECT cells FROM rows WHERE sheet = ? AND row = ?'),
-      put: q('UPDATE rows SET cells = ?, columns = ?, formulas = ? WHERE sheet = ? AND row = ?'),
-      add: q('INSERT INTO rows (sheet, row, seq, cells, columns, formulas) VALUES (?, ?, ?, ?, 0, 0)'),
-      maxSeq: q('SELECT MAX(seq) AS n FROM rows WHERE sheet = ?'),
-      // Rows in row order again (as LocalSheets sorts its array), in two steps so no place is taken twice.
-      sortOut: q('UPDATE rows SET seq = -row WHERE sheet = ? AND seq != row'),
-      sortBack: q('UPDATE rows SET seq = -seq WHERE sheet = ? AND seq < 0'),
-      piece: q('SELECT row, seq, cells FROM rows WHERE sheet = ? AND seq > ? ORDER BY seq LIMIT ?'),
-      all: q('SELECT row, cells FROM rows WHERE sheet = ? ORDER BY seq'),
-      maxRow: q('SELECT MAX(row) AS n FROM rows WHERE sheet = ?'),
-      maxColumns: q('SELECT MAX(columns) AS n FROM rows WHERE sheet = ?'),
-      remove: q('DELETE FROM rows WHERE sheet = ? AND row = ?'),
-      shiftOut: q('UPDATE rows SET row = -(row + ?) WHERE sheet = ? AND row >= ?'),
-      shiftBack: q('UPDATE rows SET row = -row WHERE sheet = ? AND row < 0'),
-      formulaRows: q('SELECT row, cells FROM rows WHERE sheet = ? AND formulas = 1'),
-      setCells: q('UPDATE rows SET cells = ? WHERE sheet = ? AND row = ?'),
-      addSheet: q('INSERT OR IGNORE INTO sheets (name, ord) VALUES (?, (SELECT COALESCE(MAX(ord), -1) + 1 FROM sheets))'),
-    };
-    this.names = this.db.prepare('SELECT name FROM sheets ORDER BY ord').all().map(r => r.name);
+    this.readOnly = readOnly;
+    this.db = new DatabaseSync(path, { readOnly });
+    try {
+      if (readOnly) {
+        this.db.exec(`PRAGMA temp_store = MEMORY; PRAGMA cache_size = -8000; ${OVERLAY}`);
+        this.shared = rowStatements(this.db, { rows: 'main.rows', write: false });
+        this.q = rowStatements(this.db, { rows: 'temp.own_rows', cells: 'temp.own_cells' });
+        this.takeSheet = this.db.prepare('INSERT INTO temp.own_rows (sheet, row, seq, src) SELECT sheet, row, seq, rowid FROM main.rows WHERE sheet = ?');
+      } else {
+        // A working copy, thrown away at the next start: no need to survive a crash.
+        this.db.exec('PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF; PRAGMA cache_size = -8000');
+        this.q = rowStatements(this.db, { rows: 'rows' });
+        this.addSheet = this.db.prepare('INSERT OR IGNORE INTO sheets (name, ord) VALUES (?, (SELECT COALESCE(MAX(ord), -1) + 1 FROM sheets))');
+      }
+      this.names = this.db.prepare('SELECT name FROM main.sheets ORDER BY ord').all().map(r => r.name);
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
+    // Read only: the sheets this instance has written to, whose rows are listed in own_rows.
+    this.owned = new Set();
     // The rows a write is changing, by rowKey: { sheet, target }.
     this.work = new Map();
+  }
+  /** The statements that read `sheet`: read only, the shared file's until this instance writes to the sheet. */
+  read(sheet) {
+    return this.readOnly && !this.owned.has(sheet) ? this.shared : this.q;
+  }
+  /** The statements that change `sheet`. Read only, its rows are listed in memory first; never inside a transaction (a rollback would undo it). */
+  write(sheet) {
+    if (this.readOnly && !this.owned.has(sheet)) {
+      this.takeSheet.run(sheet);
+      this.owned.add(sheet);
+    }
+    return this.q;
   }
   close() {
     this.work.clear();
     if (this.db.isOpen) this.db.close();
   }
   load(sheet, number) {
-    const found = this.q.get.get(sheet, number);
+    const found = this.read(sheet).get.get(sheet, number);
     return found ? { row: number, cells: deserialize(found.cells) } : undefined;
   }
   sheetNames() {
@@ -90,11 +148,12 @@ export class FileSheets extends LocalSheets {
   addRow(sheet, target, sorted) {
     if (!this.names.includes(sheet)) {
       this.names.push(sheet);
-      this.q.addSheet.run(sheet);
+      this.addSheet?.run(sheet);
     }
-    const last = this.q.maxSeq.get(sheet)?.n ?? 0;
+    const q = this.write(sheet);
+    const last = q.maxSeq.get(sheet)?.n ?? 0;
     // A sheet in row order keeps seq = row, so its rows need no new places when it is sorted again.
-    this.q.add.run(sheet, target.row, target.row > last ? target.row : last + 1, serialize([]));
+    q.add.run(sheet, target.row, target.row > last ? target.row : last + 1, serialize([]));
     if (sorted) this.sortRows(sheet);
     this.work.set(rowKey(sheet, target.row), { sheet, target });
     return target;
@@ -105,6 +164,7 @@ export class FileSheets extends LocalSheets {
   }
   commitRows() {
     if (!this.work.size) return;
+    for (const { sheet } of this.work.values()) this.write(sheet);
     this.db.exec('BEGIN');
     try {
       for (const { sheet, target } of this.work.values())
@@ -119,11 +179,11 @@ export class FileSheets extends LocalSheets {
   }
   maxRow(sheet) {
     this.commitRows();
-    return this.q.maxRow.get(sheet)?.n ?? 0;
+    return this.read(sheet).maxRow.get(sheet)?.n ?? 0;
   }
   maxColumns(sheet) {
     this.commitRows();
-    return this.q.maxColumns.get(sheet)?.n ?? 0;
+    return this.read(sheet).maxColumns.get(sheet)?.n ?? 0;
   }
   async readSheet(sheet) {
     await this.gate(true);
@@ -138,7 +198,7 @@ export class FileSheets extends LocalSheets {
       for (let first = true; ; first = false) {
         if (!first) await new Promise(resolve => setImmediate(resolve));
         if (this.writeCount !== count) break;
-        const piece = this.q.piece.all(sheet, last, READ_ROWS);
+        const piece = this.read(sheet).piece.all(sheet, last, READ_ROWS);
         for (const found of piece) {
           const r = { row: found.row, cells: deserialize(found.cells) };
           digest.update(JSON.stringify(r));
@@ -149,7 +209,7 @@ export class FileSheets extends LocalSheets {
       }
       if (this.writeCount === count) return withDigest(rows, digest.digest('base64'));
     }
-    const rows = this.q.all.all(sheet).map(found => ({ row: found.row, cells: deserialize(found.cells) }));
+    const rows = this.read(sheet).all.all(sheet).map(found => ({ row: found.row, cells: deserialize(found.cells) }));
     const digest = createHash('sha256');
     for (const r of rows) digest.update(JSON.stringify(r));
     return withDigest(rows, digest.digest('base64'));
@@ -159,6 +219,7 @@ export class FileSheets extends LocalSheets {
     const sheet = this.sheetById(sheetId);
     const at = startIndex + 1;
     this.commitRows();
+    this.write(sheet);
     this.db.exec('BEGIN');
     try {
       if (delta < 0) this.q.remove.run(sheet, at);
@@ -218,6 +279,11 @@ const codeHash = createHash('sha256').update(Buffer.concat(CODE)).digest('hex').
  * branches started side by side do not make each other's file again.
  */
 export const rowsFileName = seedFile => `${seedFile}.${codeHash}.rows.sqlite`;
+/** Where read-only starts keep the rows files they make: LOCAL_ROWS_DIR, else `rows` in the lab's folder. */
+export const rowsFolder = () => process.env.LOCAL_ROWS_DIR || join(process.env.ITHOMIINI_LAB_DIR || join(homedir(), '.cache', 'ithomiini-lab'), 'rows');
+/** The rows file of `seedFile` in a folder other than its own. */
+export const rowsFileIn = (dir, seedFile) =>
+  join(dir, `${basename(seedFile)}-${createHash('sha256').update(resolve(seedFile)).digest('hex').slice(0, 8)}.${codeHash}.rows.sqlite`);
 /** What the rows file was made from: the seed's size and time, the file's layout and the code. */
 function seedStamp(seedFile) {
   const { size, mtimeMs } = statSync(seedFile);
@@ -270,13 +336,15 @@ export function buildRowsFile(seedFile, out) {
   }
 }
 
+/** True when the open rows file `db` was made from `seedFile` as it is now. */
+const madeFrom = (db, seedFile) => db.prepare("SELECT value FROM meta WHERE key = 'seed'").get()?.value === seedStamp(seedFile);
 /** True when `file` is a rows file made from `seedFile` as it is now. */
 export function rowsFileFresh(file, seedFile) {
   if (!existsSync(file)) return false;
   try {
     const db = new DatabaseSync(file, { readOnly: true });
     try {
-      return db.prepare("SELECT value FROM meta WHERE key = 'seed'").get()?.value === seedStamp(seedFile);
+      return madeFrom(db, seedFile);
     } finally {
       db.close();
     }
@@ -285,8 +353,9 @@ export function rowsFileFresh(file, seedFile) {
   }
 }
 
-const writable = dir => {
+const writable = (dir, { make = false } = {}) => {
   try {
+    if (make) mkdirSync(dir, { recursive: true, mode: 0o700 });
     accessSync(dir, constants.W_OK);
     return true;
   } catch {
@@ -338,13 +407,20 @@ export async function withBuildLock(file, fn, { waitMs = LOCK_WAIT_MS } = {}) {
 
 /**
  * The rows file of `seedFile`, made (in a child process, so the snapshot's parse never sits in the app's
- * memory) when missing or out of date: beside the snapshot, else in `workDir`.
+ * memory) when missing or out of date: beside the snapshot, else (a folder this user cannot write) in `workDir`. With
+ * `rowsDir` (read only) never beside it, where a file may be somebody's: in `rowsDir`, or in `workDir` if that cannot be written.
  */
-async function rowsFileOf(seedFile, workDir, log) {
+async function rowsFileOf(seedFile, workDir, log, rowsDir = null) {
   const beside = rowsFileName(seedFile);
-  const name = `${basename(seedFile)}-${createHash('sha256').update(seedFile).digest('hex').slice(0, 8)}.${codeHash}.rows.sqlite`;
-  const file = writable(dirname(seedFile)) ? beside : join(workDir, name);
-  if (rowsFileFresh(file, seedFile)) return file;
+  if (rowsFileFresh(beside, seedFile)) return beside;
+  let file = rowsDir ? rowsFileIn(rowsDir, seedFile) : beside;
+  if (rowsDir && rowsFileFresh(file, seedFile)) return file;
+  if (rowsDir || !writable(dirname(seedFile))) {
+    const dir = rowsDir && writable(rowsDir, { make: true }) ? rowsDir : workDir;
+    if (!dir) throw new Error(`no folder to make the rows file of ${seedFile} in`);
+    file = rowsFileIn(dir, seedFile);
+    if (rowsFileFresh(file, seedFile)) return file;
+  }
   return withBuildLock(file, async () => {
     // Made by another start while this one waited.
     if (rowsFileFresh(file, seedFile)) return file;
@@ -376,18 +452,28 @@ async function makeRowsFile(seedFile, file, log) {
 }
 
 /**
- * A FileSheets on a fresh copy of the rows of `seedFile`, beside `databasePath`. Null when the rows cannot be
- * kept in a file (no database file, or it failed): the caller keeps them in memory.
+ * A FileSheets on a fresh copy of the rows of `seedFile`, beside `databasePath`; with `readOnly`, on the shared rows
+ * file itself, with no copy (this instance's writes stay in its memory), made in `rowsDir` when there is no fresh one
+ * beside the snapshot. Null when the rows cannot be kept in a file
+ * (no database file to put the copy beside, or it failed): the caller keeps them in memory.
  */
-export async function openFileSheets({ seedFile, databasePath, health, log = console.log } = {}) {
-  if (!databasePath || databasePath === ':memory:') return null;
+export async function openFileSheets({ seedFile, databasePath, health, readOnly = false, rowsDir = rowsFolder(), log = console.log } = {}) {
+  const workDir = databasePath && databasePath !== ':memory:' ? dirname(databasePath) : null;
+  if (!workDir && !readOnly) return null;
   try {
-    const workDir = dirname(databasePath);
-    const source = await rowsFileOf(seedFile, workDir, log);
+    const source = await rowsFileOf(seedFile, workDir, log, readOnly ? rowsDir : null);
+    if (readOnly) {
+      const sheets = new FileSheets(source, { health, readOnly });
+      if (madeFrom(sheets.db, seedFile)) return sheets;
+      sheets.close();
+      throw new Error(`${source} changed while it was opened`);
+    }
     const copy = join(workDir, 'workbook-rows.sqlite');
     for (const leftover of [copy, `${copy}-journal`]) rmSync(leftover, { force: true });
     // Copy-on-write where the disk can (btrfs, xfs): a start costs no copy of the rows.
     copyFileSync(source, copy, constants.COPYFILE_FICLONE);
+    // The copy is this start's to write, even when the shared file is kept read-only (chmod 444).
+    chmodSync(copy, 0o600);
     // Another checkout's start may have made the file again meanwhile, from its own code.
     if (!rowsFileFresh(copy, seedFile)) throw new Error(`${source} changed while it was copied`);
     return new FileSheets(copy, { health });
@@ -399,14 +485,17 @@ export async function openFileSheets({ seedFile, databasePath, health, log = con
 
 // node server/file-sheets.mjs build <snapshot.json> <out.rows.sqlite>
 // node server/file-sheets.mjs ensure <snapshot.json>   the rows file beside the snapshot (rowsFileName), made only when out of date
+// node server/file-sheets.mjs ensure <snapshot.json> <folder>   for read-only starts: when that one is not fresh it is left as it is, and one is made in <folder>
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [command, seedFile, given] = process.argv.slice(2);
-  const out = command === 'ensure' ? rowsFileName(seedFile) : given;
+  const beside = command === 'ensure' && seedFile ? rowsFileName(seedFile) : null;
+  const out = command !== 'ensure' ? given : beside && given && !rowsFileFresh(beside, seedFile) ? rowsFileIn(given, seedFile) : beside;
   if (!['build', 'ensure'].includes(command) || !seedFile || !out) {
-    console.error('Usage: node server/file-sheets.mjs build <snapshot.json> <out.rows.sqlite> | ensure <snapshot.json>');
+    console.error('Usage: node server/file-sheets.mjs build <snapshot.json> <out.rows.sqlite> | ensure <snapshot.json> [<folder>]');
     process.exit(2);
   }
   if (command === 'ensure' && rowsFileFresh(out, seedFile)) process.exit(0);
+  if (command === 'ensure' && given) mkdirSync(given, { recursive: true, mode: 0o700 });
   const build = () => {
     const started = Date.now();
     const done = buildRowsFile(seedFile, out);

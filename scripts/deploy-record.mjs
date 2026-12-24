@@ -31,32 +31,32 @@ function sha256File(path) {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
 }
 
-/** The manifest lines of `rel` under `root` (a file, a link or a folder, recursively). */
+/** The manifest lines of `rel` under `root` (a file, a link or a folder, recursively), as { rel, line }. */
 function walk(root, rel, lines) {
   const path = join(root, rel);
   const st = lstatSync(path);
-  if (st.isSymbolicLink()) lines.push(`l ${readlinkSync(path)} - ${rel}`);
+  if (st.isSymbolicLink()) lines.push({ rel, line: `l ${readlinkSync(path)} - ${rel}` });
   else if (st.isDirectory())
     for (const name of readdirSync(path).sort()) walk(root, rel ? `${rel}/${name}` : name, lines);
-  else if (st.isFile()) lines.push(`f ${sha256File(path)} ${st.mode & 0o111 ? 'x' : '-'} ${rel}`);
+  else if (st.isFile()) lines.push({ rel, line: `f ${sha256File(path)} ${st.mode & 0o111 ? 'x' : '-'} ${rel}` });
   else throw new Error(`Not a file, folder or link: ${rel}`);
 }
 
-const digest = lines => createHash('sha256').update(lines.sort().join('\n') + '\n').digest('hex');
+const digest = lines => createHash('sha256').update(lines.map(l => l.line).sort().join('\n') + '\n').digest('hex');
 
 /** { artifact, release, files } of a release folder. A built path that is missing is an error. */
 export function hashRelease(dir) {
   const all = [];
   for (const name of readdirSync(dir).sort()) if (!ADDED_AT_INSTALL.has(name)) walk(dir, name, all);
-  const built = [];
   for (const rel of BUILT) {
     try {
       lstatSync(join(dir, rel));
     } catch {
       throw new Error(`The built ${rel} is missing from ${dir}`);
     }
-    walk(dir, rel, built);
   }
+  // The built part is among them: each file is read once.
+  const built = all.filter(({ rel }) => BUILT.some(path => rel === path || rel.startsWith(`${path}/`)));
   return { artifact: digest(built), release: digest(all), files: all.length };
 }
 
