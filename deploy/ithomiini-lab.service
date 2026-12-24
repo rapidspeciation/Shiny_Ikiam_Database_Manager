@@ -1,0 +1,34 @@
+[Unit]
+# The staged Lab copy of the app (server/lab-channel.mjs, scripts/deploy-lab.sh): its own release, data and port. Stable
+# (ithomiini.service) neither needs it nor is touched by it.
+Description=Ithomiini database, Lab copy (staged, own data)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/ubuntu/ithomiini-lab/current
+EnvironmentFile=/home/ubuntu/.config/ithomiini/lab.env
+# A home of its own: no login of the server's account (gog, Claude) is reachable by it, and its mails are files there
+# (tools/lab/fake-gog.sh).
+Environment=HOME=/home/ubuntu/ithomiini-lab/shared/home
+# --expose-gc: the start's garbage (some 1 GB) is given back as soon as the copy is ready (server/index.mjs).
+ExecStart=/home/ubuntu/.local/share/tiputini-runtime/node-v24.18.0-linux-arm64/bin/node --expose-gc server/index.mjs
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+UMask=0077
+# Stable first: Lab takes what is left of the processor, and stops before the server runs out of memory.
+Nice=10
+CPUWeight=20
+MemoryMax=4G
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/home/ubuntu/ithomiini-lab/shared
+# Not even read: the live database, its photos and the server's logins.
+InaccessiblePaths=-/home/ubuntu/ithomiini/shared -/home/ubuntu/.config/ithomiini -/home/ubuntu/.config/gogcli -/home/ubuntu/.local/share/gogcli -/home/ubuntu/.claude -/home/ubuntu/.t3 -/home/ubuntu/.ssh
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=default.target

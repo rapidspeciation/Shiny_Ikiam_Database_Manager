@@ -59,4 +59,7 @@ export default {
   'El censo cambió mientras lo revisabas: revísalo otra vez': 'The census changed while you were reviewing it: review it again',
   'Las desapariciones ya están en Google Sheets: corrígelas en Muertes o deshazlas en Historial':
     'The disappearances are already in Google Sheets: correct them in Deaths or undo them in History',
+  // A tab of the other version, Stable or Lab (server/index.mjs CHANNEL_CHANGED; App.vue's banner too).
+  'Esta página es de la otra versión de la app (Stable o Lab). Recárgala antes de guardar.':
+    'This page belongs to the other version of the app (Stable or Lab). Reload it before saving.',
 } as Record<string, string>

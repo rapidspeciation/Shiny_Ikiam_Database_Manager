@@ -5,7 +5,7 @@ import { REVIEW_PROMPT } from './rename-photos.mjs';
 import { meetingDocsConfig } from './meeting-doc.mjs';
 import http from 'node:http';
 import { execFile } from 'node:child_process';
-import { readFileSync, statSync, createReadStream, existsSync, chmodSync } from 'node:fs';
+import { readFileSync, statSync, createReadStream, existsSync, chmodSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve, extname, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
@@ -124,6 +124,22 @@ import { createSiteUpdates } from './site-updates.mjs';
 import { reportFile, reportsDir } from './rack-tools.mjs';
 import { scansRoute } from './scans.mjs';
 import {
+  LAB_COOKIE,
+  VERIFY_HEADER,
+  clearLabCookie,
+  extractCookie,
+  formatLabCookie,
+  isLabAllowed,
+  labAccepts,
+  labConfigFromEnv,
+  labRequestSession,
+  labSnapshotAt,
+  labTtl,
+  signLabCookie,
+  signLabVerify,
+  verifyLabCookie,
+} from './lab-channel.mjs';
+import {
   setup,
   login,
   labOpenLogin,
@@ -167,7 +183,7 @@ function send(res, status, text, headers = {}, ready = null) {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
     'x-content-type-options': 'nosniff',
-    vary: 'accept-encoding',
+    vary: res.hasHeader('x-ithomiini-channel') ? 'Accept-Encoding, X-Ithomiini-Channel' : 'accept-encoding',
     ...(encoding ? { 'content-encoding': encoding } : {}),
     ...headers,
   });
@@ -283,6 +299,11 @@ const mime = {
   '.wasm': 'application/wasm',
 };
 
+/** What makes or changes a sign-in, and the Lab cookie: Stable's alone. */
+const LAB_STABLE_ONLY = /^\/api\/(auth\/(setup|login|reset(\/.*)?)|invitations\/.*|lab\/channel)$/;
+const channelChanged = (status = 409) => fail('CHANNEL_CHANGED', 'Esta página es de la otra versión de la app (Stable o Lab). Recárgala antes de guardar.', status);
+/** What a page of the other version may still read: who is signed in and which version answers (it starts from these). */
+const EITHER_CHANNEL = /^\/api\/(auth\/session|bootstrap|lab\/.*)$/;
 const LOOPBACK = /^(127\.\d{1,3}\.\d{1,3}\.\d{1,3}|localhost|::1|\[::1\])$/i;
 /**
  * The lab's open login (ITHOMIINI_LAB_OPEN_LOGIN=1: any password logs in, POST /api/auth/login): only in a lab
@@ -317,7 +338,13 @@ export function configFromEnv(env = process.env) {
     }),
     labUrl: env.ITHOMIINI_LAB_URL || undefined,
     host: env.APP_HOST || '127.0.0.1',
-    port: Number(env.APP_PORT || 8794),
+    // The Stable ↔ Lab switch (server/lab-channel.mjs): off unless its secret and its allowlist are set.
+    lab: labConfigFromEnv(env),
+    // This is the staged Lab copy (deploy/ithomiini-lab.service): only the allowlist's people, signed in by Stable.
+    labChannelMode: env.LAB_CHANNEL_MODE === '1',
+    labSnapshotAt: labSnapshotAt(env),
+    // 0: a free port, written to APP_PORT_FILE when that is set (several copies at once).
+    port: env.APP_PORT !== undefined && env.APP_PORT !== '' ? Number(env.APP_PORT) : 8794,
     basePath: normalizeBase(env.APP_BASE_PATH || '/ithomiini'),
     databasePath: env.DATABASE_PATH || join(here, '../.local/app.sqlite'),
     // The sheets' copy the assistant's `query` reads (server/replica.mjs); beside the database by default.
@@ -431,7 +458,9 @@ export function configFromEnv(env = process.env) {
     stagedSaving: env.STAGED_SAVING !== '0',
     seedFile: env.SEED_FILE,
     // LOCAL_MODE with SEED_FILE: the snapshot's rows in a SQLite file beside DATABASE_PATH ("file"), or in memory ("memory").
+    // "readonly" (or READ_ONLY_SNAPSHOT=1): the file as it is, shared by several copies (server/file-sheets.mjs readOnly).
     localSheets: env.LOCAL_SHEETS || 'file',
+    readOnlySnapshot: env.READ_ONLY_SNAPSHOT === '1',
     secureCookies: env.SECURE_COOKIES !== '0',
     // The Google Sheets workbook (WORKBOOK_ID, the team's workbook by default).
     spreadsheetId: workbook.id,
@@ -881,13 +910,29 @@ export async function createApp(config = {}, options = {}) {
   });
   if (config.labOpenLogin)
     console.warn(`LAB OPEN LOGIN on (ITHOMIINI_LAB_OPEN_LOGIN=1): any password logs in on ${config.host}:${config.port}; a blank or unknown username is the lab's admin`);
+  // The staged Lab copy never opens the team's workbook, never listens beyond this machine and never takes "any password".
+  if (config.labChannelMode) {
+    const why = [];
+    if (!config.localMode) why.push('it needs LOCAL_MODE=1 (its own copy of the data)');
+    if (config.labOpenLogin) why.push('ITHOMIINI_LAB_OPEN_LOGIN must be 0');
+    if (!LOOPBACK.test(String(config.host ?? ''))) why.push(`APP_HOST ${config.host} is not a loopback address`);
+    if (!config.lab.secret) why.push('LAB_SWITCH_SECRET is missing, shorter than 32 characters or still the example');
+    if (!config.lab.users.length && !config.lab.userIds.length) why.push('LAB_ALLOWED_USERS and LAB_ALLOWED_USER_IDS are empty');
+    if (!config.lab.stableUrl) why.push('LAB_STABLE_URL is missing (Stable, asked about every request)');
+    if (why.length) throw Object.assign(new Error(`LAB_CHANNEL_MODE refused: ${why.join('; ')}`), { code: 'LAB_CHANNEL_REFUSED' });
+  }
   let seed = options.seed;
   let sheets = options.sheets;
   if (!seed && !sheets && !options.store && config.localMode && config.seedFile) {
     // The lab: the snapshot's rows in a SQLite file of their own (server/file-sheets.mjs) rather than some 700 MB
     // of memory; LOCAL_SHEETS=memory keeps them in memory, as before.
     if (config.localSheets !== 'memory')
-      sheets = await openFileSheets({ seedFile: config.seedFile, databasePath: config.databasePath, health: config.health });
+      sheets = await openFileSheets({
+        seedFile: config.seedFile,
+        databasePath: config.databasePath,
+        health: config.health,
+        readOnly: config.localSheets === 'readonly' || config.readOnlySnapshot === true,
+      });
     if (!sheets) {
       seed = JSON.parse(readFileSync(config.seedFile, 'utf8'));
       seed = seed.sheets || seed;
@@ -1046,6 +1091,13 @@ export async function createApp(config = {}, options = {}) {
   // T3's pages with the script that tells the Asistente tab which chat they show (server/t3bridge.mjs).
   const t3Bridge = config.t3?.url && config.t3?.local ? createT3Bridge({ t3: config.t3, appOrigin: config.publicUrl }) : null;
   let t3Proxy = null;
+  const channel = config.labChannelMode ? 'lab' : 'stable';
+  const labCookie = { path: '/', secure: config.secureCookies };
+  /** A fresh sign-in's cookies: its own, and the end of a Lab cookie left by another sign-in (it is not of this one). */
+  const signInCookies = (req, token) => {
+    const own = cookie(token, { path: config.basePath, secure: config.secureCookies });
+    return { 'set-cookie': extractCookie(req.headers.cookie, LAB_COOKIE) ? [own, clearLabCookie(labCookie)] : own };
+  };
   const server = http.createServer(async (req, res) => {
     // Production: Caddy sends T3's page loads here (deploy/Caddyfile.fragment).
     if (t3Bridge?.owns(req)) return t3Bridge.handle(req, res);
@@ -1086,6 +1138,23 @@ export async function createApp(config = {}, options = {}) {
           // tools/lab/dev-app.sh lets the next copy start then.
           ...(config.localMode ? { settled: startSettled } : {}),
         });
+      // The Lab copy: everything but /health is for the allowlist's people only, whatever address the request came by. It
+      // knows them by what Stable signed (its own database has no sessions).
+      let labPerson = null;
+      const sessionOf = () => (config.labChannelMode ? labPerson : getSession(store, req.headers.cookie));
+      if (config.labChannelMode) {
+        // Stable's question, never answered here (nor asked again of itself if LAB_STABLE_URL named this copy).
+        if (path === '/api/lab/verify') throw fail('LAB_STABLE_ONLY', 'Only in Stable', 403);
+        const person = (labPerson = await labRequestSession(store, req.headers, config.lab));
+        if (!person) throw fail('AUTH_REQUIRED', 'Sign in required', 401);
+        // A session made here would be unknown to Stable and sign the person out of both (Caddy sends these to Stable).
+        if (method !== 'GET' && method !== 'HEAD' && LAB_STABLE_ONLY.test(path)) throw fail('LAB_STABLE_ONLY', 'Only in Stable', 403);
+        // Stable's question before a switch (lab-channel.mjs labAccepts): this copy takes the person.
+        if (method === 'GET' && path === '/api/lab/ready') return json(res, 200, { ok: true, channel, user: { id: person.user.id, username: person.user.username } });
+        // The phone's photos for the AI stay on the phone until it is back in Stable (507: lib/contribOutbox.ts keeps them):
+        // taken here they would be lost with the next snapshot, and this copy's list would lack the ones sent since.
+        if (/^\/api\/identify\/contributions(?!\/consent$)(\/|$)/.test(path)) throw fail('LAB_KEEP_ON_DEVICE', 'Photos are sent from Stable, not from Lab', 507);
+      }
       // The Wings Gallery's files of the photo readings, for its update_data.yml: public (the collection's
       // predictions, on the gallery already), gzip when accepted, an ETag and Last-Modified.
       if ((method === 'GET' || method === 'HEAD') && path.startsWith('/api/public/gallery/')) return sendGalleryFile(req, res, publicGallery, path.slice('/api/public/gallery/'.length));
@@ -1111,13 +1180,35 @@ export async function createApp(config = {}, options = {}) {
           path: path.slice('/prueba-offline'.length),
           webRoot: config.webRoot ?? webRoot,
           identifierDir: config.identifierDir ?? null,
-          user: path.startsWith('/prueba-offline/models/') ? getSession(store, req.headers.cookie)?.user ?? null : null,
+          user: path.startsWith('/prueba-offline/models/') ? sessionOf()?.user ?? null : null,
         });
-      if (!path.startsWith('/api/')) return serveStatic(req, res, path, config.basePath, config.t3?.url, config.webRoot);
+      if (!path.startsWith('/api/')) return serveStatic(req, res, path, config.basePath, config.t3?.url, config.webRoot, config.lab.enabled || config.labChannelMode);
       // wacli's webhook and the lab's simulator, signed with the relay's secret instead of a session.
       if (path.startsWith('/api/wa/')) return whatsappRoute(req, res, whatsapp, path, url, method);
       if (method !== 'GET' && method !== 'HEAD') checkOrigin(req);
-      const session = getSession(store, req.headers.cookie);
+      const session = sessionOf();
+      // Which version answered: public/sw.js keeps each one's copies apart by it.
+      res.setHeader('x-ithomiini-channel', channel);
+      // Caddy's question before it passes a request with a Lab cookie to the Lab copy (forward_auth): 200 only for a live
+      // session here, of a person on the allowlist, with a cookie signed for that session and that person.
+      if (method === 'GET' && path === '/api/lab/verify') {
+        if (!session) throw fail('AUTH_REQUIRED', 'Sign in required', 401);
+        const claims = isLabAllowed(session.user, config.lab) ? verifyLabCookie(req.headers.cookie, { secret: config.lab.secret, sessionIdHash: session.idHash }) : null;
+        if (claims?.uid !== session.user.id) throw fail('LAB_FORBIDDEN', 'Not in Lab', 403);
+        return json(res, 200, { ok: true, channel: 'lab', user: session.user.username }, { 'x-ithomiini-lab-user': session.user.username, [VERIFY_HEADER]: signLabVerify(claims, config.lab) });
+      }
+      // The way out when Lab does not answer (the page Caddy shows then has no CSRF token): only takes the cookie away,
+      // and only from a page of this same address.
+      if (method === 'POST' && path === '/api/lab/reset') {
+        const site = req.headers['sec-fetch-site'];
+        if (!req.headers.origin || (site && site !== 'same-origin')) throw fail('ORIGIN_FORBIDDEN', 'Same-origin requests only', 403);
+        if (!session) throw fail('AUTH_REQUIRED', 'Sign in required', 401);
+        return json(res, 200, { ok: true, channel: 'stable' }, { 'set-cookie': clearLabCookie(labCookie) });
+      }
+      // A tab left open in the other version (lib/api.ts says which one it is of): told to reload, never answered from
+      // this one's data. Above all no 404, which would make it drop a save waiting there (stores/pending.ts).
+      const pageOf = req.headers['x-ithomiini-channel'];
+      if (session && pageOf && pageOf !== channel && (method === 'GET' || method === 'HEAD') && !EITHER_CHANNEL.test(path)) throw channelChanged();
       if (method === 'GET' && path === '/api/auth/session')
         return json(res, 200, {
           user: session?.user || null,
@@ -1152,7 +1243,7 @@ export async function createApp(config = {}, options = {}) {
           res,
           201,
           { user: auth.user, csrf: auth.csrf },
-          { 'set-cookie': cookie(auth.token, { path: config.basePath, secure: config.secureCookies }) },
+          signInCookies(req, auth.token),
         );
       }
       if (method === 'POST' && path === '/api/auth/login') {
@@ -1166,7 +1257,7 @@ export async function createApp(config = {}, options = {}) {
             res,
             200,
             { user: auth.user, csrf: auth.csrf },
-            { 'set-cookie': cookie(auth.token, { path: config.basePath, secure: config.secureCookies }) },
+            signInCookies(req, auth.token),
           );
         } catch (e) {
           loginLimiter.failed(req, account);
@@ -1204,7 +1295,7 @@ export async function createApp(config = {}, options = {}) {
           res,
           200,
           { user: auth.user, csrf: auth.csrf },
-          { 'set-cookie': cookie(auth.token, { path: config.basePath, secure: config.secureCookies }) },
+          signInCookies(req, auth.token),
         );
       }
       // The home page is open to visitors: natural-history summaries only (the team's
@@ -1245,7 +1336,7 @@ export async function createApp(config = {}, options = {}) {
           res,
           201,
           { user: auth.user, csrf: auth.csrf },
-          { 'set-cookie': cookie(auth.token, { path: config.basePath, secure: config.secureCookies }) },
+          signInCookies(req, auth.token),
         );
       }
       // Public reads without a sign-in (server/public-reads.mjs; archived design note at 8c5b0b34:.work/public-gates-20261113/GATES.md): reference photos
@@ -1310,7 +1401,15 @@ export async function createApp(config = {}, options = {}) {
         throw fail('NOT_FOUND', 'Not found', 404);
       }
       if (!session) throw fail('AUTH_REQUIRED', 'Sign in required', 401);
-      if (method !== 'GET' && method !== 'HEAD') checkCsrf(session, req.headers['x-csrf-token']);
+      if (method !== 'GET' && method !== 'HEAD') {
+        // `<token>~<channel>`: which version the page is of (stores/session.ts), when its person has two. A tab left open
+        // in Lab must not write to the team's workbook after a switch in another one, nor Stable's changes end in Lab.
+        const [token, page] = String(req.headers['x-csrf-token'] ?? '').split('~');
+        checkCsrf(session, token);
+        // 403 for the phone's photos for the AI: lib/contribOutbox.ts keeps them on a 403 and gives them up on a 409.
+        if (page && page !== channel && path !== '/api/lab/channel' && path !== '/api/auth/logout')
+          throw channelChanged(/^\/api\/identify\/contributions(\/|$)/.test(path) ? 403 : 409);
+      }
       const user = session.user,
         query = Object.fromEntries(url.searchParams.entries());
       if (method === 'POST' && path === '/api/auth/logout') {
@@ -1319,8 +1418,24 @@ export async function createApp(config = {}, options = {}) {
           res,
           200,
           { ok: true },
-          { 'set-cookie': cookie('', { path: config.basePath, secure: config.secureCookies }) },
+          // Signing out leaves Lab too.
+          { 'set-cookie': [cookie('', { path: config.basePath, secure: config.secureCookies }), clearLabCookie(labCookie)] },
         );
+      }
+      // The switch in the header (components/LabSwitcher.vue). Caddy always sends it to Stable, so leaving Lab works while Lab is down.
+      if (method === 'POST' && path === '/api/lab/channel') {
+        const allowed = isLabAllowed(user, config.lab);
+        // Out of Lab: whoever has the cookie, also after leaving the allowlist.
+        if (!allowed && !(body.channel === 'stable' && extractCookie(req.headers.cookie, LAB_COOKIE))) throw fail('LAB_FORBIDDEN', 'Lab is not available for this account', 403);
+        if (body.channel === 'stable') return json(res, 200, { ok: true, channel: 'stable' }, { 'set-cookie': clearLabCookie(labCookie) });
+        if (body.channel !== 'lab') throw fail('INVALID_CHANNEL', 'Unknown channel');
+        const { secret, backendUrl } = config.lab;
+        const ttlSeconds = labTtl(session);
+        const token = signLabCookie({ user, sessionIdHash: session.idHash, secret, ttlSeconds });
+        // The cookie only once Lab has taken this very sign-in.
+        if (backendUrl && !(await labAccepts(backendUrl, { user, sessionToken: session.token, labToken: token })))
+          return json(res, 503, { error: { code: 'LAB_UNAVAILABLE', message: 'Lab does not answer; try again in a minute' } });
+        return json(res, 200, { ok: true, channel: 'lab' }, { 'set-cookie': formatLabCookie(token, { ...labCookie, maxAge: ttlSeconds }) });
       }
       if (method === 'GET' && path === '/api/bootstrap')
         return json(res, 200, {
@@ -1338,6 +1453,10 @@ export async function createApp(config = {}, options = {}) {
             localMode: store.localMode,
             basePath: config.basePath,
             stagedSaving: config.stagedSaving !== false,
+            channel,
+            // The page shows the switch by this alone (never by a name it knows).
+            labSwitchAllowed: isLabAllowed(user, config.lab),
+            labSnapshotAt: config.labSnapshotAt || null,
           },
         });
       if (path.startsWith('/api/research/')) {
@@ -1436,9 +1555,10 @@ export async function createApp(config = {}, options = {}) {
         // Whole sheets are cached compressed until the local copy changes.
         const module = String(query.module || '');
         const revision = tableRevision(store, module);
-        const etag = `"${Buffer.from(`${module}:${revision}`).toString('base64url')}"`;
+        // Lab's copy tagged apart: the browser must never take one channel's sheet for the other's.
+        const etag = `"${Buffer.from(`${config.labChannelMode ? 'lab:' : ''}${module}:${revision}`).toString('base64url')}"`;
         if (req.headers['if-none-match'] === etag) {
-          res.writeHead(304, { etag, 'cache-control': 'no-cache' });
+          res.writeHead(304, { etag, 'cache-control': 'no-cache', vary: 'Accept-Encoding, X-Ithomiini-Channel' });
           return res.end();
         }
         let cached = tableCache.get(module);
@@ -2205,7 +2325,7 @@ export async function createApp(config = {}, options = {}) {
     } catch (e) {
       const status = Number(e.status) || 500;
       // A full contributions store (507) and the visitors' spent Drive budget (503) are said in one line: every retry would print a stack.
-      if (e.code === 'STORE_FULL' || e.code === 'CONSENT_OUTDATED' || e.code === 'BUSY') console.warn(`[${requestId}] ${e.message}`);
+      if (e.code === 'STORE_FULL' || e.code === 'CONSENT_OUTDATED' || e.code === 'BUSY' || e.code === 'LAB_KEEP_ON_DEVICE') console.warn(`[${requestId}] ${e.message}`);
       else if (status >= 500) console.error(`[${requestId}]`, e.stack || e.message);
       return json(res, status, {
         error: {
@@ -2427,8 +2547,11 @@ function indexHtml(file, home) {
   return entry;
 }
 
-/** The built page from `root` (web/; config.webRoot for tests). */
-function serveStatic(req, res, path, base, frameSrc = '', root = webRoot) {
+/**
+ * The built page from `root` (web/; config.webRoot for tests). `channels`: Stable and Lab share this address, so the
+ * files whose name stays the same from one build to the other are never kept by a cache.
+ */
+function serveStatic(req, res, path, base, frameSrc = '', root = webRoot, channels = false) {
   if (req.method !== 'GET' && req.method !== 'HEAD') throw fail('METHOD_NOT_ALLOWED', 'Method not allowed', 405);
   const clean = decodePart(path).replace(/^\/+/, ''),
     target = resolve(root, clean || 'index.html');
@@ -2465,11 +2588,11 @@ function serveStatic(req, res, path, base, frameSrc = '', root = webRoot) {
     res.writeHead(200, {
       'content-type': mime['.html'],
       'content-length': body.length,
-      vary: 'accept-encoding',
+      vary: channels ? 'Cookie, Accept-Encoding' : 'accept-encoding',
       ...(br ? { 'content-encoding': 'br' } : {}),
       'x-content-type-options': 'nosniff',
       'content-security-policy': csp,
-      'cache-control': 'no-cache',
+      'cache-control': channels ? 'no-store' : 'no-cache',
     });
     if (req.method === 'HEAD') return res.end();
     return res.end(body);
@@ -2478,16 +2601,19 @@ function serveStatic(req, res, path, base, frameSrc = '', root = webRoot) {
   // build makes it: frontend/vite.config.ts), a fifth smaller than what the proxy compresses on the fly.
   const compressed = existsSync(`${file}.br`);
   const br = compressed && accepts(req, 'br');
+  const perChannel = channels && /^(sw\.js|version\.json)$/.test(clean);
   res.writeHead(200, {
     'content-type': mime[extname(file)] || 'application/octet-stream',
-    ...(compressed ? { vary: 'accept-encoding' } : {}),
+    ...(perChannel ? { vary: 'Cookie, Accept-Encoding' } : compressed ? { vary: 'accept-encoding' } : {}),
     ...(br ? { 'content-encoding': 'br', 'content-length': statSync(`${file}.br`).size } : {}),
     'x-content-type-options': 'nosniff',
     // 'wasm-unsafe-eval': WebAssembly only (not JS eval), for the sex estimate of Monitoreo → Dudas (onnxruntime-web).
     'content-security-policy': csp,
     // Built scripts and styles, and the app's icons, carry a content hash in their name: a new build or
     // icon gets new names. The manifest is checked each time: installed apps compare it to update their icon.
-    'cache-control': /(index\.html|\.webmanifest)$/.test(file)
+    'cache-control': perChannel
+      ? 'no-store'
+      : /(index\.html|\.webmanifest)$/.test(file)
       ? 'no-cache'
       : found && /^(assets|icons)\//.test(clean)
         ? 'public, max-age=31536000, immutable'
@@ -2927,6 +3053,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   process.once('SIGTERM', () => stop('SIGTERM'));
   process.once('SIGINT', () => stop('SIGINT'));
   const address = await app.listen();
+  // The port it got (APP_PORT=0), for whoever started it: written whole or not at all.
+  if (process.env.APP_PORT_FILE) {
+    const tmp = `${process.env.APP_PORT_FILE}.${process.pid}.tmp`;
+    writeFileSync(tmp, `${address.port}\n`);
+    renameSync(tmp, process.env.APP_PORT_FILE);
+  }
   console.log(
     `Ithomiini app listening on ${address.address}:${address.port}${app.store.config.basePath || '/ithomiini'}`,
   );

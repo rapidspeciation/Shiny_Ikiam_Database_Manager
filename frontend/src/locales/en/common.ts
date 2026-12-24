@@ -68,4 +68,16 @@ export default {
   'Elige primero la especie': 'Choose the species first',
   'Elige primero un recorrido': 'Choose a walk first',
   'Avisos del libro ({n})': 'Workbook warnings ({n})',
+  // The Stable ↔ Lab switch (components/LabSwitcher.vue).
+  'Versión de la app': 'App version',
+  'Cambiar a Stable': 'Switch to Stable',
+  'Cambiar a Lab': 'Switch to Lab',
+  'Lab: versión de prueba con una copia de los datos del {at}. Lo que cambies aquí no llega a Google Sheets ni a Stable.':
+    'Lab: test version with a copy of the data from {at}. What you change here never reaches Google Sheets or Stable.',
+  'Lab: versión de prueba con una copia de los datos. Lo que cambies aquí no llega a Google Sheets ni a Stable.':
+    'Lab: test version with a copy of the data. What you change here never reaches Google Sheets or Stable.',
+  'Hay cambios sin guardar en {from}. Se conservarán en este dispositivo para cuando vuelvas a {from}. ¿Cambiar a {to}?':
+    'There are unsaved changes in {from}. They will be kept on this device for when you return to {from}. Switch to {to}?',
+  'Se está guardando un cambio. Espera a que termine para cambiar de versión.': 'A change is being saved. Wait for it to finish before switching versions.',
+  'Lab no responde ahora. Sigues en Stable; prueba de nuevo en un minuto.': 'Lab is not answering now. You are still in Stable; try again in a minute.',
 } as Record<string, string>

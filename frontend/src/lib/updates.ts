@@ -9,6 +9,13 @@ declare const __BUILD_ID__: string
  * asks to reload. Unsaved changes and the Colecta list stay on this device.
  */
 export const updateAvailable = ref(false)
+/** The address now answers as the other version, Stable or Lab (switched in another tab): the banner says that instead. */
+export const channelChanged = ref(false)
+/** The server refused this page as the other version's: the banner opens once (closed, it stays closed). */
+export function channelMoved() {
+  if (channelChanged.value) return
+  channelChanged.value = updateAvailable.value = true
+}
 
 export async function checkForUpdate() {
   if (__BUILD_ID__ === 'dev' || updateAvailable.value) return

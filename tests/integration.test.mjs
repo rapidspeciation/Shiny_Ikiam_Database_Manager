@@ -197,7 +197,8 @@ test('a large JSON answer is sent with brotli or gzip, as the browser accepts', 
 
   const br = await get(path, { 'accept-encoding': 'gzip, deflate, br' });
   assert.equal(br.headers['content-encoding'], 'br');
-  assert.equal(br.headers.vary, 'accept-encoding');
+  assert.equal(br.headers.vary, 'Accept-Encoding, X-Ithomiini-Channel');
+  assert.equal(br.headers['x-ithomiini-channel'], 'stable');
   assert.equal(brotliDecompressSync(br.body).toString(), text);
   assert.ok(br.body.length < text.length / 4, `${br.body.length} of ${text.length}`);
 

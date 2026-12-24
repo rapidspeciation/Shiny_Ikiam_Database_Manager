@@ -11,7 +11,7 @@ import EntryModeToggle from '../components/EntryModeToggle.vue'
 import TubesCards from '../components/tubes/TubesCards.vue'
 import { useEntryMode } from '../composables/useEntryMode'
 import { useSheet } from '../composables/useSheet'
-import { useTubesState } from '../composables/useTubesState'
+import { tubesKey, useTubesState } from '../composables/useTubesState'
 import { api } from '../lib/api'
 import { isBlank } from '../lib/cells'
 import { dayLabel, formatSerial, serialFromIso, todayIso } from '../lib/dates'
@@ -59,7 +59,7 @@ interface Sequence {
 const camSuggestions = ref<Suggestion[]>([])
 const tubeSuggestions = ref<Suggestion[]>([])
 
-const picked = persistentRef<string[]>('tubes:picked', [])
+const picked = persistentRef<string[]>(tubesKey('picked'), [])
 // Shared with the cards (useTubesState): the loaded rows are the cards; the last dates used are kept
 // on this device (not reset to today in a new tab), with the weekday shown.
 const {

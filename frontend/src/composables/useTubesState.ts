@@ -1,6 +1,10 @@
 import { ref, type Ref } from 'vue'
 import { persistentRef } from '../lib/persist'
 import { WHOLE, type OwnChoices, type Typed } from '../lib/tubes'
+import { channelKey } from '../lib/fieldDraft'
+
+/** Where Tubos keeps `name` on this device: apart in Lab, so what is chosen there is never registered in Stable, nor back. */
+export const tubesKey = (name: string) => channelKey(`tubes:${name}`)
 
 /**
  * What Tubos is registering, shared by its cards and its table (useEntryMode),
@@ -46,21 +50,21 @@ export interface TubesState {
 /** A fresh state from the browser's storage (tests; the app uses the one shared state below). */
 export function createTubesState(): TubesState {
   return {
-    picked: persistentRef<string[]>('tubes:loaded', []),
-    tissue: persistentRef('tubes:tissue', WHOLE),
-    none: persistentRef('tubes:none', false),
-    parts: persistentRef<string[]>('tubes:parts', []),
-    medium: persistentRef('tubes:medium', 'Flash frozen'),
-    presDate: persistentRef('tubes:date', '', { lasting: true }),
-    clipDate: persistentRef('tubes:clip-date', '', { lasting: true }),
-    initials: persistentRef('tubes:initials', '', { lasting: true }),
-    camStart: persistentRef('tubes:cam', ''),
-    tubeStart: persistentRef('tubes:tube', ''),
-    rackChosen: persistentRef('tubes:rack-chosen', false),
-    closeRest: persistentRef('tubes:na', true),
-    own: persistentRef<OwnChoices>('tubes:own', {}),
-    typed: persistentRef<Record<string, Typed>>('tubes:typed', {}),
-    accepted: persistentRef<string[]>('tubes:accepted', []),
+    picked: persistentRef<string[]>(tubesKey('loaded'), []),
+    tissue: persistentRef(tubesKey('tissue'), WHOLE),
+    none: persistentRef(tubesKey('none'), false),
+    parts: persistentRef<string[]>(tubesKey('parts'), []),
+    medium: persistentRef(tubesKey('medium'), 'Flash frozen'),
+    presDate: persistentRef(tubesKey('date'), '', { lasting: true }),
+    clipDate: persistentRef(tubesKey('clip-date'), '', { lasting: true }),
+    initials: persistentRef(tubesKey('initials'), '', { lasting: true }),
+    camStart: persistentRef(tubesKey('cam'), ''),
+    tubeStart: persistentRef(tubesKey('tube'), ''),
+    rackChosen: persistentRef(tubesKey('rack-chosen'), false),
+    closeRest: persistentRef(tubesKey('na'), true),
+    own: persistentRef<OwnChoices>(tubesKey('own'), {}),
+    typed: persistentRef<Record<string, Typed>>(tubesKey('typed'), {}),
+    accepted: persistentRef<string[]>(tubesKey('accepted'), []),
     selected: ref<string[]>([]),
   }
 }

@@ -199,8 +199,10 @@ export const usePending = defineStore('pending', {
     },
   },
   actions: {
+    /** Lab's drafts apart from Stable's: both are at this address, and one must never save the other's. */
     storageKey() {
-      return `ithomiini:pending:${useSession().user?.username || 'anon'}`
+      const session = useSession()
+      return `ithomiini:pending:${session.isLab ? 'lab:' : ''}${session.user?.username || 'anon'}`
     },
     holdAutoSave(hold: boolean) {
       this.autoHolds = Math.max(0, this.autoHolds + (hold ? 1 : -1))

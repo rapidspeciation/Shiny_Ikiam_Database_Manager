@@ -5,6 +5,7 @@ import { ExternalLink, FlaskConical, LogIn, LogOut, Users, ChevronDown, MonitorS
 import { IDENTIFY_FOR_EVERYONE, tabs } from '../tabs'
 import { appRoot } from '../lib/appRoot'
 import DatabaseBadge from './DatabaseBadge.vue'
+import LabSwitcher from './LabSwitcher.vue'
 import { useSession } from '../stores/session'
 import { usePending } from '../stores/pending'
 import { useLive } from '../stores/live'
@@ -210,7 +211,8 @@ async function logout() {
 </script>
 
 <template>
-  <header class="app-header border-b border-brand-hover bg-brand text-white">
+  <!-- In Lab a violet line under the bar (amber means unsaved work in this app). -->
+  <header class="app-header bg-brand text-white" :class="session.isLab ? 'border-b-2 !border-violet-400' : 'border-b border-brand-hover'" :data-channel="session.channel">
     <!-- One row from 1024 px; narrower, the tabs get a full-width row of their own under the title and the buttons. -->
     <div class="flex flex-wrap items-center gap-x-2 px-3 lg:flex-nowrap lg:px-4">
       <RouterLink to="/inicio" class="flex shrink-0 items-center gap-2 py-1 font-semibold" :aria-label="$t('Inicio')">
@@ -325,7 +327,9 @@ async function logout() {
         </div>
       </div>
       <div class="ml-auto flex shrink-0 items-center gap-2">
-        <DatabaseBadge />
+        <LabSwitcher />
+        <!-- With the switch there, a phone has no room for the Sheet link too: it is in the user's menu. -->
+        <DatabaseBadge :class="{ 'max-sm:hidden': session.canSwitchLab }" />
         <!-- Light or dark: a sun/moon toggle showing the theme in effect (the animation is Caligo's ThemeToggle). -->
         <button
           type="button"

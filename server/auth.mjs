@@ -123,7 +123,7 @@ export function getSession(store, cookieHeader) {
       'SELECT s.*,u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id_hash=? AND s.expires_at>? AND u.active=1',
     )
     .get(digest(raw), new Date().toISOString());
-  return row ? { user: publicUser(row), token: raw, idHash: row.id_hash, csrfHash: row.csrf_hash } : null;
+  return row ? { user: publicUser(row), token: raw, idHash: row.id_hash, csrfHash: row.csrf_hash, expiresAt: row.expires_at } : null;
 }
 export function checkCsrf(session, header) {
   if (!session || typeof header !== 'string' || !safeEqual(digest(header), session.csrfHash))

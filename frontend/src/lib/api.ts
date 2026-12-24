@@ -1,5 +1,6 @@
 import type { ApiErrorBody } from './types'
 import { learnMsg, t } from './i18n'
+import { channelMoved } from './updates'
 
 export class ApiError extends Error {
   code: string
@@ -22,8 +23,11 @@ export function learnItems(items: unknown) {
 }
 
 let csrf: string | null = null
-export function setCsrf(token: string | null) {
+/** Which version of the app this page is of (Stable or Lab), once the server has said it (stores/session.ts). */
+let channel: string | null = null
+export function setCsrf(token: string | null, pageChannel: string | null = null) {
   csrf = token
+  channel = pageChannel
 }
 /** The session's token, for requests not made through api() (a photo's chunks, sent with their progress). */
 export const csrfToken = () => csrf
@@ -43,6 +47,7 @@ export async function api<T>(
   const headers: Record<string, string> = { 'x-ithomiini-page': pageId }
   if (options.body !== undefined) headers['content-type'] = 'application/json'
   if (method !== 'GET' && csrf) headers['x-csrf-token'] = csrf
+  if (channel) headers['x-ithomiini-channel'] = channel
   let response: Response
   try {
     response = await fetch(`${apiRoot}api/${path}`, {
@@ -57,6 +62,8 @@ export async function api<T>(
   }
   const text = await response.text()
   const data = text ? JSON.parse(text) : {}
+  // Another tab switched between Stable and Lab: this page gets nothing more until it is loaded again.
+  if (response.status === 409 && data.error?.code === 'CHANNEL_CHANGED') channelMoved()
   if (!response.ok) throw new ApiError(response.status, data.error || { code: 'SERVER_ERROR', message: response.statusText })
   return data as T
 }

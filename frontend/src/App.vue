@@ -10,7 +10,7 @@ import { accountPaths, openPaths, tabs } from './router'
 import { notice } from './lib/notice'
 import { t3Host } from './lib/t3Host'
 import { renameHost } from './lib/renameHost'
-import { updateAvailable } from './lib/updates'
+import { channelChanged, updateAvailable } from './lib/updates'
 import { useLive } from './stores/live'
 import { usePending } from './stores/pending'
 import { useSession } from './stores/session'
@@ -88,13 +88,13 @@ watch(
     </main>
     <SaveBar v-if="session.user && !route.meta.bare" />
   </div>
-  <!-- A new version was deployed while the page was open. -->
+  <!-- A new version was deployed while the page was open, or another tab switched between Stable and Lab. -->
   <div
     v-if="updateAvailable"
     role="alert"
     class="fixed top-0 inset-x-0 z-50 flex items-center gap-3 rounded-md bg-amber-100 px-4 py-2 text-sm text-amber-950 shadow-lg ring-1 ring-amber-300"
   >
-    <span>{{ $t('Hay una versión nueva. Guarda tus cambios antes de recargar.') }}</span>
+    <span>{{ channelChanged ? $t('Esta página es de la otra versión de la app (Stable o Lab). Recárgala antes de guardar.') : $t('Hay una versión nueva. Guarda tus cambios antes de recargar.') }}</span>
     <button class="btn" @click="updateAvailable = false">{{ $t('Cerrar') }}</button>
     <button class="btn-primary px-3 py-1" @click="reload">{{ $t('Recargar') }}</button>
   </div>

@@ -2,6 +2,8 @@ import { defineStore } from 'pinia'
 import { api, setCsrf } from '../lib/api'
 import type { Module, Settings, SyncStatus, User } from '../lib/types'
 import { setStagedSaving } from '../lib/stagedSwitch'
+import { t } from '../lib/i18n'
+import { momentText } from '../lib/dates'
 
 interface Bootstrap {
   user: User
@@ -32,6 +34,28 @@ const rememberSignedIn = (yes: boolean) => {
   }
 }
 
+/** The service worker's copies of the server's answers, Stable's and Lab's (public/sw.js). */
+const DATA_CACHES = ['ithomiini-data-v1', 'ithomiini-data-stable-v1', 'ithomiini-data-lab-v1']
+/**
+ * Where there are two versions at this address, the token says which one this page is of: a tab left open in one never
+ * saves into the other after a switch elsewhere (server/index.mjs CHANNEL_CHANGED).
+ */
+const pageCsrf = (csrf: string, settings: Settings | null) =>
+  settings?.labSwitchAllowed || settings?.channel === 'lab' ? `${csrf}~${settings.channel ?? 'stable'}` : csrf
+
+/** The page again in place as the other version, without the answers kept from this one. */
+async function startAgain() {
+  // The identifier's models (ithomiini-prueba-offline, up to 700 MB) stay.
+  navigator.serviceWorker?.controller?.postMessage('clear-data')
+  try {
+    if (typeof caches !== 'undefined') await Promise.all(DATA_CACHES.map(name => caches.delete(name)))
+  } catch {
+    /* no cache storage here (private mode) */
+  }
+  navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {})
+  window.location.reload()
+}
+
 export const useSession = defineStore('session', {
   state: () => ({
     ready: false,
@@ -48,6 +72,11 @@ export const useSession = defineStore('session', {
     isOfflineIdTester: s => s.user?.id === OFFLINE_ID_TESTER,
     /** Reviewers and admins: may also make pre-made rows in the workbook. */
     isReviewer: s => !!s.user && ['reviewer', 'admin'].includes(s.user.role),
+    /** Stable, or the staged Lab copy at the same address (server/lab-channel.mjs). */
+    channel: (s): 'stable' | 'lab' => s.settings?.channel ?? 'stable',
+    isLab: s => s.settings?.channel === 'lab',
+    /** The server's word only (its allowlist): no name or id is known here. */
+    canSwitchLab: s => Boolean(s.settings?.labSwitchAllowed),
     module: s => (id: string) => s.modules.find(m => m.id === id),
   },
   actions: {
@@ -69,7 +98,7 @@ export const useSession = defineStore('session', {
     async load(early: Bootstrap | null = null) {
       const data = early ?? (await api<Bootstrap>('bootstrap'))
       rememberSignedIn(true)
-      setCsrf(data.csrf)
+      setCsrf(pageCsrf(data.csrf, data.settings), data.settings?.channel)
       this.user = data.user
       this.modules = data.modules
       this.settings = data.settings
@@ -87,12 +116,29 @@ export const useSession = defineStore('session', {
       this.setupRequired = false
       await this.load()
     },
+    /** What Lab is, with the time of its data, in the interface language (the switch's and the badge's tooltip). */
+    labMeaning(): string {
+      const at = momentText(this.settings?.labSnapshotAt)
+      return at
+        ? t('Lab: versión de prueba con una copia de los datos del {at}. Lo que cambies aquí no llega a Google Sheets ni a Stable.', { at })
+        : t('Lab: versión de prueba con una copia de los datos. Lo que cambies aquí no llega a Google Sheets ni a Stable.')
+    },
+    /** To Lab or back: the page starts again in place, so the installed app stays in its own window. */
+    async switchChannel(target: 'stable' | 'lab') {
+      await api('lab/channel', { method: 'POST', body: { channel: target } })
+      await startAgain()
+    },
     async logout() {
+      const wasLab = this.isLab
       await api('auth/logout', { method: 'POST', body: {} })
       setCsrf(null)
       this.user = null
       rememberSignedIn(false)
       navigator.serviceWorker?.controller?.postMessage('clear')
+      if (!wasLab) return
+      // Signing out leaves Lab too (its cookie is gone): the sign-in page is Stable's.
+      this.settings = null
+      await startAgain()
     },
   },
 })

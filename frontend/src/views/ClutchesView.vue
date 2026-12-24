@@ -13,6 +13,7 @@ import { useSheet } from '../composables/useSheet'
 import { isBlank } from '../lib/cells'
 import { nextClutch } from '../lib/clutches'
 import { isoToSerial, todayIso } from '../lib/dates'
+import { channelKey } from '../lib/fieldDraft'
 import { notify } from '../lib/notice'
 import { persistentRef } from '../lib/persist'
 import { orderColumns } from '../lib/rows'
@@ -38,7 +39,7 @@ const { mode } = useEntryMode('clutches')
 /** People's initials for the notes they add ("FCH - Franz Chandi"). */
 const collectors = computed(() => listColumn('Abbr_name'))
 
-const form = persistentRef('clutches:form', { species: '', date: todayIso(), eggs: null as number | null, place: 'Insectary' })
+const form = persistentRef(channelKey('clutches:form'), { species: '', date: todayIso(), eggs: null as number | null, place: 'Insectary' })
 const number = ref('')
 const showAll = ref(false)
 const showHistory = ref(false)

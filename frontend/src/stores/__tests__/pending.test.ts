@@ -56,7 +56,8 @@ beforeEach(async () => {
         )
       calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null })
       const answer = Object.entries(answers).find(([prefix]) => url.startsWith(prefix))?.[1]
-      return new Response(JSON.stringify(answer ? answer() : { records: [], skipped: [], created: [] }))
+      const given = answer ? answer() : { records: [], skipped: [], created: [] }
+      return given instanceof Response ? given : new Response(JSON.stringify(given))
     }),
   )
   useTables().tables.Insectary_data = markRaw({ module: 'Insectary_data', revision: '1', columns, rows, headerProblems: [] })
@@ -194,6 +195,18 @@ describe('where pending changes go', () => {
     await pending.resolveQueued()
     expect(pending.queuedCount).toBe(0)
     expect(pending.edits.r2).toBeUndefined()
+  })
+
+  it('a waiting save asked about in the other version (Stable or Lab: 409) stays waiting', async () => {
+    const pending = usePending()
+    pending.setAutoSave(false)
+    pending.setCell('Insectary_data', rows[1], 'N3D', 'Sex', 'female')
+    answers['api/records/batch'] = () => ({ status: 'queued', outboxId: 'o3' })
+    await pending.save('')
+    answers['api/outbox/o3'] = () => new Response(JSON.stringify({ error: { code: 'CHANNEL_CHANGED', message: 'x' } }), { status: 409 })
+    await pending.resolveQueued()
+    expect(pending.queuedCount).toBe(1)
+    expect(pending.edits.r2.values.Sex).toBe('female')
   })
 
   it('a waiting save the sheet refused keeps its cells, red with why', async () => {

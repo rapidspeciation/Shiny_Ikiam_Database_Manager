@@ -54,6 +54,12 @@ export interface Settings {
   basePath: string
   /** Emergidos and Clutches keep their changes in the app until «Guardar en Google Sheets»; false: saved straight to the sheet (no Censo tab). */
   stagedSaving?: boolean
+  /** Which version answers at this address: the usual one, or the staged Lab copy (server/lab-channel.mjs). */
+  channel?: 'stable' | 'lab'
+  /** The server lets this person switch to Lab (its allowlist). */
+  labSwitchAllowed?: boolean
+  /** When Lab's copy of the data was made (ISO); null in Stable. */
+  labSnapshotAt?: string | null
 }
 
 export interface SyncStatus {

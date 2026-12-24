@@ -3,9 +3,175 @@
 # sign-in limits and the signed-out photo limits). Caddy 2.5 or later without trusted_proxies replaces a visitor's own
 # X-Forwarded-For with the address it saw, so that entry is the visitor's. A proxy in front of Caddy (a CDN) would
 # need trusted_proxies here, or every visitor would share the CDN's address.
+#
+# The app is on this address twice: Stable (8794, everyone) and Lab (8797, deploy/ithomiini-lab.service: a staged copy
+# with its own data, for the people of LAB_ALLOWED_USERS). A browser asks for Lab with the signed cookie `ithomiini_lab`
+# (server/lab-channel.mjs); only requests that carry one cost the extra question to Stable. The cookie opens nothing by
+# itself: Stable checks it against the live session each time, and any "no" is answered by Stable as usual.
 ithomiini-ikiam.com {
 	encode zstd gzip
-	reverse_proxy 127.0.0.1:8794
+	# Only this proxy says who was verified.
+	request_header -X-Ithomiini-Lab-*
+
+	redir /papers /papers/ 308
+	handle /papers/* {
+		reverse_proxy 127.0.0.1:8796
+	}
+	redir /insect-ai-thesis /insect-ai-thesis/ 308
+	handle /insect-ai-thesis/* {
+		reverse_proxy 127.0.0.1:8795
+	}
+	redir /human-review /human-review/ 308
+	handle_path /human-review/* {
+		root * /srv/ithomiini-review/current
+		header {
+			Cache-Control "private, no-store"
+			Content-Security-Policy "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; form-action 'none'"
+			X-Content-Type-Options nosniff
+			Referrer-Policy no-referrer
+			X-Robots-Tag "noindex, nofollow"
+		}
+		route {
+			@bad not method GET HEAD
+			respond @bad 405
+			@landing path / /index.html
+			forward_auth @landing 127.0.0.1:8794 {
+				uri /api/bootstrap
+				header_up -If-None-Match
+				header_up -If-Modified-Since
+				@denied status 401 403
+				handle_response @denied {
+					rewrite * /sign-in.html
+					file_server
+				}
+			}
+			@protected not path / /index.html /sign-in.html /sign-in.js /sign-in.css
+			forward_auth @protected 127.0.0.1:8794 {
+				uri /api/bootstrap
+				header_up -If-None-Match
+				header_up -If-Modified-Since
+			}
+			file_server
+		}
+	}
+
+	handle {
+		route {
+			# Always Stable's: the switch itself and the way out of Lab (they work while Lab is down), whatever makes or ends a
+			# sign-in (Lab has no sessions of its own), and what other machines call.
+			@stable_only path /api/lab/* /api/auth/* /api/invitations/* /api/wa/* /api/public/* /api/hooks/* /api/sheet-hook /health
+			handle @stable_only {
+				reverse_proxy 127.0.0.1:8794
+			}
+			@wants_lab header_regexp Cookie (?:^|;\s*)ithomiini_lab=[^;\s]+
+			handle @wants_lab {
+				route {
+					forward_auth 127.0.0.1:8794 {
+						uri /api/lab/verify
+						header_up -If-None-Match
+						header_up -If-Modified-Since
+						# For the record only: Lab takes nobody by a header, it asks Stable itself.
+						copy_headers X-Ithomiini-Lab-User
+						# Not (or no longer) for Lab: Stable answers, as if there were no cookie. Any 4xx, so a Stable rolled back to a
+						# release without this route (404) never locks out a phone that still has the cookie.
+						@denied status 4xx
+						handle_response @denied {
+							reverse_proxy 127.0.0.1:8794
+						}
+					}
+					# From here on the request is Lab's: when Lab does not answer it is said (handle_errors), never answered by Stable,
+					# or a change meant for the copy would reach the team's data.
+					vars lab_verified yes
+					reverse_proxy 127.0.0.1:8797 {
+						# Lab's own answer to an API call (saving while it restarts, a busy identifier) goes through as it is, with
+						# its reason. Any other 502 or 503, and every page, gets the same way out as a Lab that does not answer.
+						@lab_says {
+							status 502 503
+							header Content-Type application/json*
+						}
+						handle_response @lab_says {
+							route {
+								@page header Accept *text/html*
+								error @page 503
+								copy_response
+							}
+						}
+						@lab_error status 502 503
+						handle_response @lab_error {
+							error 503
+						}
+					}
+				}
+			}
+			handle {
+				reverse_proxy 127.0.0.1:8794
+			}
+		}
+	}
+
+	handle_errors 5xx {
+		@lab_page {
+			vars lab_verified yes
+			header Accept *text/html*
+		}
+		handle @lab_page {
+			header {
+				Content-Type "text/html; charset=utf-8"
+				Cache-Control no-store
+				Retry-After 30
+				X-Content-Type-Options nosniff
+				Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+			}
+			respond <<HTML
+				<!doctype html>
+				<html lang="en">
+				<head>
+				<meta charset="utf-8">
+				<meta name="viewport" content="width=device-width, initial-scale=1">
+				<meta name="color-scheme" content="light dark">
+				<title>Lab is offline</title>
+				<style>
+				body { font: 16px/1.5 system-ui, sans-serif; max-width: 24rem; margin: 20vh auto 0; padding: 0 1.25rem }
+				h1 { font-size: 1.25rem; margin: 0 0 .5rem }
+				button { font: inherit; font-weight: 600; width: 100%; min-height: 48px; margin-top: .75rem; border-radius: 6px; border: 1px solid #1f4d3a; cursor: pointer }
+				#stable { background: #1f4d3a; color: #fff }
+				#retry { background: transparent; color: inherit }
+				</style>
+				</head>
+				<body>
+				<h1>Lab is restarting or offline</h1>
+				<p>Lab está reiniciándose o apagado.</p>
+				<button id="stable">Return to Stable · Volver a Stable</button>
+				<button id="retry">Try Lab again · Reintentar</button>
+				<p id="said" role="status"></p>
+				<script>
+				const again = () => location.reload()
+				document.getElementById('retry').onclick = again
+				document.getElementById('stable').onclick = async () => {
+					try {
+						const answer = await fetch('/api/lab/reset', { method: 'POST' })
+						if (!answer.ok && answer.status !== 401) throw new Error(answer.status)
+						if (typeof caches !== 'undefined') await Promise.all(['ithomiini-data-v1', 'ithomiini-data-stable-v1', 'ithomiini-data-lab-v1'].map(name => caches.delete(name))).catch(() => {})
+						again()
+					} catch (e) {
+						document.getElementById('said').textContent = 'No connection, try again · Sin conexión, reintenta (' + e.message + ')'
+					}
+				}
+				</script>
+				</body>
+				</html>
+				HTML 503
+		}
+		@lab_api vars lab_verified yes
+		handle @lab_api {
+			header {
+				Content-Type "application/json; charset=utf-8"
+				Cache-Control no-store
+				Retry-After 30
+			}
+			respond `{"error":{"code":"LAB_UNAVAILABLE","message":"Lab is restarting or offline"}}` 503
+		}
+	}
 }
 
 # T3 Code, with the app's bridge in its pages (server/t3bridge.mjs): page loads and the

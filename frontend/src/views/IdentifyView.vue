@@ -1350,7 +1350,11 @@ const fieldSexState = computed<FieldSexState | null>(() => {
 
 // ---------------------------------------------------------------- photos sent to train the AI (team only, VITE_CONTRIB)
 
-const contribOn = computed(() => contribFor(session.user))
+/**
+ * Never in Lab: the phone's queue is one for both versions, and Lab's data is a copy that is thrown away. The photos
+ * waiting there stay as they are until the page is Stable's again.
+ */
+const contribOn = computed(() => contribFor(session.user) && !session.isLab)
 let outbox: Outbox | null = null
 const myItems = ref<Item[]>([])
 const pendingCount = ref(0)
@@ -1382,7 +1386,7 @@ try {
 }
 let contactAsked = false
 async function loadContact() {
-  if (contactAsked || !contribFor(session.user)) return
+  if (contactAsked || !contribOn.value) return
   contactAsked = true
   const a = await httpSend('GET', 'identify/contributions/consent')
   if (a.status !== 200) return void (contactAsked = false)
@@ -1421,7 +1425,7 @@ let outboxStarting: Promise<void> | null = null
  * is open; the first send runs on by itself, so Enviar never waits for it.
  */
 function startOutbox(): Promise<void> {
-  if (!contribFor(session.user)) return Promise.resolve()
+  if (!contribOn.value) return Promise.resolve()
   outboxStarting ??= (async () => {
     outbox = createOutbox({ store: await idbStore(), send: httpSend, lock: browserLock })
     syncOutbox({ force: true, status: true }).catch(() => null)
