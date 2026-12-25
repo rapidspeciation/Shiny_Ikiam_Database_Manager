@@ -12,7 +12,6 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { photoIndex, reviewData } from './photodata.mjs';
 
-export const VIEWS = ['full', 'wings', 'envelope', 'both'];
 /** Each view's picture: its long side (one part) or its height (parts side by side). */
 export const VIEW_SIZES = { wings: 640, envelope: 560, both: 360 };
 /** A wing box with a little room around it, and an envelope's. */

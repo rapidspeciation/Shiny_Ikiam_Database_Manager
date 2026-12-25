@@ -177,7 +177,6 @@ test('area names: province before canton, a canton by name, unknown names, a dow
 });
 
 test('photo helpers: about 2048 px, licences, JPEG size, the credit from a GBIF record', () => {
-  assert.equal(MAX_PX, 2048);
   assert.equal(sizedUrl('https://inaturalist-open-data.s3.amazonaws.com/photos/11/medium.jpg'), 'https://inaturalist-open-data.s3.amazonaws.com/photos/11/original.jpg');
   assert.equal(sizedUrl('https://herbarium.test/sheet.jpg'), proxyUrl('https://herbarium.test/sheet.jpg'));
   assert.match(proxyUrl('https://herbarium.test/sheet.jpg'), /&w=2048&h=2048&fit=inside/);

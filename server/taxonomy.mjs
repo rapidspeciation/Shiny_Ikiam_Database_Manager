@@ -1,6 +1,6 @@
 // The Wings Gallery's rule for "the prediction differs from the recorded species"
 // (Shiny_Ikiam_Wings_Gallery src/utils/taxonomy.js: recordedTaxonomy,
-// predictionRank, rankComparison, predictionDiffers), for one sheet row.
+// predictionRank, rankComparison), for one sheet row.
 // Recorded truth comes from the row; the prediction is model output only.
 
 export const TAXON_ALIASES = Object.freeze({
@@ -66,6 +66,3 @@ export function rankComparison(item, pred, rank = 'species') {
       : 'disagreement',
   };
 }
-
-export const predictionDiffers = (item, pred, rank = 'species') =>
-  rankComparison(item, pred, rank).status === 'disagreement';

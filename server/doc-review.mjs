@@ -207,27 +207,6 @@ export function findPart(text, heading, containing = '') {
   return findSection(text, heading, containing);
 }
 
-/**
- * Where a quote of the rendered text sits in `text`: every match scored by its prefix and suffix agreeing,
- * ties to the nearest offset (md-review's locate). -1 when the quote is not there.
- */
-export function locate(text, { quote, prefix = '', suffix = '', offset = -1 }) {
-  if (!quote) return -1;
-  let best = -1;
-  let score = -Infinity;
-  for (let i = text.indexOf(quote); i >= 0; i = text.indexOf(quote, i + 1)) {
-    let s = 0;
-    if (prefix && text.slice(Math.max(0, i - prefix.length), i) === prefix) s += 2;
-    if (suffix && text.slice(i + quote.length, i + quote.length + suffix.length) === suffix) s += 2;
-    s -= Math.abs(i - (offset ?? 0)) / 1e6;
-    if (s > score) {
-      score = s;
-      best = i;
-    }
-  }
-  return best;
-}
-
 /** The section of the source a thread is in: by its heading, else the one whose plain text holds the quote. */
 export function threadSection(read, path, thread) {
   const quote = plain(thread.quote);

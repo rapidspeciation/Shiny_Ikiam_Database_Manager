@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sharedFold, sharedNote, stackRows, stackToDecide } from '../proposalStack'
+import { sharedFold, sharedNote, stackRows } from '../proposalStack'
 import type { ProposalChange } from '../proposals'
 
 // A proposal's rows for a phone: each row's changed cells one under the other, the sheet's value over the new one.
@@ -63,7 +63,6 @@ describe('the stacked list of a proposal', () => {
     expect(of('over')).toMatchObject({ state: 'ai', was: 'unknown', value: 'female', needsTable: false })
     // Set back to the sheet's value: the assistant's is set aside, not written.
     expect(of('back')).toMatchObject({ state: 'reverted', value: 'male', aside: 'female', needsTable: false })
-    expect(stackToDecide(rows)).toBe(3)
   })
   it('a new row whose pre-made row was used meanwhile is not written, and says so instead of showing its values', () => {
     const taken: ProposalChange = {

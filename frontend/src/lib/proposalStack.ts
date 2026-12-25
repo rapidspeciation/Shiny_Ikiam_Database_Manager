@@ -146,9 +146,6 @@ export function sharedNote(rows: StackRow[]): string {
   return notes.size === 1 && note ? note : ''
 }
 
-/** How many cells of the list wait for a decision in the table. */
-export const stackToDecide = (rows: StackRow[]) => rows.reduce((n, r) => n + r.fields.filter(f => f.needsTable).length, 0)
-
 /**
  * How many template cells every row of the list folds, when it is the same on each (a page of new rows): said once
  * above the rows. 0 when the rows differ or fold nothing (then each row says its own). A row that is not written

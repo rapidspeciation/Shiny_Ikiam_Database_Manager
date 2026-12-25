@@ -30,25 +30,6 @@ import {
 import { makeKey, makeScanId } from './types.ts'
 import type { Edit, EditProblem, ListSection, RackSection, ScanBy, ScanCommand, ScanDoc, ScanRecord, ScanSection } from './types.ts'
 
-export { addListDivider, editListItem, insertListItemBefore, moveListItem, removeListItem } from './listEdit.ts'
-export { applyLiveRackSnapshot } from './liveMerge.ts'
-export {
-  clearWell,
-  confirmOrientation,
-  editWellId,
-  flipOrientation,
-  insertAndShiftWell,
-  markUnseenEmpty,
-  markWellEmpty,
-  moveOrSwapWell,
-  nextWell,
-  removeAndShiftWell,
-  setCornerAnchor,
-  setFillOrder,
-  setNextWell,
-  settleWell,
-} from './rackEdit.ts'
-
 export const MAX_UNDO = 100
 /** The server's limits (server/scans.mjs). */
 const [MAX_RACKS, MAX_SECTIONS, MAX_ITEMS] = [20, 40, 2000]

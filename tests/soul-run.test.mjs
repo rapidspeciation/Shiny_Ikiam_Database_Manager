@@ -3,12 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chatLimit, runPool, runScenario, withArchive, MAX_CHATS } from '../tools/whatsapp/soul-run.mjs';
+import { chatLimit, runPool, runScenario, withArchive } from '../tools/whatsapp/soul-run.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 test('--parallel: 4 by default, never more than 4', () => {
-  assert.equal(MAX_CHATS, 4);
   assert.equal(chatLimit(undefined), 4);
   assert.equal(chatLimit('2'), 2);
   assert.equal(chatLimit('12'), 4);

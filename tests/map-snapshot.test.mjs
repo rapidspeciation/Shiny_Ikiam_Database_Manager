@@ -4,13 +4,12 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ATTRIBUTION, TILE_URL, USER_AGENT, createSnapshots } from '../server/map-snapshot.mjs';
+import { ATTRIBUTION, USER_AGENT, createSnapshots } from '../server/map-snapshot.mjs';
 
 const pillow = spawnSync('python3', ['-c', 'import PIL'], { stdio: 'ignore' }).status === 0;
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVQI12P4DwABAQEAWk1v8QAAAABJRU5ErkJggg==', 'base64');
 
-test('the basemap is OpenTopoMap, credited as its licence asks', () => {
-  assert.equal(TILE_URL, 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png');
+test('OpenTopoMap is credited as its licence asks, and the app names itself', () => {
   assert.equal(ATTRIBUTION, '© OpenStreetMap contributors, SRTM | © OpenTopoMap (CC-BY-SA)');
   assert.match(USER_AGENT, /^ithomiini-database\/\S+ \(.*\+https:\/\/github\.com\//);
 });

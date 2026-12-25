@@ -178,49 +178,6 @@ export function normalizeTrailMeta(raw, fallbackProfileId = null) {
   };
 }
 
-/** Fast numeric ID-range and optional YYYY-MM month filter over a list of trail entries. */
-export function filterTrailsByIdRange(trails, { minId = null, maxId = null, month = null } = {}) {
-  const min = minId === null || minId === undefined ? null : Number(minId);
-  const max = maxId === null || maxId === undefined ? null : Number(maxId);
-  const targetMonth = month ? parseRecordedMonth(month) : null;
-  return (Array.isArray(trails) ? trails : []).filter(t => {
-    const id = Number(t?.wikilocId ?? t?.wikiloc_id);
-    if (!Number.isFinite(id)) return false;
-    if (min !== null && Number.isFinite(min) && id < min) return false;
-    if (max !== null && Number.isFinite(max) && id > max) return false;
-    if (targetMonth) {
-      const m = t.recordedMonth ?? t.recorded_month ?? parseRecordedMonth(t.recordedDate ?? t.recorded_date ?? t.title);
-      if (m !== targetMonth) return false;
-    }
-    return true;
-  });
-}
-
-/**
- * Computes the tightest numeric Wikiloc ID bracket { minId, maxId } for a target date range
- * from already-indexed trails (Wikiloc trail IDs grow monotonically with upload time).
- */
-export function bracketIdRange(indexedTrails, { dateFrom = null, dateTo = null } = {}) {
-  const from = dateFrom ? parseIsoDate(dateFrom) : null;
-  const to = dateTo ? parseIsoDate(dateTo) : null;
-  const anchors = [];
-  for (const t of Array.isArray(indexedTrails) ? indexedTrails : []) {
-    const id = Number(t?.wikilocId ?? t?.wikiloc_id);
-    const day =
-      parseIsoDate(t?.uploadedDate ?? t?.uploaded_date) ??
-      parseIsoDate(t?.recordedDate ?? t?.recorded_date);
-    if (Number.isFinite(id) && day) anchors.push({ id, day });
-  }
-  anchors.sort((a, b) => a.id - b.id);
-  let minId = null;
-  let maxId = null;
-  for (const a of anchors) {
-    if (from && a.day < from) minId = a.id;
-    if (to && a.day > to && maxId === null) maxId = a.id;
-  }
-  return { minId, maxId };
-}
-
 /**
  * Candidate dates written in a trail title, as typed in the field:
  * "14 mayo 2025", "21/sep/2026", "19/09/2026", "8/9/2025", "16/082024",

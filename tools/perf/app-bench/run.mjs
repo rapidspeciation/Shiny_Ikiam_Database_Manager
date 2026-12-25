@@ -88,7 +88,6 @@ function needMemory(what, gb = MIN_AVAILABLE_GB) {
 
 // ---------- the app's processes ----------
 const TICK = 100; // USER_HZ
-const PAGE_KB = 4;
 function readProc(pid) {
   try {
     const status = readFileSync(`/proc/${pid}/status`, 'utf8');

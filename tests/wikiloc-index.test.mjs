@@ -19,8 +19,6 @@ import {
 import { findWalk } from '../server/walks.mjs';
 import { createAssistant, mcpTools } from '../server/assistant.mjs';
 import {
-  bracketIdRange,
-  filterTrailsByIdRange,
   normalizeTrailMeta,
   parseDistanceKm,
   parseIsoDate,
@@ -113,30 +111,6 @@ test('date, month, distance and trail metadata normalization handle Spanish, Eng
     normalizeTrailMeta({ url: 'https://other.example/monitoreo-120902999', wikilocId: '120902999', title: 'Monitoreo' }),
     null,
   );
-});
-
-test('ID-range filtering and date bracketing narrow candidate trails cleanly', () => {
-  const trails = [
-    { wikilocId: '100000001', recordedDate: '2022-06-10', uploadedDate: '2022-06-11', recordedMonth: '2022-06' },
-    { wikilocId: '115000000', recordedDate: '2022-11-20', uploadedDate: '2022-11-21', recordedMonth: '2022-11' },
-    { wikilocId: '120902281', recordedDate: '2022-12-08', uploadedDate: '2022-12-08', recordedMonth: '2022-12' },
-    { wikilocId: '130000000', recordedDate: '2023-02-14', uploadedDate: '2023-02-15', recordedMonth: '2023-02' },
-    { wikilocId: '213523060', recordedDate: '2025-05-14', uploadedDate: '2025-05-14', recordedMonth: '2025-05' },
-  ];
-  assert.deepEqual(
-    filterTrailsByIdRange(trails, { minId: 115000000, maxId: 130000000 }).map(t => t.wikilocId),
-    ['115000000', '120902281', '130000000'],
-  );
-  assert.deepEqual(
-    filterTrailsByIdRange(trails, { minId: 115000000, maxId: 130000000, month: '2022-12' }).map(t => t.wikilocId),
-    ['120902281'],
-  );
-  // Bracket for target date 2022-12-08 using known anchors (excluding target itself)
-  const anchors = trails.filter(t => t.wikilocId !== '120902281');
-  assert.deepEqual(bracketIdRange(anchors, { dateFrom: '2022-12-01', dateTo: '2022-12-31' }), {
-    minId: 115000000,
-    maxId: 130000000,
-  });
 });
 
 test('backward-compatible SQLite migration adds columns, indexes and backfills legacy wikiloc_walks idempotently', () => {

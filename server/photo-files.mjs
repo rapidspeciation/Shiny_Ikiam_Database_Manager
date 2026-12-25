@@ -31,7 +31,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { FOLDER } from './drive.mjs';
 import { readOrientation, turned, writeOrientation } from './orientation.mjs';
-import { driveIdOf, rightName } from './photo-links.mjs';
+import { driveIdOf, pathFrom, rightName } from './photo-links.mjs';
 import { TRANSFER_BUTTONS, TRANSFER_SHEET_NAME } from './transfer-sheet.mjs';
 
 const PHOTO = /\.(jpe?g|png|heic|heif|jfif)$/i;
@@ -82,11 +82,7 @@ export function planFileChanges({ index, operations = [], fix = [], withRaw = tr
   const touched = new Map();
   const made = new Map();
 
-  const wholePath = item => {
-    const parts = [];
-    for (let f = item; f && f.id !== home; f = f.parent ? items.get(f.parent) : null) parts.unshift(f.name);
-    return parts.join('/');
-  };
+  const wholePath = pathFrom(items, home);
   const pathOfFolder = id => folderPath(id) ?? (items.has(id) ? wholePath(items.get(id)) : '');
   const listedFile = item => !isFolder(item) && !!item.parent && !!folderPath(item.parent);
   const all = [...items.values()].filter(f => f.id !== home);

@@ -169,12 +169,6 @@ print(json.dumps(out))
   assert.ok(runs.filter(r => r.past).length > 30);
 });
 
-test('the browser process needs no captcha package', () => {
-  const source = readFileSync(join(import.meta.dirname, '..', 'tools', 'wikiloc', 'browser.py'), 'utf8');
-  assert.doesNotMatch(source, /playwright_captcha/);
-  assert.doesNotMatch(readFileSync(join(import.meta.dirname, '..', 'tools', 'wikiloc', 'requirements.txt'), 'utf8'), /captcha/);
-});
-
 test("the home computer's tunnel is used only when it answers as a SOCKS proxy", { skip: !existsSync('/usr/bin/python3') }, async () => {
   const { execFileSync } = await import('node:child_process');
   const script = `

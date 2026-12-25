@@ -1,14 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   appendNote,
-  appendTerm,
   changeText,
   clutchNumber,
   clutchOptions,
   clutchState,
-  countedToday,
   dayText,
-  effectLabel,
   eventText,
   formulaOf,
   gainOf,
@@ -24,14 +21,11 @@ import {
   parentsText,
   parseIds,
   readCount,
-  removeLast,
   REVIEW_ORDER,
   reviewState,
   sameMating,
-  stageOfCount,
   termLabels,
   totalOf,
-  typedTotal,
   withParents,
   type CountField,
   preservedApart,
@@ -68,51 +62,6 @@ describe('counts kept as sums', () => {
     expect(formulaOf([])).toBeNull()
     expect(termLabels([3, 5, -2])).toEqual(['3', '+5', '−2'])
     expect(totalOf([3, 5, -2])).toBe(6)
-  })
-  it('+N and −N add a term; a lone 0 is replaced; never below 0, never a loss first', () => {
-    expect(appendTerm([3, 5, -2], 4)).toEqual({ ok: true, terms: [3, 5, -2, 4] })
-    expect(appendTerm([3, 5, -2], -3)).toEqual({ ok: true, terms: [3, 5, -2, -3] })
-    expect(appendTerm([], 3)).toEqual({ ok: true, terms: [3] })
-    expect(appendTerm([0], 3)).toEqual({ ok: true, terms: [3] })
-    expect(appendTerm([3], -4)).toEqual({ ok: false, reason: 'negative' })
-    expect(appendTerm([], -1)).toEqual({ ok: false, reason: 'first' })
-    expect(appendTerm([3], 0)).toEqual({ ok: false, reason: 'empty' })
-  })
-  it('"Counted today" adds the difference to the total, or nothing when it is the same', () => {
-    // =3+5-2 is 6; 3 counted today → −3.
-    expect(countedToday([3, 5, -2], 3)).toEqual({ ok: true, terms: [3, 5, -2, -3] })
-    expect(countedToday([3, 5, -2], 8)).toEqual({ ok: true, terms: [3, 5, -2, 2] })
-    expect(countedToday([3, 5, -2], 6)).toEqual({ ok: false, reason: 'unchanged' })
-    expect(countedToday([], 3)).toEqual({ ok: true, terms: [3] })
-    expect(countedToday([0], 5)).toEqual({ ok: true, terms: [5] })
-    expect(countedToday([3, 5, -2], 0)).toEqual({ ok: true, terms: [3, 5, -2, -6] })
-    expect(countedToday([4], -1)).toEqual({ ok: false, reason: 'empty' })
-  })
-  it('typing a new total over the total adds the difference to the sum, as "Counted today"', () => {
-    // =14+12+6 is 32: typing 30 appends −2, 35 appends +3, 32 changes nothing.
-    const sum = [14, 12, 6]
-    const down = typedTotal(sum, '30')
-    expect(down).toEqual({ ok: true, terms: [14, 12, 6, -2] })
-    expect(down.ok && formulaOf(down.terms)).toBe('=14+12+6-2')
-    expect(effectLabel(sum, down)).toBe('−2')
-    const up = typedTotal(sum, ' 35 ')
-    expect(up).toEqual({ ok: true, terms: [14, 12, 6, 3] })
-    expect(effectLabel(sum, up)).toBe('+3')
-    expect(typedTotal(sum, '32')).toEqual({ ok: false, reason: 'unchanged' })
-    expect(effectLabel(sum, typedTotal(sum, '32'))).toBe('')
-    expect(typedTotal(sum, '0')).toEqual({ ok: true, terms: [14, 12, 6, -32] })
-    // An empty count (or a lone 0) starts at the number typed.
-    expect(typedTotal([], '12')).toEqual({ ok: true, terms: [12] })
-    expect(effectLabel([], typedTotal([], '12'))).toBe('= 12')
-    expect(effectLabel([0], typedTotal([0], '4'))).toBe('= 4')
-    for (const bad of ['', '-2', '3.5', 'abc', '12345'])
-      expect(typedTotal(sum, bad), bad).toEqual({ ok: false, reason: 'empty' })
-  })
-  it('"remove last term" takes back yesterday\'s −3 when the 3 turn up again', () => {
-    const yesterday = countedToday([3, 5, -2], 3)
-    expect(yesterday.ok && formulaOf(yesterday.terms)).toBe('=3+5-2-3')
-    expect(formulaOf(removeLast([3, 5, -2, -3]))).toBe('=3+5-2')
-    expect(formulaOf(removeLast([3]))).toBeNull()
   })
 })
 
@@ -317,8 +266,6 @@ describe('events and the preserved-larvae convention', () => {
     expect(lossTakesOff('preserved', true)).toBe(true)
   })
   it('stages, gains and losses', () => {
-    expect(stageOfCount('NUMBER OF LARVAE')).toBe('larva')
-    expect(stageOfCount('NUMBER OF PUPAE/LARVAE FOR DISECTIONS')).toBe(null)
     expect(gainOf('larva')).toBe('hatched')
     expect(gainOf('pupa')).toBe('pupated')
     expect(hasLosses('larva')).toBe(true)

@@ -1548,7 +1548,3 @@ async function single(run, current = () => null) {
     throw e;
   }
 }
-
-export function createStore(config, options) {
-  return new Store(config, options);
-}

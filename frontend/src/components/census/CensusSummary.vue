@@ -4,7 +4,7 @@ import { ArrowLeft, BookCheck, RotateCcw } from 'lucide-vue-next'
 import CensusCounts from './CensusCounts.vue'
 import CensusNotebook from './CensusNotebook.vue'
 import { useCensus } from '../../composables/useCensus'
-import { findingsOf, type Finding } from '../../lib/census'
+import { findingText, findingsOf } from '../../lib/census'
 import { dayLabel } from '../../lib/dates'
 import type { Table } from '../../lib/types'
 import { useSession } from '../../stores/session'
@@ -35,21 +35,6 @@ async function reopen() {
   )
     return
   await census.reopen()
-}
-function findingText(f: Finding) {
-  const m = f.mark
-  if (f.kind === 'unknown') return t('{id}: no está en Insectary_data', { id: m.insectaryId })
-  if (f.kind === 'otherSpecies')
-    return t('{id}: es {species}, encontrada en esta jaula', { id: m.insectaryId, species: m.species ?? '—' })
-  if (f.kind === 'offList')
-    return t('{id}: vista viva, pero no está en la lista (figura muerta o ID repetido)', { id: m.insectaryId })
-  const what =
-    m.doubt === 'sex'
-      ? t('el sexo se ve distinto')
-      : m.doubt === 'species'
-        ? t('la especie se ve distinta')
-        : t('algo se ve distinto')
-  return `${m.insectaryId}: ${what}`
 }
 </script>
 

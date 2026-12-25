@@ -15,7 +15,7 @@ import { importBundle, parseCsv, readCuration, readGallery, unionBox } from '../
 import { agreedFixes, latestVerdicts, reviewPage, setVerdicts, trainingLabels } from '../server/review.mjs';
 import { createPhotoService } from '../server/photos.mjs';
 import { photoIndex, photoName } from '../server/photodata.mjs';
-import { predictionDiffers } from '../server/taxonomy.mjs';
+import { rankComparison } from '../server/taxonomy.mjs';
 import { createApp } from '../server/index.mjs';
 import { setPasswordHashCost } from '../server/auth.mjs';
 import { signIn } from './helpers/assistant.mjs';
@@ -214,8 +214,8 @@ test('photo checks: envelope CAM, extra photos, envelope sex and species (by bat
   assert.deepEqual(ai.ai, { recorded: 'Oleria gunilla', predicted: 'Hypothyris anastasia', confidence: 0.95 });
   assert.equal(ai.strength, 'fuerte');
   assert.equal(
-    predictionDiffers({ SPECIES: 'Mechanitis polymnia polymnia' }, { species: [['Mechanitis polymnia', 0.9]] }),
-    false,
+    rankComparison({ SPECIES: 'Mechanitis polymnia polymnia' }, { species: [['Mechanitis polymnia', 0.9]] }).status,
+    'agreement',
   );
   // Issues of the other kinds about a butterfly with photos show them too.
   const repeat = out.issues.find(i => i.kind === 'repeat' && i.row === 9);

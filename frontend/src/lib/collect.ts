@@ -101,7 +101,6 @@ export function applies(d: Pick<Draft, 'fate'>, column: Column): boolean {
     return d.fate === 'preservada'
   return true
 }
-export const CAM_ID = /^CAM\d{4,}$/i
 export const TUBE_ID = /^[A-Z]{2}\d{7,9}$/i
 export const INSECTARY_ID = /^[0-9A-ZÑ]{2,6}$/i
 const NA = /^(NA|N\/A)$/i

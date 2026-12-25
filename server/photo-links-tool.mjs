@@ -113,7 +113,6 @@ export const PHOTO_TOOLS = [
     },
   },
 ];
-export const PHOTO_TOOL_NAMES = new Set(PHOTO_TOOLS.map(t => t.function.name));
 /** The project's Drive is nearly full from this share of its space on. */
 export const DRIVE_NEARLY_FULL = 0.85;
 const SPACE_MS = 10 * 60_000;

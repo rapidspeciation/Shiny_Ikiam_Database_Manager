@@ -149,12 +149,6 @@ export function nextLabel(used: (string | null | undefined)[]): string {
 /** A group's name: its label, else its letter by position. */
 export const groupName = (meta: GroupRow | null | undefined, index: number) => meta?.label || String.fromCharCode(65 + Math.min(index, 25))
 
-/** Groups selected by taps: one tap toggles a group; `only` keeps just that one. */
-export function toggleSelection(selected: number[], index: number, only = false): number[] {
-  if (only) return selected.length === 1 && selected[0] === index ? [] : [index]
-  return selected.includes(index) ? selected.filter(i => i !== index) : [...selected, index].sort((a, b) => a - b)
-}
-
 // --- Which event each term is
 
 type Termed = Pick<ClutchEvent, 'id' | 'term' | 'groupId' | 'createdAt'> & { field?: string | null; termAt?: number | null }
@@ -555,18 +549,4 @@ export function planMoveOn(
     ok: true,
     plan: { counts: { [to.field]: groups }, groups: list ? [{ field: to.field, list }] : [], events, log: [] },
   }
-}
-
-/** Every count of a step in one place: plans one after another (a hatch and its eggs' not-hatched). */
-export function mergePlans(a: Plan, b: Plan): Plan {
-  return { counts: { ...a.counts, ...b.counts }, groups: [...a.groups, ...b.groups], events: [...a.events, ...b.events], log: [...a.log, ...b.log] }
-}
-
-/** The groups a regroup's text gives: "6+5" or "6 5" → [6, 5]; with the total they must reach. */
-export function regroupTargets(text: string, total: number): { ok: true; targets: number[] } | { ok: false; reason: 'empty' | 'sum'; sum?: number } {
-  const counts = parseCounts(text)
-  if (!counts || !counts.length) return { ok: false, reason: 'empty' }
-  const sum = counts.reduce((a, b) => a + b, 0)
-  if (sum !== total) return { ok: false, reason: 'sum', sum }
-  return { ok: true, targets: counts }
 }
