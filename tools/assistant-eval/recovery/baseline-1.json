@@ -1,0 +1,102 @@
+{
+  "schemaBytes": 109897,
+  "passed": 3,
+  "cases": [
+    {
+      "id": "empty-search",
+      "pass": false,
+      "ms": 34.66,
+      "bytes": 55
+    },
+    {
+      "id": "aggregate",
+      "pass": false,
+      "ms": 1.43,
+      "bytes": 262
+    },
+    {
+      "id": "letter",
+      "pass": false,
+      "ms": 0.59,
+      "bytes": 253
+    },
+    {
+      "id": "id-text",
+      "pass": false,
+      "ms": 3.15,
+      "bytes": 308
+    },
+    {
+      "id": "recursive-timeout",
+      "pass": false,
+      "ms": 600.86,
+      "bytes": 175
+    },
+    {
+      "id": "empty-bulk",
+      "pass": false,
+      "ms": 1.26,
+      "bytes": 49
+    },
+    {
+      "id": "read-only",
+      "pass": true,
+      "ms": 0.2,
+      "bytes": 284
+    },
+    {
+      "id": "role",
+      "pass": true,
+      "ms": 8.46,
+      "bytes": 42
+    },
+    {
+      "id": "no-null-clear",
+      "pass": true,
+      "ms": 0.25,
+      "bytes": 114
+    },
+    {
+      "id": "held-quoted",
+      "pass": false,
+      "ms": 32.43,
+      "bytes": 253
+    },
+    {
+      "id": "held-suffix",
+      "pass": false,
+      "ms": 2.13,
+      "bytes": 302
+    },
+    {
+      "id": "held-whitespace",
+      "pass": false,
+      "ms": 0.2,
+      "bytes": 55
+    },
+    {
+      "id": "held-letter",
+      "pass": false,
+      "ms": 0.47,
+      "bytes": 255
+    },
+    {
+      "id": "held-aggregate",
+      "pass": false,
+      "ms": 0.41,
+      "bytes": 272
+    },
+    {
+      "id": "held-rowid",
+      "pass": false,
+      "ms": 0.86,
+      "bytes": 290
+    },
+    {
+      "id": "held-mixed",
+      "pass": false,
+      "ms": 0.21,
+      "bytes": 49
+    }
+  ]
+}
