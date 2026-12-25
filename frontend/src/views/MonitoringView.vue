@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref } from 'vue'
+import { computed, defineAsyncComponent, provide, ref } from 'vue'
 import { ChevronRight } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
-import ImportPanel from '../components/monitoring/ImportPanel.vue'
 import ScrollRow from '../components/ScrollRow.vue'
+import { MONITORING_PART } from '../composables/useMonitoring'
 import type { MoreSide } from '../lib/scrollRow'
 import { useSession } from '../stores/session'
 
-// The report (ECharts) and the map (Leaflet) load only when opened.
+// The import (the grid), the report (ECharts) and the map (Leaflet) load only when opened.
+const ImportPanel = defineAsyncComponent(() => import('../components/monitoring/ImportPanel.vue'))
 const SummaryPanel = defineAsyncComponent(() => import('../components/monitoring/SummaryPanel.vue'))
 const MapPanel = defineAsyncComponent(() => import('../components/monitoring/MapPanel.vue'))
 const RecapturePanel = defineAsyncComponent(() => import('../components/monitoring/RecapturePanel.vue'))
@@ -32,6 +33,8 @@ const PANELS = computed(() => ALL_PANELS.filter(p => (p.id !== 'dudas' && p.id !
 const route = useRoute()
 const router = useRouter()
 const panel = computed(() => PANELS.value.find(p => p.id === route.query.vista)?.id || 'resumen')
+// Only the import adds rows: the others read the monitoring's part of Collection_data.
+provide(MONITORING_PART, () => panel.value !== 'importar')
 // Changing tabs shows the whole list: a butterfly chosen with «En el mapa» or «ver fotos» stays only while you look at it.
 const show = (id: string) => router.replace({ query: { ...route.query, vista: id, individuo: undefined } })
 /** The tab row hides more tabs at its right (a phone): a › there says so and scrolls on. */

@@ -17,8 +17,6 @@ import {
   planRemove,
   planSplit,
   planTerm,
-  regroupTargets,
-  toggleSelection,
   type GroupRow,
   type Plan,
 } from '../clutchGroups'
@@ -59,8 +57,6 @@ describe('typing terms: a space is a plus, «-» a minus', () => {
     expect(parseCounts('6 5')).toEqual([6, 5])
     expect(parseCounts('6+5')).toEqual([6, 5])
     expect(parseCounts('6 -5')).toBeNull()
-    expect(regroupTargets('6 5', 11)).toEqual({ ok: true, targets: [6, 5] })
-    expect(regroupTargets('6 4', 11)).toEqual({ ok: false, reason: 'sum', sum: 10 })
   })
 })
 
@@ -116,12 +112,8 @@ describe('the event behind each term', () => {
   })
 })
 
-describe('selecting groups', () => {
-  it('a tap toggles one; several at once; `only` keeps one', () => {
-    expect(toggleSelection([], 1)).toEqual([1])
-    expect(toggleSelection([1], 0)).toEqual([0, 1])
-    expect(toggleSelection([0, 1], 1)).toEqual([0])
-    expect(toggleSelection([0, 1], 1, true)).toEqual([1])
+describe('naming groups', () => {
+  it('a new group takes the first letter no group uses', () => {
     expect(nextLabel(['A', 'C'])).toBe('B')
   })
 })

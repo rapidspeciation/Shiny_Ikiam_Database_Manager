@@ -1,4 +1,4 @@
-import { computed, ref, watch, type Ref } from 'vue'
+import { ref, watch, type Ref } from 'vue'
 import { api } from '../lib/api'
 import { todayIso } from '../lib/dates'
 import { YOUNG_BATCH, type Draft, type YoungBatch } from '../lib/emerged'
@@ -124,4 +124,3 @@ export const useEmergedState: () => EmergedState = defineScopedState(create)
 
 /** The cards' IDs, upper case. */
 export const heldIds = (drafts: Draft[]) => drafts.map(d => d.id.trim().toUpperCase())
-export const useHeld = (state: EmergedState) => computed(() => heldIds(state.drafts.value))

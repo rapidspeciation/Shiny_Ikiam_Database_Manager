@@ -62,6 +62,77 @@ export function compactRecord(record, { fields = null, allFormulas = false, form
   };
 }
 
+// ------------------------------------------------------------------ long lists, short
+
+/** A list this long or longer is given as a table (tableOf); a shorter one as it is, each item with its names. */
+export const TABLE_FROM = 6;
+const blankCell = v => v === undefined || v === null || v === '';
+/**
+ * A long list of objects without its field names repeated in each: `same`, the fields that say the
+ * same in every item; `columns`, those most items have; and per item the list of its values, in the
+ * columns' order (null: none), its rarer fields as an object at the end (column `more`). `keep`:
+ * fields always in the columns. Short lists: { rows } as they are.
+ */
+export function tableOf(items, { keep = [], from = TABLE_FROM } = {}) {
+  if (items.length < from) return { rows: items };
+  const seen = new Map();
+  for (const item of items)
+    for (const [key, value] of Object.entries(item)) {
+      if (blankCell(value)) continue;
+      const text = JSON.stringify(value);
+      const field = seen.get(key) ?? seen.set(key, { n: 0, text, one: true }).get(key);
+      field.n++;
+      field.one &&= field.text === text;
+    }
+  const same = {};
+  const columns = [];
+  const rare = [];
+  for (const [key, field] of seen) {
+    if (keep.includes(key)) columns.push(key);
+    else if (field.one && field.n === items.length) same[key] = items[0][key];
+    else (field.n * 3 >= items.length ? columns : rare).push(key);
+  }
+  const more = item => {
+    const own = rare.filter(k => !blankCell(item[k]));
+    return own.length ? [Object.fromEntries(own.map(k => [k, item[k]]))] : [];
+  };
+  return {
+    ...(Object.keys(same).length ? { same } : {}),
+    columns: [...columns, ...(rare.length ? ['more'] : [])],
+    rows: items.map(item => [...columns.map(k => (blankCell(item[k]) ? null : item[k])), ...more(item)]),
+  };
+}
+
+/** From this many on, a list of indexes or labels is given as ranges. */
+const RANGES_FROM = 30;
+/**
+ * A long list of indexes (0, 1, 2, 5) or labels (CAM079935, CAM079936…) as one text with its runs of
+ * consecutive ones, in the list's order: "0–2, 5", "CAM079935–CAM079936"; the same label many times,
+ * "A0A ×12". A short list as it is.
+ */
+export function rangesOf(list) {
+  if (!Array.isArray(list) || list.length < RANGES_FROM) return list;
+  const parts = value => {
+    const m = /^(.*?)(\d+)(\D*)$/s.exec(String(value ?? ''));
+    return m && m[2].length < 16 ? { head: m[1], n: Number(m[2]), width: m[2].length, tail: m[3] } : null;
+  };
+  const follows = (a, b) => a && b && a.head === b.head && a.tail === b.tail && b.n === a.n + 1 && (a.width === b.width || (b.width > a.width && String(b.n).length === b.width));
+  const name = value => (blankCell(value) ? '(no label)' : String(value));
+  const out = [];
+  for (let i = 0; i < list.length; ) {
+    let end = i;
+    while (end + 1 < list.length && list[end + 1] === list[i]) end++;
+    if (end > i) out.push(`${name(list[i])} ×${end - i + 1}`);
+    else {
+      while (end + 1 < list.length && follows(parts(list[end]), parts(list[end + 1]))) end++;
+      if (end - i < 2) end = i;
+      out.push(end > i ? `${list[i]}–${list[end]}` : name(list[i]));
+    }
+    i = end + 1;
+  }
+  return out.join(', ');
+}
+
 /*
  * Each sheet's rows, parsed once and kept while the sheet is unchanged: a query
  * (filters, 40 identifiers, a report's counts) reads them from memory instead
@@ -71,11 +142,11 @@ export function compactRecord(record, { fields = null, allFormulas = false, form
  */
 const parsed = new WeakMap();
 /** A sheet's state: changes whenever one of its rows is written, synced or removed (both from indexes). */
-const sheetStamp = (db, sheet) => {
+export const sheetStamp = (db, sheet) => {
   const s = db
-    .prepare('SELECT (SELECT count(*) FROM records WHERE sheet = ? AND missing = 0) n, (SELECT max(updated_at) FROM records WHERE sheet = ?) u')
-    .get(sheet, sheet);
-  return `${s.n}:${s.u}`;
+    .prepare('SELECT count(*) n, max(updated_at) u, total(version) v, total(row_num) r FROM records WHERE sheet = ? AND missing = 0')
+    .get(sheet);
+  return `${s.n}:${s.u}:${s.v}:${s.r}`;
 };
 function sheetEntry(source, mod) {
   const db = dbOf(source);
@@ -149,22 +220,64 @@ function rowsWithIds(source, values, sheet = null) {
       });
     return out;
   }
-  const rows = dbOf(source)
-    .prepare(
-      `SELECT r.id, r.sheet, r.row_num, r.label, r.observed, j.key field, lower(trim(CAST(j.value AS TEXT))) v
-       FROM records r, json_each(r.identity_json) j
-       WHERE r.missing = 0 AND r.row_num > 0 AND r.row_num < 2000000000
-         AND lower(trim(CAST(j.value AS TEXT))) IN (SELECT value FROM json_each(?))
-       ORDER BY r.sheet, r.row_num`,
-    )
-    .all(JSON.stringify([...wanted]));
-  for (const r of rows) {
-    const mod = moduleMap.get(r.sheet);
-    if (!mod || r.row_num <= mod.headerRow) continue;
-    add(r.v, { id: r.id, sheet: r.sheet, row: r.row_num, label: r.label, primary: mod.identityFields[0] === r.field, observed: !!r.observed });
-  }
+  for (const { rows } of idIndexes(dbOf(source)))
+    for (const key of wanted) for (const hit of rows.get(key) ?? []) add(key, { ...hit });
   return out;
 }
+
+/*
+ * The sheets' ID columns, read once: per sheet, Map(idKey → its rows with that ID in some column). A
+ * sheet is read again when it changed (sheetStamp); while nothing was written at all (copy_version,
+ * server/store.mjs) not even that is asked.
+ */
+const idsOf = new WeakMap();
+const ID_INDEX_MS = 10 * 60_000;
+function idIndexes(db) {
+  let version = null;
+  try {
+    version = db.prepare('SELECT n FROM copy_version WHERE id = 1').get()?.n ?? null;
+  } catch {
+    // A database without it: the sheets' own stamps.
+  }
+  const kept = idsOf.get(db) ?? { version: null, sheets: new Map(), list: [], timer: null };
+  idsOf.set(db, kept);
+  // Let go when nobody asks for a while.
+  clearTimeout(kept.timer);
+  kept.timer = setTimeout(() => idsOf.get(db) === kept && idsOf.delete(db), ID_INDEX_MS);
+  kept.timer.unref?.();
+  if (version !== null && kept.version === version) return kept.list;
+  const list = [];
+  for (const mod of [...moduleMap.values()].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    if (!mod.identityFields.length) continue;
+    const stamp = sheetStamp(db, mod.id);
+    let entry = kept.sheets.get(mod.id);
+    if (entry?.stamp !== stamp) {
+      const rows = new Map();
+      for (const r of db
+        .prepare(
+          'SELECT id, row_num, label, observed, identity_json FROM records WHERE sheet = ? AND missing = 0 AND row_num > ? AND row_num < 2000000000 ORDER BY row_num',
+        )
+        .all(mod.id, mod.headerRow)) {
+        const hits = new Map();
+        for (const [field, value] of Object.entries(JSON.parse(r.identity_json || '{}'))) {
+          const key = idKey(value);
+          if (!key) continue;
+          const primary = mod.identityFields[0] === field;
+          const known = hits.get(key);
+          if (known) known.primary ||= primary;
+          else hits.set(key, { id: r.id, sheet: mod.id, row: r.row_num, label: r.label, primary, observed: !!r.observed });
+        }
+        for (const [key, hit] of hits) (rows.get(key) ?? rows.set(key, []).get(key)).push(hit);
+      }
+      kept.sheets.set(mod.id, (entry = { stamp, rows }));
+    }
+    list.push(entry);
+  }
+  return Object.assign(kept, { version, list }).list;
+}
+/** The rows in use with this ID in some ID column of their sheet (`sheet`: only that one's): their recordIds. */
+export const recordsWithId = (source, id, sheet = null) =>
+  (rowsWithIds(source, [id]).get(idKey(id)) ?? []).filter(h => h.observed && (!sheet || h.sheet === sheet)).map(h => h.id);
 
 const rowName = h => `${h.sheet} row ${h.row} (${h.observed ? h.label : `${h.label}, an empty pre-made row`}, recordId ${h.id})`;
 
@@ -527,8 +640,8 @@ const EVERY_COLUMN = '*';
  * find_records: the rows within the size budget, as a table: `columns` (id,
  * row, label, then the fields: those given, else the sheet's key columns and
  * those filtered on) and `rows`, one list of values per row (null = empty
- * cell), formula texts apart by row id. Only their ids (idsOnly), or every
- * non-empty cell of each row (fields ["*"]).
+ * cell), formula texts apart by row id. Only id, row and label (idsOnly), or
+ * every non-empty cell of each row (fields ["*"]: `found`, objects).
  */
 export function findRecords(db, args, { budget = FIND_BUDGET } = {}) {
   const selected = selectRecords(db, args);
@@ -536,7 +649,7 @@ export function findRecords(db, args, { budget = FIND_BUDGET } = {}) {
   const { mod, rows, missing } = selected;
   const idsOnly = args.idsOnly === true;
   const every = Array.isArray(args.fields) && args.fields.length === 1 && args.fields[0] === EVERY_COLUMN;
-  let columns = null;
+  let columns = idsOnly ? [] : null;
   let keyed = false;
   if (args.fields !== undefined && !idsOnly && !every) {
     if (!Array.isArray(args.fields) || !args.fields.length) return { error: 'fields must be a list of columns' };
@@ -566,7 +679,7 @@ export function findRecords(db, args, { budget = FIND_BUDGET } = {}) {
     const record = idsOnly ? item.record : withFormulas(db, item.record);
     const near = placed ? { distanceKm: distance } : {};
     let row, extra;
-    if (idsOnly) row = { id: record.id, row: record.row, label: record.label, ...near };
+    if (idsOnly) row = [record.id, record.row, record.label, ...(placed ? [distance] : [])];
     else {
       const compact = compactRecord(record, { fields, allFormulas: args.formulas === true, formulaColumns: false, inSheet: true });
       if (!columns) row = { ...compact, ...near };
@@ -646,11 +759,13 @@ export function countRecords(db, args) {
   }
   const names = groups.map(g => (g.part ? `${g.key}:${g.part}` : g.key));
   const sorted = [...counts.values()].sort((a, b) => b.n - a.n || String(a.values).localeCompare(String(b.values)));
-  const groupsOf = list => list.map(g => ({ ...Object.fromEntries(names.map((name, i) => [name, g.values[i]])), n: g.n }));
+  // Many groups as a table: a list per group, its values then its count.
+  const table = sorted.length >= TABLE_FROM;
+  const groupsOf = list => list.map(g => (table ? [...g.values, g.n] : { ...Object.fromEntries(names.map((name, i) => [name, g.values[i]])), n: g.n }));
   const more = kept => (sorted.length > kept ? { truncated: true, next: `${sorted.length - kept} more groups not shown (the smallest): add filters` } : {});
   // Up to 300 groups, fewer when they are long texts (notes).
   const shown = Math.min(sorted.length, 300);
-  return fitList({ ...out, groupBy: names, groups: groupsOf(sorted.slice(0, shown)), ...more(shown) }, 'groups', RESULT_BUDGET - 500, more).out;
+  return fitList({ ...out, groupBy: names, ...(table ? { columns: [...names, 'n'] } : {}), groups: groupsOf(sorted.slice(0, shown)), ...more(shown) }, 'groups', RESULT_BUDGET - 500, more).out;
 }
 
 export const FILTERS_DOC =
@@ -700,6 +815,7 @@ export const RECORD_TOOLS = [
       description: [
         'Count the rows of one sheet matching `filters` and/or `near` (as in find_records), in total and per group (`groupBy`: up to 3 columns; a date column as "Collection_date:year" or ":month"; empty cells as "(empty)"). Pre-made rows are not counted. Across sheets, or conditions between columns: `query`.',
         '- A text column as groupBy (e.g. Notes) gives each distinct text once with its count: a quick way to read and classify notes.',
+        '- From 6 groups on, groups are returned as a compact table (`columns` + positional arrays).',
       ].join('\n'),
       parameters: {
         type: 'object',

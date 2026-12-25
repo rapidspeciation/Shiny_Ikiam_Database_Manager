@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ChoiceField from '../components/ChoiceField.vue'
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   Plus,
@@ -19,7 +19,8 @@ import {
   List,
   Table2,
 } from 'lucide-vue-next'
-import SheetGrid from '../components/SheetGrid.vue'
+import type SheetGridComponent from '../components/SheetGrid.vue'
+const SheetGrid = defineAsyncComponent(() => import('../components/SheetGrid.vue'))
 import SearchResults from '../components/search/SearchResults.vue'
 import CellHistory from '../components/search/CellHistory.vue'
 import SheetAsOf from '../components/search/SheetAsOf.vue'
@@ -93,7 +94,7 @@ const row = ref(rowParam(route.query.hoja, route.query.fila))
 /** The search a result was opened from (and the sheet then first), to go back to it. */
 const lastSearch = ref<{ text: string; sheet: string } | null>(null)
 const showUnused = ref(false)
-const grid = ref<InstanceType<typeof SheetGrid>>()
+const grid = ref<InstanceType<typeof SheetGridComponent>>()
 // "Revisión de datos" is its own tab now (Revisión); old links to it land there (also when Tablas is already open).
 const toRevision = (query: typeof route.query) =>
   query.revision === '1' && router.replace({ path: '/revision', query: query.hoja ? { hoja: query.hoja } : {} })

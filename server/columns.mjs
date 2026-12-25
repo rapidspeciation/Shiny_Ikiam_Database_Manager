@@ -84,14 +84,6 @@ export function headerLayout(sheet, headerRow) {
   };
 }
 
-/** The layout the profile describes, for local test sheets built from it. */
-export function profileLayout(sheet) {
-  const mod = moduleMap.get(sheet);
-  const cells = [];
-  for (const f of mod.fields) cells[f.column] ??= { userEnteredValue: { stringValue: f.key } };
-  return headerLayout(sheet, { cells });
-}
-
 /** Same column map (so rows read with one layout can be compared with another). */
 export function sameLayout(a, b) {
   if (!a || !b || a.columns.size !== b.columns.size) return false;

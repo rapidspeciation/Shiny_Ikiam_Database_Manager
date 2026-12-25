@@ -7,10 +7,13 @@ import {
   keepChoice,
   listQuery,
   pagePath,
+  placeOf,
   proposalPage,
+  withRows,
   type ChatEntry,
   type ChatScope,
 } from '../proposalChats'
+import type { Proposal } from '../proposals'
 
 const open = (chat: string, title = 'Cuaderno'): ChatScope => ({ chat, how: 'open', title })
 const chats: ChatEntry[] = [
@@ -31,7 +34,7 @@ describe('proposals by T3 chat', () => {
 
   it('asks for the chat chosen, says which one it follows, waits unless told not to', () => {
     const q = new URLSearchParams(listQuery({ chosen: 'auto', follow: open('a'), revision: 'x.3' }).split('?')[1])
-    expect(Object.fromEntries(q)).toEqual({ all: '1', chat: 'auto', follow: 'a', wait: '1', revision: 'x.3' })
+    expect(Object.fromEntries(q)).toEqual({ all: '1', chat: 'auto', follow: 'a', wait: '1', revision: 'x.3', lean: '1' })
     const one = new URLSearchParams(listQuery({ chosen: 'auto', follow: null, only: 'p1', revision: '', wait: false }).split('?')[1])
     expect(Object.fromEntries(one)).toEqual({ all: '1', chat: 'auto', only: 'p1', revision: '' })
     // The chat the T3 frame shows (its bridge).
@@ -44,6 +47,23 @@ describe('proposals by T3 chat', () => {
     const have = listQuery({ chosen: 'auto', follow: null, revision: 'x.3', have: ['d1', 'd2'] })
     expect(new URLSearchParams(have.split('?')[1]).get('have')).toBe('d1,d2')
     expect(listQuery({ chosen: 'auto', follow: null, revision: 'x.3', have: [] })).not.toContain('have')
+    // Those whose rows it has come whole again; one proposal alone always does.
+    const rows = listQuery({ chosen: 'auto', follow: null, revision: 'x.3', rows: ['p1', 'p2'] })
+    expect(new URLSearchParams(rows.split('?')[1]).get('rows')).toBe('p1,p2')
+    expect(listQuery({ chosen: 'auto', follow: null, only: 'p1', revision: 'x.3', rows: ['p1'] })).not.toMatch(/lean|rows/)
+  })
+
+  it('a card keeps its place in the list once its rows arrive', () => {
+    const change = (row: number | null, over = {}) => ({ row, sheet: 'Insectary_data', values: {}, ...over })
+    const whole = { id: 'p1', changes: [change(4, { gap: true }), change(9), change(null)], digest: 'd' } as unknown as Proposal
+    expect(placeOf(whole)).toEqual({ sheet: 'Insectary_data', row: 9 })
+    expect(placeOf({ ...whole, changes: [] })).toEqual({ sheet: '' })
+    const head = { id: 'p1', changes: [], lean: { rows: 2, sheet: 'Insectary_data', row: 7 } } as unknown as Proposal
+    const loaded = withRows(head, whole)
+    expect(loaded.lean).toBeUndefined()
+    expect(loaded.changes).toHaveLength(3)
+    expect(placeOf(loaded)).toEqual({ sheet: 'Insectary_data', row: 7 })
+    expect(placeOf(withRows(loaded, whole))).toEqual({ sheet: 'Insectary_data', row: 7 })
   })
 
   it('the selector: the chat T3 shows, each chat with its count, those outside T3, all', () => {

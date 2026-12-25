@@ -9,6 +9,8 @@
 // racks: [entry], xlsx?, drive? }, an entry = { reading, rack_id, code_beside, confirmed, estanteria,
 // fila_de_rack, caja, fill, empty } as given, plus what depositState works out for the table (wells …).
 
+import { DatabaseSync } from 'node:sqlite';
+import { sourceState } from './replica.mjs';
 import { COLS, RACK_ID, ROW_LETTERS, ROWS, WELLS, fillOrder, sequenceFit, wellOf } from './rack-reader.mjs';
 import { moduleMap } from './schema.mjs';
 import { msg } from './messages.mjs';
@@ -274,20 +276,53 @@ function tubesIn(rows, known) {
   return found;
 }
 
+/** What the sheets' copy would be made from now (sourceState), kept while the app's database is as it was. */
+const states = new WeakMap();
+function stateNow(store, again = false) {
+  const version = store.copyVersion?.() ?? null;
+  const hit = states.get(store);
+  if (!again && version !== null && hit?.version === version) return hit.state;
+  const state = sourceState(store.db);
+  states.set(store, { version, state });
+  return state;
+}
+/**
+ * The rows holding some tubes, by the index of the sheets' copy (`copy`: its file, server/replica.mjs), or null when
+ * there is no copy or the workbook changed since it was made: the caller reads every row then.
+ */
+function rowsByCopy(store, copy, ids) {
+  let db = null;
+  try {
+    db = new DatabaseSync(copy, { readOnly: true });
+    const made = db.prepare("SELECT value FROM _meta WHERE key = 'state'").get()?.value;
+    if (!made || (made !== stateNow(store) && made !== stateNow(store, true))) return null;
+    const found = db.prepare('SELECT DISTINCT _id FROM tubes WHERE tube IN (SELECT value FROM json_each(?))').all(JSON.stringify(ids));
+    return store.db
+      .prepare('SELECT sheet, row_num, values_json FROM records WHERE missing = 0 AND id IN (SELECT value FROM json_each(?)) ORDER BY rowid')
+      .all(JSON.stringify(found.map(r => r._id)));
+  } catch {
+    return null;
+  } finally {
+    db?.close();
+  }
+}
+
 /**
  * Tube IDs looked up in every tube column of the workbook (tubes_lookup): per ID the rows holding it and its
  * places in the tube-locations sheet (tubesIn); `location`: the first of them; `not_found`: IDs no row has.
+ * `copy`: the sheets' copy, whose index of tubes is used while it is up to date.
  */
-export function lookupTubes(store, list) {
+export function lookupTubes(store, list, { copy = null } = {}) {
   const ids = [...new Set(list.map(upper).filter(Boolean))].slice(0, 2000);
-  const rows = ids.length
+  const indexed = ids.length && copy ? rowsByCopy(store, copy, ids) : null;
+  const rows = indexed ?? (ids.length
     ? store.db
         .prepare(
           `SELECT DISTINCT r.sheet, r.row_num, r.values_json FROM records r, json_each(r.values_json) j
            WHERE r.missing = 0 AND j.type = 'text' AND upper(trim(j.value)) IN (SELECT value FROM json_each(?))`,
         )
         .all(JSON.stringify(ids))
-    : [];
+    : []);
   const asked = new Set(ids);
   const found = tubesIn(rows, id => asked.has(id));
   const tubes = ids.map(id => {

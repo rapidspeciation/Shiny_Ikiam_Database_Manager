@@ -1032,16 +1032,6 @@ export function walkMarkRoles(rows: TableRow[], date: string, captures: Capture[
   return items.map(item => (item ? roles.get(item.key)! : null))
 }
 
-/** Rows per field mark (upper case). */
-export function markIndex(rows: TableRow[]): Map<string, TableRow[]> {
-  const out = new Map<string, TableRow[]>()
-  for (const row of rows.filter(hasMark)) {
-    const id = String(row.values.FieldMark_ID).trim().toUpperCase()
-    out.set(id, [...(out.get(id) || []), row])
-  }
-  return out
-}
-
 /**
  * A message as its Spanish text (the key of the translations) and the values
  * that fill it. This file also runs on the server, without the interface
@@ -1542,21 +1532,6 @@ export function sectionsByMonth(rows: TableRow[]) {
     out.set(month, counts)
   }
   return new Map([...out].sort((a, b) => b[0].localeCompare(a[0])))
-}
-
-/** Per calendar month and year: individuals, new marks and recaptures. */
-export function monthsByYear(rows: TableRow[], recaptures = recaptureIds(rows)) {
-  const out = new Map<string, { total: number; marked: number; recaptured: number }>()
-  for (const row of rows) {
-    const month = monthOf(row)
-    if (!month) continue
-    const cell = out.get(month) || { total: 0, marked: 0, recaptured: 0 }
-    cell.total++
-    if (recaptures.has(row.id)) cell.recaptured++
-    else if (text(row.values.Release_Collect) === 'Mark_Released') cell.marked++
-    out.set(month, cell)
-  }
-  return out
 }
 
 // ------------------------------------------- pairing walk points with sheet rows

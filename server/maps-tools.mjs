@@ -331,7 +331,7 @@ export const MAPS_TOOLS = [
         "- Each specimen: the database's species, subspecies, sex; `model` (the Wings Gallery's species/subspecies top 3 and the sex model's call, with `sex_trusted` false and `sex_not_trusted` saying why when the model is not trusted for it: not a Supported call, or a species on the model's unreliable list); `envelope` (the envelope's text lines as the reader read them, and its model); `differs` (where the model or envelope disagree with the database).",
         '- `life_stage`: the collection photos are of adults; for eggs, larvae or pupae use taxon_photos.',
         '- `photo_sheet: true`: `photo_sheets`, contact sheets (3 by 3 numbered tiles) of the specimens\' photos to look at and pick from; then send_sheet_photos sends those chosen.',
-        '- `markdown`: ready to put in the reply as it is. The first `thumbnails` specimens (default 4, at most 8) in full: a 600 px photo, the wings and envelope crops (each linked to the full photo), the model output and the envelope lines; the rest one plain line each.',
+        '- `markdown`: ready to put in the reply as it is. The first `thumbnails` specimens (default 4, at most 8) in full: a 600 px photo, the wings and envelope crops (each linked to the full photo), the model output and the envelope lines; the rest one plain line each. Duplicate photo links already in `markdown` are omitted from `specimens`.',
         'Model output and envelope readings are not checked: say so, never give them as facts. The database is the record. The gallery site is rebuilt when its update runs (update_websites): a specimen added since may not be there yet.',
       ].join('\n'),
       parameters: {
@@ -762,12 +762,14 @@ function plainMarkdown(s) {
 
 /**
  * A specimen as the answer's JSON gives it: the preview and crop URLs only in the Markdown, the models' names in
- * `models`; past the detailed ones, the models' first answer only.
+ * `models`; past the detailed ones, the models' first answer only. `inMarkdown`: the Markdown goes with it, so the
+ * full photo link is not repeated while keeping structured model and envelope fields intact.
  */
-function compactSpecimen(s, detailed) {
+const hasPhoto = s => !!(s.photos.dorsal || s.photos.ventral);
+function compactSpecimen(s, detailed, inMarkdown = false) {
   const { species_model, sex_model, ...model } = s.model ?? {};
   const first = list => list?.[0] ?? null;
-  const photo = x => x && (({ preview, wings, ...rest }) => rest)(x);
+  const photo = x => x && (({ preview, wings, full, ...rest }) => (inMarkdown ? rest : { ...rest, full }))(x);
   return {
     ...s,
     photos: { dorsal: photo(s.photos.dorsal), ventral: photo(s.photos.ventral) },
@@ -781,7 +783,7 @@ function compactSpecimen(s, detailed) {
  * each (the rest are counted: the gallery link has them).
  */
 export function specimensMarkdown(shown, detailed) {
-  const full = shown.slice(0, detailed).filter(s => s.photos.dorsal || s.photos.ventral);
+  const full = shown.slice(0, detailed).filter(hasPhoto);
   const rest = shown.filter(s => !full.includes(s));
   const rows = rest.slice(0, PLAIN_ROWS).map(plainMarkdown);
   if (rest.length > PLAIN_ROWS) rows.push(`- and ${rest.length - PLAIN_ROWS} more (in \`specimens\` and the gallery link)`);
@@ -869,7 +871,7 @@ export function createMapsTools({
   const adminAreas = createAdminAreas({ dir: cacheDir ? join(cacheDir, 'admin') : null, fetchImpl });
   const photoFiles = createPlantPhotos({ dir: cacheDir ? join(cacheDir, 'plant-photos') : null, fetchImpl });
   const sheets = cacheDir ? createPhotoSheets({ dir: join(cacheDir, 'photo-sheets'), fetchImpl, ...(sheetOptions ?? {}) }) : null;
-  // What each gallery photo shows (scripts/plant-photo-tags: leaves, habit, flower, fruit…), by iNaturalist photo
+  // What each gallery photo shows (tools/plant-photo-tags: leaves, habit, flower, fruit…), by iNaturalist photo
   // number, from the cache folder; read again when the file changes. Without it, photos are not told apart by view.
   let tagsKept = null;
   const photoTags = () => {
@@ -3225,7 +3227,7 @@ export function createMapsTools({
       ...(sheet ?? {}),
       found: found.length,
       shown: shown.length,
-      specimens: shown.map((s, i) => compactSpecimen(s, i < thumbs)),
+      specimens: shown.map((s, i) => compactSpecimen(s, i < thumbs, !sheet?.photo_sheets?.length && i < PLAIN_ROWS)),
       models,
       gallery: url,
       ...(url && !byFilters && found.length > URL_CAMS ? { gallery_note: `The link holds the first ${URL_CAMS} of ${found.length} CAM IDs.` } : {}),

@@ -14,8 +14,8 @@ import { channelChanged, updateAvailable } from './lib/updates'
 import { useLive } from './stores/live'
 import { usePending } from './stores/pending'
 import { useSession } from './stores/session'
-import { loadSpecimens } from './lib/specimens'
-import { useTables } from './stores/tables'
+import { loadSpecimens, updateSpecimens } from './lib/specimens'
+import { type ServerRecord, useTables } from './stores/tables'
 
 // Loaded with the Asistente tab, not before.
 const T3Host = defineAsyncComponent(() => import('./components/T3Host.vue'))
@@ -43,16 +43,35 @@ watch(
     if (name !== before) tables.$reset()
     // The last person's check and automatic save must not fire into this session (stores/pending.ts).
     if (name !== before) pending.stopTimers()
-    void loadSpecimens(false)
+    // Read when a page first shows a butterfly's name (lib/specimens.ts).
+    loadSpecimens(!!name)
     if (!name) return live.stop()
-    void loadSpecimens(true)
     pending.restore()
     tables.follow()
     // The workbook's state, saves waiting for Google, everyone's Emergidos and Clutches entries (stores/live.ts).
     live.start()
   },
 )
-watch(() => pending.lastSaved, saved => { if (session.user && saved?.identity) void loadSpecimens(true) })
+// The names a save changed: only the entries of its rows are asked for. Entries kept in the app are not in the sheet yet.
+// Remote refreshes or forced reloads of Collection_data / Insectary_data also refresh the loaded index.
+let savedRecords: ServerRecord[] = []
+tables.$onAction(({ name, args, after }) => {
+  if (name === 'merge') after(() => void savedRecords.push(...(args[0] as ServerRecord[])))
+  if (name === 'refresh' || (name === 'load' && args[1] === true)) {
+    const mod = args[0] as string
+    if (mod === 'Collection_data' || mod === 'Insectary_data') {
+      const before = tables.versions[mod] || 0
+      after(() => {
+        if (session.user && (tables.versions[mod] || 0) !== before) void updateSpecimens(null)
+      })
+    }
+  }
+})
+watch(() => pending.lastSaved, saved => {
+  const records = savedRecords
+  savedRecords = []
+  if (session.user && saved?.identity && saved.where !== 'app') void updateSpecimens(records.length ? records : null)
+})
 // A change there may be one of this device's saves that waited for Google, now written (or refused).
 watch(
   () => live.ticks,

@@ -162,18 +162,6 @@ export function flagText(flag: PhotoFlag | (PhotoExample & { kind: CheckKind }))
   }
 }
 
-export const changeLabel = (change: PhotoChange): string =>
-  ({
-    new: t('nueva'),
-    folder: t('carpeta nueva'),
-    rename: t('renombrada'),
-    relink: t('enlazada de nuevo'),
-    remove: t('fila vaciada'),
-    duplicate: t('repetida: vaciada'),
-    move: t('movida'),
-    details: t('dueño o tamaño'),
-  })[change]
-
 /** The checks that found something, the most frequent first. */
 export function foundChecks(checks: PhotoChecks | WingChecks | null | undefined): { kind: CheckKind; count: number; examples: PhotoExample[] }[] {
   if (!checks) return []
@@ -193,22 +181,9 @@ export function rowsToWrite(sync: PhotoSync, skipNew: ReadonlySet<string>, skipC
   return Math.max(left, 0)
 }
 
-/** The rows that would be written, as the ticks are: a new row (or a new folder's own) by `skipNew`, a changed one by `skipChanges`. */
-export function rowsWanted(rows: PhotoRow[], skipNew: ReadonlySet<string>, skipChanges: ReadonlySet<string>): PhotoRow[] {
-  if (!skipNew.size && !skipChanges.size) return rows
-  return rows.filter(r => (r.change === 'new' || r.change === 'folder' ? !skipNew.has(r.folder) : !skipChanges.has(r.folder)))
-}
-
 /** How far the writing is, 0–100. */
 export const progressPercent = (p: PhotoProgress | undefined): number =>
   !p?.total ? 0 : Math.min(100, Math.round(((p.written ?? 0) / p.total) * 100))
-
-/** The rows shown: all, those to look at, or those flagged for one thing. */
-export function filterRows(rows: PhotoRow[], show: 'all' | 'flagged' | CheckKind): PhotoRow[] {
-  if (show === 'all') return rows
-  if (show === 'flagged') return rows.filter(r => r.checks?.length)
-  return rows.filter(r => r.checks?.some(c => c.kind === show))
-}
 
 // ------------------------------------------------------------ the files put in order (organize_photos)
 /**

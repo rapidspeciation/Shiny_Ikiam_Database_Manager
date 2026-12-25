@@ -17,6 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { msg, msgn, tpl } from './messages.mjs';
 import { comparable, moduleMap } from './schema.mjs';
 import { formulaRowShift } from './sheets.mjs';
+import { TABLE_FROM, tableOf } from './records-tool.mjs';
 import { RESULT_BUDGET, fitList } from './tool-budget.mjs';
 
 /** Purpose → label shown to people (Spanish, like the rest of the app). */
@@ -605,7 +606,6 @@ export function summaryMessage({ purpose, rows = 0, newRows = 0, labels = [] }) 
   if (items.length <= 6) return msg('{head}: {items}', { head, items });
   return msg('{head}: {items} y {more} más', { head, items: items.slice(0, 6), more: items.length - 6 });
 }
-export const summaryText = group => summaryMessage(group).text;
 
 /**
  * One group with its saves and every change (sheet, row, record label, field,
@@ -1148,13 +1148,15 @@ function readable(sheet, field, value, formulas = true) {
   if (type === 'date' && typeof value === 'number') return new Date(EPOCH + Math.round(value) * DAY).toISOString().slice(0, 10);
   return value;
 }
+/** An empty cell said, in a table where null is a field a row does not have. */
+const orEmpty = value => (value === null || value === undefined || value === '' ? '(empty)' : value);
 const local = iso =>
   new Intl.DateTimeFormat('es-EC', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Guayaquil' }).format(new Date(iso));
 
 const selectionProps = {
   groupIds: { type: 'array', items: { type: 'string' }, description: 'Whole saves (group ids from list_history)' },
   actionIds: { type: 'array', items: { type: 'string' }, description: 'Single saves inside a group (actions[].id)' },
-  changeIds: { type: 'array', items: { type: 'string' }, description: 'Single cells (changes[].id); only these are undone' },
+  changeIds: { type: 'array', items: { type: 'string' }, description: 'Single cells (get_history_group changes[].id); only these are undone' },
 };
 
 export const HISTORY_TOOLS = [
@@ -1193,6 +1195,7 @@ export const HISTORY_TOOLS = [
         [
           'A group of the Historial (`id`: a group id, or any action id inside it), or one save alone (`actionId`), with its changes: sheet, row, record label, field, before → after, and whether it was already undone. Give the person its `url`.',
           '- recordId, field and text keep only the changes that match; `cells` counts them.',
+          '- From 6 changes on they come as lists in the order of `columns`, what all of them share in `same`; `changeIds: true` adds each change id (to undo single cells).',
           '- Formula cells read "(formula)" (`formulas: true` gives their text); saves with nothing to show are counted in savesWithoutChanges.',
           '- Up to maxChanges changes per answer, fewer when they are long; `next` is the offset of the rest.',
         ].join('\n'),
@@ -1205,6 +1208,7 @@ export const HISTORY_TOOLS = [
           field: { type: 'string', description: 'Column name' },
           text: { type: 'string', description: 'Label, field or value' },
           maxChanges: { type: 'integer', description: 'Default 150' },
+          changeIds: { type: 'boolean' },
           formulas: { type: 'boolean' },
           offset: { type: 'integer' },
         },
@@ -1244,6 +1248,7 @@ export const HISTORY_TOOLS = [
       description:
         [
           'What undoing would do, without writing: each cell with its value now and the value it goes back to, and conflicts (a cell edited again later: undo that later save first, or correct the cell with `propose_changes`; a row gone).',
+          'From 6 cells on, `changes` and `conflicts` are { same, columns, rows }: what they all share, then a list per cell.',
           'Pass a whole group, some of its saves, or single changes. Show the result to the person in a few lines and ask before `undo_edits`.',
         ].join('\n'),
       parameters: { type: 'object', properties: selectionProps },
@@ -1379,9 +1384,22 @@ export async function runHistoryTool(store, name, args = {}, context = {}, { pub
           });
         });
         const next = offset + max < cells ? offset + max : null;
+        // Many changes as one table over the saves, their ids only when asked.
+        const flat = actions.flatMap(a => a.changes);
+        let table = {};
+        if (flat.length >= TABLE_FROM) {
+          const { rows, ...head } = tableOf(
+            flat.map(({ id, ...c }) => ({ ...(args.changeIds === true ? { id } : {}), ...c, before: orEmpty(c.before), after: orEmpty(c.after) })),
+            { keep: ['id'] },
+          );
+          table = head;
+          let at = 0;
+          for (const a of actions) a.changes = rows.slice(at, (at += a.changes.length));
+        }
         return {
           ...brief(group),
           ...(group.movedOnly ? { note: 'Rows inserted or deleted above moved these rows: their formulas followed, nothing was edited.' } : {}),
+          ...table,
           actions,
           ...(quiet ? { savesWithoutChanges: quiet } : {}),
           cells,
@@ -1419,13 +1437,18 @@ export async function runHistoryTool(store, name, args = {}, context = {}, { pub
       });
       if (out.rows) return { rows: out.rows, ...(out.others.length ? { others: out.others } : {}) };
       const flags = c => `${c.isNew ? ' (new row)' : ''}${c.undone ? ' (undone later)' : ''}`;
+      // A reason many saves share (an import, a long session), said once.
+      const times = new Map();
+      for (const s of out.saves) if (s.reason?.length > 40) times.set(s.reason, (times.get(s.reason) ?? 0) + 1);
+      const names = new Map([...times].filter(([, n]) => n > 1).map(([reason], i) => [reason, `r${i + 1}`]));
       const view = {
         row: out.row,
+        ...(names.size ? { reasons: Object.fromEntries([...names].map(([reason, key]) => [key, reason])) } : {}),
         saves: out.saves.map(s => ({
           at: local(s.createdAt),
           who: s.actorName ?? s.actor,
           purpose: PURPOSES[s.purpose] ?? s.purpose,
-          ...(s.reason ? { reason: s.reason } : {}),
+          ...(s.reason ? { reason: names.get(s.reason) ?? s.reason } : {}),
           ...(UNDOABLE.has(s.status) ? {} : { status: s.status }),
           cells: s.cells.map(c => `${c.field}: ${shown(c.sheet, c.field, c.before)} → ${shown(c.sheet, c.field, c.after)}${flags(c)}`),
           url: url(`#/historial?accion=${s.actionId}`),
@@ -1461,10 +1484,15 @@ export async function runHistoryTool(store, name, args = {}, context = {}, { pub
         back: readable(c.sheet, c.field, c.after),
         ...(c.reason ? { conflict: c.reason } : {}),
       });
+      const cells = list => {
+        const rows = list.map(cell);
+        return rows.length < TABLE_FROM ? rows : tableOf(rows.map(c => ({ ...c, now: orEmpty(c.now), back: orEmpty(c.back) })));
+      };
       const view = {
         eligible: preview.eligible,
-        changes: preview.changes.map(cell),
-        conflicts: preview.conflicts.map(cell),
+        total: preview.changes.length,
+        changes: cells(preview.changes),
+        conflicts: cells(preview.conflicts),
         // Rows the save inserted (a suffixed Insectary ID): undoing deletes them and the rows below move up.
         ...(preview.rowDeletes?.length ? { rowsDeleted: preview.rowDeletes.map(d => ({ label: d.label, sheet: d.sheet, row: d.row })) } : {}),
       };
@@ -1480,7 +1508,7 @@ export async function runHistoryTool(store, name, args = {}, context = {}, { pub
       const undo = result.action ?? result.actions?.[0];
       return {
         status: result.status,
-        undone: view.changes.length,
+        undone: preview.changes.length,
         ...(undo ? { undoAction: undo.id, url: url(`#/historial?grupo=${undo.id}`) } : {}),
       };
     }

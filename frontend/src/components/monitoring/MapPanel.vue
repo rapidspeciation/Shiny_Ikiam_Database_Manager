@@ -35,7 +35,7 @@ import { useSession } from '../../stores/session'
  * The filters and layers live in the page link, so a view can be shared.
  */
 const session = useSession()
-const { rows, tracks, tracksLoaded, loadTracks, outsideRecaptures } = useMonitoring()
+const { rows, tracks, tracksLoaded, loadTracks, trackLines, loadTrackLines, outsideRecaptures } = useMonitoring()
 const route = useRoute()
 const router = useRouter()
 
@@ -396,7 +396,7 @@ function popup(walk: StoredTrack, c: StoredCapture) {
 function gpsPieces(t: StoredTrack) {
   const pieces: [number, number][][] = [[]]
   let last: [number, number] | null = null
-  for (const p of t.track) {
+  for (const p of trackLines.value.get(t.id) ?? []) {
     const here: [number, number] = [p[0], p[1]]
     if (last && distance(last, here) > 60) pieces.push([])
     pieces.at(-1)!.push(here)
@@ -579,7 +579,9 @@ onBeforeUnmount(() => {
   map?.remove()
   map = null
 })
-watch([points, shownWalks, colorBy, mode, showTransects, showGps, showRecaptures, heatRadius, rows], draw)
+watch([points, shownWalks, colorBy, mode, showTransects, showGps, showRecaptures, heatRadius, rows, trackLines], draw)
+// The walks' GPS lines are read only when shown.
+watch([showGps, shownWalks], () => showGps.value && void loadTrackLines(shownWalks.value.map(w => w.id)), { immediate: true })
 /** Choosing one butterfly zooms to its captures. */
 function fitIndividual() {
   if (!map || !individual.value || !points.value.length) return

@@ -153,6 +153,9 @@ test('partial apply is marked for review with current field values and cannot be
 
 test('search_text reads exact rows through the tools', async () => {
   const { db, call } = fixture();
+  db.exec('CREATE TABLE records (id TEXT, sheet TEXT, row_num INTEGER, label TEXT, version INTEGER, updated_at TEXT, missing INTEGER, observed INTEGER, values_json TEXT, formulas_json TEXT, identity_json TEXT)');
+  for (const r of [specimen, stock])
+    db.prepare("INSERT INTO records VALUES (?,?,?,?,1,'2026-01-01',0,1,?,'{}','{}')").run(r.id, r.sheet, r.row, '', JSON.stringify(r.values));
   const found = await call(alice, 'search_text', { query: 'A0A' });
   assert.deepEqual(found.records.map(r => r.id), ['r-1']);
   assert.match((await call(alice, 'search_text', { query: ' ' })).error, /needs `query`/);

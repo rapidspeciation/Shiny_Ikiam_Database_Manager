@@ -31,7 +31,6 @@ import {
   PROFILE_STALE_DAYS,
   dailySync,
   startDailySync,
-  DAILY_SYNC_HOUR_EC,
 } from '../server/monitoring.mjs';
 import { retryable } from '../tools/wikiloc/lib.mjs';
 import { createWalkIds } from '../server/walk-ids.mjs';
@@ -297,7 +296,6 @@ test("/health's wikiloc: failing after a failed import until one works, stale pr
 const ec = (day, h, m = 0) => Date.parse(`${day}T00:00:00Z`) + (h + 5) * 3600_000 + m * 60_000;
 
 test('the daily check queues «Buscar nuevos» once a day from 21:00 Ecuador, never twice at once; a fake worker runs it', async t => {
-  assert.equal(DAILY_SYNC_HOUR_EC, 21);
   const s = store();
   t.mock.method(console, 'log', () => {});
   // No profile followed: nothing to do.

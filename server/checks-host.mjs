@@ -12,9 +12,12 @@
 // results write (first seen and solved, «Resueltos») the app writes from them.
 // No worker (all in the app's thread, as before): an in-memory database (tests),
 // ASSISTANT_WORKER=0, or a worker that failed three times in a minute (server/worker-slot.mjs).
-import { allIssues, cachedIssues, issuesStamp, keepIssues, useChecksRunner } from './checks.mjs';
-import { alertsEntry, alertsStamp, cachedAlerts, keepAlerts, useAlertsRunner } from './alerts.mjs';
+// The assistant's workers (server/assistant-worker.mjs) ask the app for these results instead of
+// scanning the workbook themselves (serveChecks, sharedChecks): one scan serves them all.
+import { allIssues, cachedIssues, freshIssues, issuesStamp, keepIssues, latestIssues, useChecksRunner } from './checks.mjs';
+import { alertsEntry, alertsStamp, cachedAlerts, freshAlerts, keepAlerts, useAlertsRunner } from './alerts.mjs';
 import {
+  allSuggestions,
   cachedSuggestions,
   keepSuggestions,
   suggestionsHere,
@@ -210,4 +213,131 @@ export function createChecksHost({
       worker.close();
     },
   };
+}
+
+/** How long a proposal waits for the app to say which issues it knows, before going on without them. */
+const LATEST_MS = 1500;
+
+/**
+ * The app's side of sharedChecks: answers one of the assistant's workers, over its `port`, with the
+ * issues, suggested edits and alerts the app has or finds in the Revisión worker (`checks`: createChecksHost).
+ * Without that worker it answers `none`: the asker scans on its own, so the app's thread never does it for it.
+ */
+export function serveChecks(port, { store, checks }) {
+  const shared = {
+    issues: { fresh: () => freshIssues(store), latest: () => latestIssues(store) },
+    suggestions: { fresh: () => allSuggestions(store) },
+    alerts: { fresh: async () => ({ value: await freshAlerts(store), stamp: cachedAlerts(store)?.stamp ?? null }) },
+  };
+  port.on('message', async m => {
+    const reply = out => {
+      try {
+        port.postMessage({ id: m.id, ...out });
+      } catch (e) {
+        port.postMessage({ id: m.id, error: { message: e.message, code: e.code ?? null } });
+      }
+    };
+    const kind = shared[m?.type];
+    if (!kind || checks?.mode !== 'worker' || checks.status?.().mode === 'degraded' || store.closed) return reply({ none: true });
+    try {
+      const entry = m.wait ? await kind.fresh() : (await kind.latest())?.entry ?? null;
+      // The scan the asker holds already is not sent again (some thousands of issues).
+      reply(entry?.stamp && entry.stamp === m.have ? { same: true } : { entry });
+    } catch (e) {
+      reply({ error: { message: e.message, code: e.code ?? null } });
+    }
+  });
+  port.unref?.();
+}
+
+/**
+ * For a worker of the assistant: freshIssues, latestIssues, readyIssues, allSuggestions and
+ * freshAlerts of its `store` ask the app over `port` (serveChecks), and are worked out here only
+ * when the app has no Revisión worker or it failed.
+ */
+export function sharedChecks(port, store, { latestMs = LATEST_MS } = {}) {
+  let next = 0;
+  const waiting = new Map();
+  port.on('message', m => {
+    waiting.get(m.id)?.(m);
+    waiting.delete(m.id);
+  });
+  port.unref?.();
+  const ask = message =>
+    new Promise(resolve => {
+      const id = ++next;
+      waiting.set(id, resolve);
+      port.postMessage({ ...message, id });
+    });
+
+  function remote({ type, stamp, cached, keep, here }) {
+    /** The newest result the app sent, maybe of an older copy. */
+    let newest = null;
+    /** The answer being waited for: { asked: the stamp when it was asked for, promise }. */
+    let running = null;
+    const take = m => {
+      if (m.entry) newest = keep(m.entry);
+      // Still the one held: kept again, for a copy that is again (or still) as it was scanned.
+      else if (m.same && newest) keep(newest);
+      return m.same || m.entry ? newest : null;
+    };
+    const self = {
+      fresh() {
+        const kept = cached();
+        if (kept) return Promise.resolve(kept);
+        const asked = stamp();
+        if (running?.asked === asked) return running.promise;
+        const promise = (async () => {
+          const m = await ask({ type, wait: true, have: newest?.stamp ?? null });
+          if (['WORKER_TIMEOUT', 'WORKER_CLOSED'].includes(m.error?.code)) throw Object.assign(new Error(m.error.message), { code: m.error.code });
+          return take(m) ?? here();
+        })();
+        running = { asked, promise };
+        const done = () => {
+          if (running?.promise === promise) running = null;
+        };
+        promise.then(done, done);
+        return promise;
+      },
+      ready() {
+        const kept = cached();
+        if (!kept) self.fresh().catch(e => console.error(`Shared checks (${type}):`, e.message));
+        return kept;
+      },
+      async latest() {
+        const kept = cached();
+        if (kept) return { entry: kept, stale: false };
+        let timer;
+        const late = new Promise(resolve => {
+          timer = setTimeout(resolve, latestMs, { late: true });
+          timer.unref?.();
+        });
+        const m = await Promise.race([ask({ type, wait: false, have: newest?.stamp ?? null }), late]);
+        clearTimeout(timer);
+        if (m.none) return { entry: await here(), stale: false };
+        const entry = take(m) ?? newest;
+        return { entry, stale: !entry || entry.stamp !== stamp() };
+      },
+    };
+    return self;
+  }
+
+  useChecksRunner(
+    store,
+    remote({ type: 'issues', stamp: () => issuesStamp(store), cached: () => cachedIssues(store), keep: out => keepIssues(store, out), here: () => allIssues(store) }),
+  );
+  useSuggestionsRunner(
+    store,
+    remote({
+      type: 'suggestions',
+      stamp: () => suggestionsStamp(store),
+      cached: () => cachedSuggestions(store),
+      keep: out => keepSuggestions(store, out),
+      here: () => suggestionsHere(store),
+    }),
+  );
+  useAlertsRunner(
+    store,
+    remote({ type: 'alerts', stamp: () => alertsStamp(store), cached: () => cachedAlerts(store), keep: out => keepAlerts(store, out), here: () => alertsEntry(store) }),
+  );
 }

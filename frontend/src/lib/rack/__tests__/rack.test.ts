@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  COLS,
-  CORNER_WELLS,
   RACK_ID,
-  ROW_LETTERS,
-  ROWS,
   TUBE_ID,
   WELLS,
   alignFrame,
@@ -34,15 +30,7 @@ import {
 import type { GrayImage, MergedRack, RackReading, Square } from '../index.ts'
 
 describe('rack wells and fill orders', () => {
-  it('defines 8x12 rack geometry and ID regexes', () => {
-    expect(ROWS).toBe(8)
-    expect(COLS).toBe(12)
-    expect(ROW_LETTERS).toBe('ABCDEFGH')
-    expect(WELLS).toHaveLength(96)
-    expect(WELLS[0]).toBe('A1')
-    expect(WELLS[95]).toBe('H12')
-    expect(CORNER_WELLS).toEqual(['A1', 'A12', 'H1', 'H12'])
-
+  it('tells rack IDs from tube IDs', () => {
     expect(RACK_ID.test('FK00274230')).toBe(true)
     expect(RACK_ID.test('FH12345678')).toBe(true)
     expect(RACK_ID.test('FE00000001')).toBe(true)

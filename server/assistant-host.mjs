@@ -13,6 +13,7 @@
 // No worker (the work in the app's thread): an in-memory database (tests), ASSISTANT_WORKER=0, or
 // a configuration that cannot be handed to a thread.
 import { createAssistant } from './assistant.mjs';
+import { serveChecks } from './checks-host.mjs';
 import { layoutsFeed, workerMode, workerPool, workerSlot } from './worker-slot.mjs';
 
 /** Tools that run in the app's thread. */
@@ -50,8 +51,6 @@ export const MAIN_TOOLS = new Set([
   'reference_photos',
   // It shows a card of photos (server/photo-gallery.mjs).
   'show_photos',
-  // It makes a card of photo fixes (server/photo-curation.mjs).
-  'show_photo_fixes',
   // The meeting document proposals live in the app's thread (server/meeting-doc.mjs).
   'meeting_doc_context',
   'meeting_doc_propose',
@@ -70,13 +69,15 @@ const VIEWS_MS = 60_000;
 /**
  * The assistant (server/assistant.mjs) with its tool calls and proposal views in workers where it
  * can: the same answers as createAssistant, plus status() for /health and inFlight() (tool calls
- * running in the worker, which a restart waits for). `workerUrl`, `callMs`, `viewsMs`, `backoffMs`: for tests.
+ * running in the worker, which a restart waits for). `checks`: the Revisión worker (createChecksHost), whose
+ * scan the workers read instead of making their own. `workerUrl`, `callMs`, `viewsMs`, `backoffMs`: for tests.
  */
 export function createAssistantHost({
   store,
   config = {},
   invitations = null,
   docReview = null,
+  checks = null,
   workerUrl = new URL('./assistant-worker.mjs', import.meta.url),
   callMs,
   viewsMs,
@@ -108,6 +109,7 @@ export function createAssistantHost({
   });
   const onMessage = m => {
     if (m?.type === 'changed') main.notifyChanged(m.ownerId, m.page ?? null);
+    if (m?.type === 'checks') serveChecks(m.port, { store, checks });
   };
   // How long an idle worker waits before it stops (WORKER_IDLE_MINUTES; server/worker-slot.mjs IDLE_MS by default).
   const idle = config.workerIdleMs !== undefined ? { idleMs: config.workerIdleMs } : {};
@@ -132,7 +134,13 @@ export function createAssistantHost({
     ...idle,
   });
   main.useViews({
-    list: (rows, titles, have) => views.call({ type: 'views', rows, titles: [...titles], have: [...have] }),
+    list: (rows, titles, have, full = null) =>
+      views.call({ type: 'views', rows, titles: [...titles], have: [...have], full: full && [...full] }),
+  });
+  // The photo archive's disagreements read every envelope (seconds of work when an import changed them).
+  main.useCuration({
+    summary: query => tools.call({ type: 'curation', what: 'summary', args: [query] }),
+    show: (args, context) => tools.call({ type: 'curation', what: 'show', args: [args, context] }),
   });
 
   // And how Google answers.
@@ -158,6 +166,8 @@ export function createAssistantHost({
     status: () => ({ ...tools.status(), views: views.status() }),
     async mcp(headers, body) {
       const name = body?.method === 'tools/call' ? String(body.params?.name ?? '') : null;
+      // A chat opens: a tools worker starts now, not with its first call.
+      if (body?.method === 'initialize' && !tools.alive && !tools.degraded && !store.draining) tools.call({ type: 'warm' }).catch(() => {});
       if (name === null || MAIN_TOOLS.has(name) || tools.degraded) return main.mcp(headers, body);
       const id = body?.id ?? null;
       // Stopping (a deploy): no new calls; those running finish first.

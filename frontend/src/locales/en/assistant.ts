@@ -685,10 +685,6 @@ export default {
   'girarla {degrees}° a la derecha': 'turn it {degrees}° clockwise',
   'Lo que las alas muestran en las fotos de estas carpetas (ya listadas o nuevas):': 'What the wings show on the photos of these folders (listed before or new):',
   'carpeta nueva': 'new folder',
-  'renombrada': 'renamed',
-  'enlazada de nuevo': 'linked again',
-  'fila vaciada': 'row emptied',
-  'movida': 'moved',
   'tomada {n} día antes de su fecha ({date})': 'taken {n} day before its date ({date})',
   'tomada {n} días antes de su fecha ({date})': 'taken {n} days before its date ({date})',
   'Photo_links ya se está escribiendo: espera a que termine.': 'Photo_links is already being written: wait for it to finish.',
@@ -869,7 +865,6 @@ export default {
   'El servidor lee el ID del sobre de cada foto (IMG_…), las ordena y te muestra solo las dudosas; se renombran al aplicar.': 'The server reads the ID on each photo\'s envelope (IMG_…), puts them in order and shows you only the doubtful ones; they are renamed when applied.',
   'Enlace de la carpeta en Drive, o su ruta': 'The folder\'s link on Drive, or its path',
   'Leer los IDs en el servidor': 'Read the IDs on the server',
-  'repetida: vaciada': 'listed twice: emptied',
   '{n} fila vaciada: la misma foto estaba listada dos veces (las hojas y los sitios la toman una vez).':
     '{n} row emptied: the same photo was listed twice (the sheets and the sites take it once).',
   '{n} filas vaciadas: la misma foto estaba listada dos veces (las hojas y los sitios la toman una vez).':

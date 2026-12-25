@@ -135,7 +135,6 @@ export function createTubeLookup(fetcher: Fetcher = api) {
   }
   return { states, loadIndex, ask, retry, clear }
 }
-export type TubeLookup = ReturnType<typeof createTubeLookup>
 
 /** The app's one lookup, shared by the scans opened. */
 export const tubeLookup = createTubeLookup()

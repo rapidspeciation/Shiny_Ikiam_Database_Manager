@@ -1,6 +1,7 @@
 import { isBlank } from './cells'
 import { deathCells, onlyWingClip, searchKey, type Entry } from './deaths'
 import { appendNote, noteDay } from './clutches'
+import { t } from './i18n'
 import type { CellValue, TableRow } from './types'
 
 /**
@@ -243,5 +244,19 @@ export function censusIndex(rows: TableRow[]): Entry[] {
   return out
 }
 
-/** Days from `from` to `to` (serial dates), or null. */
-export const daysBetween = (from: number | null, to: number) => (from === null ? null : Math.max(0, to - from))
+/** A finding in one line, for the review and the summary. */
+export function findingText(f: Finding): string {
+  const m = f.mark
+  if (f.kind === 'unknown') return t('{id}: no está en Insectary_data', { id: m.insectaryId })
+  if (f.kind === 'otherSpecies')
+    return t('{id}: es {species}, encontrada en esta jaula', { id: m.insectaryId, species: m.species ?? '—' })
+  if (f.kind === 'offList')
+    return t('{id}: vista viva, pero no está en la lista (figura muerta o ID repetido)', { id: m.insectaryId })
+  const what =
+    m.doubt === 'sex'
+      ? t('el sexo se ve distinto')
+      : m.doubt === 'species'
+        ? t('la especie se ve distinta')
+        : t('algo se ve distinto')
+  return `${m.insectaryId}: ${what}`
+}

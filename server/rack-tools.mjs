@@ -586,7 +586,7 @@ export function createRackTools({ store, config = {}, readPhoto = async path => 
             ids = [...ids, ...Object.values(reading.wells ?? reading.photo_positions ?? {})];
           }
           if (!ids.length) return { error: 'Give `tubes` (IDs) or a `reading`.' };
-          return lookupTubes(store, ids.slice(0, 500));
+          return lookupTubes(store, ids.slice(0, 500), { copy: config.sheetsCopyPath ?? null });
         }
       } catch (e) {
         return { error: e.message };

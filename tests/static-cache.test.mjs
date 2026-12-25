@@ -85,6 +85,15 @@ test('a file with a brotli copy beside it is sent compressed to a browser that t
     assert.equal(font.headers['content-encoding'], undefined);
     assert.equal(font.headers['content-type'], 'font/ttf');
     assert.equal(font.body.toString(), 'font');
+    // After its hour the browser asks by tag: an unchanged font is not sent again, a changed one is.
+    const same = await get('/fonts/sans.ttf', { 'if-none-match': font.headers.etag });
+    assert.equal(same.status, 304);
+    assert.equal(same.body.length, 0);
+    assert.equal(same.headers['cache-control'], 'public, max-age=3600');
+    writeFileSync(join(webRoot, 'fonts', 'sans.ttf'), 'another font');
+    assert.equal((await get('/fonts/sans.ttf', { 'if-none-match': font.headers.etag })).status, 200);
+    // The compressed copy has a tag of its own.
+    assert.notEqual(br.headers.etag, plain.headers.etag);
   } finally {
     await app.close();
     rmSync(webRoot, { recursive: true, force: true });

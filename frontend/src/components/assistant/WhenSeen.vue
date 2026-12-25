@@ -9,15 +9,19 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
  * scrollbar right.
  */
 defineProps<{ height: number }>()
+/** It came near for the first time (its rows are asked for then, see ProposalsLive). */
+const emit = defineEmits<{ seen: [] }>()
 const box = ref<HTMLElement>()
 const seen = ref(typeof IntersectionObserver === 'undefined')
 let watcher: IntersectionObserver | null = null
 onMounted(() => {
-  if (seen.value || !box.value) return
+  if (seen.value) return emit('seen')
+  if (!box.value) return
   watcher = new IntersectionObserver(
     entries => {
       if (!entries.some(e => e.isIntersecting)) return
       seen.value = true
+      emit('seen')
       watcher?.disconnect()
     },
     { root: box.value.closest<HTMLElement>('[data-lazy-root]'), rootMargin: '400px 0px' },

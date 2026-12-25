@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import ChoiceField from '../components/ChoiceField.vue'
 import DateField from '../components/DateField.vue'
-import { computed, ref } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 import { History, Plus } from 'lucide-vue-next'
-import SheetGrid from '../components/SheetGrid.vue'
 import EntryModeToggle from '../components/EntryModeToggle.vue'
 import ClutchesCards from '../components/clutches/ClutchesCards.vue'
 import ClutchDayPanel from '../components/clutches/ClutchDayPanel.vue'
@@ -20,6 +19,9 @@ import { orderColumns } from '../lib/rows'
 import { useSession } from '../stores/session'
 import { usePending } from '../stores/pending'
 import { t } from '../lib/i18n'
+
+// The table's library is read only when the table is chosen (the cards are the default).
+const SheetGrid = defineAsyncComponent(() => import('../components/SheetGrid.vue'))
 
 /**
  * "Clutches": new clutches (eggs laid) and their follow-up in Insectary_stocks.

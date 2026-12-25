@@ -26,7 +26,7 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { ecuadorDay } from './clutches.mjs';
+import { ecuadorDay, shapePhoto } from './clutches.mjs';
 
 /** Longest side of a stored photo and of its thumbnail, in pixels; the JPEG quality the phone and Pillow use. */
 export const PHOTO_EDGE = 2560;
@@ -199,23 +199,6 @@ async function prepared(data, edge, quality, python) {
   return again;
 }
 
-const shape = r => ({
-  id: r.id,
-  recordId: r.record_id,
-  clutch: r.clutch,
-  day: r.day,
-  eventId: r.event_id ?? null,
-  groupId: r.group_id ?? null,
-  note: r.note ?? null,
-  actor: r.actor,
-  username: r.username ?? null,
-  name: r.name ?? null,
-  width: r.width,
-  height: r.height,
-  bytes: r.bytes,
-  thumbBytes: r.thumb_bytes,
-  createdAt: r.created_at,
-});
 const SELECT = 'SELECT p.*, u.username, u.display_name name FROM clutch_photos p LEFT JOIN users u ON u.id = p.actor';
 
 function cleanNote(value) {
@@ -301,7 +284,7 @@ export function createClutchPhotos(store, { dir = null, python = 'python3' } = {
   function uploadState(uploadId, user) {
     if (!ID.test(uploadId)) throw fail('INVALID_UPLOAD', 'Invalid upload');
     const done = db.prepare(`${SELECT} WHERE p.request_id = ?`).get(uploadId);
-    if (done) return { received: null, photo: shape(done) };
+    if (done) return { received: null, photo: shapePhoto(done) };
     const owner = db.prepare('SELECT actor FROM clutch_photo_uploads WHERE id = ?').get(uploadId);
     if (owner && owner.actor !== user.id) throw fail('FORBIDDEN', 'Not your upload', 403);
     return { received: partSize(uploadId) };
@@ -317,7 +300,7 @@ export function createClutchPhotos(store, { dir = null, python = 'python3' } = {
     const uploadId = String(body.requestId ?? '');
     if (!ID.test(uploadId)) throw fail('REQUEST_ID_REQUIRED', 'A unique requestId is required');
     const prior = db.prepare(`${SELECT} WHERE p.request_id = ?`).get(uploadId);
-    if (prior) return { photo: shape(prior), duplicate: true };
+    if (prior) return { photo: shapePhoto(prior), duplicate: true };
     const record = db.prepare("SELECT id, values_json FROM records WHERE id = ? AND sheet = 'Insectary_stocks' AND missing = 0").get(String(body.recordId ?? ''));
     if (!record) throw fail('RECORD_NOT_FOUND', 'Clutch not found', 404);
     const day = cleanDay(body.day);
@@ -359,14 +342,14 @@ export function createClutchPhotos(store, { dir = null, python = 'python3' } = {
        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).run(id, uploadId, record.id, clutch, day, eventId, groupId, note, user.id, photo.width, photo.height, photo.clean.length, thumbData.length, file, new Date().toISOString());
     dropPart(uploadId);
-    return { photo: shape(db.prepare(`${SELECT} WHERE p.id = ?`).get(id)), duplicate: false };
+    return { photo: shapePhoto(db.prepare(`${SELECT} WHERE p.id = ?`).get(id)), duplicate: false };
   }
 
   /** A clutch's photos (oldest first), or one day's of every clutch (`day`). */
   function list(query = {}) {
-    if (query.recordId) return { photos: db.prepare(`${SELECT} WHERE p.record_id = ? ORDER BY p.day, p.created_at`).all(String(query.recordId)).map(shape) };
+    if (query.recordId) return { photos: db.prepare(`${SELECT} WHERE p.record_id = ? ORDER BY p.day, p.created_at`).all(String(query.recordId)).map(shapePhoto) };
     const day = cleanDay(query.day);
-    return { photos: db.prepare(`${SELECT} WHERE p.day = ? ORDER BY p.created_at`).all(day).map(shape) };
+    return { photos: db.prepare(`${SELECT} WHERE p.day = ? ORDER BY p.created_at`).all(day).map(shapePhoto) };
   }
 
   /** A photo's bytes: `thumb` or the whole photo. */
@@ -402,7 +385,7 @@ export function createClutchPhotos(store, { dir = null, python = 'python3' } = {
     const groupId = body.groupId !== undefined ? groupOf(body.groupId, row.record_id) : row.group_id;
     const note = body.note !== undefined ? cleanNote(body.note) : row.note;
     db.prepare('UPDATE clutch_photos SET event_id = ?, group_id = ?, note = ? WHERE id = ?').run(eventId, groupId, note, row.id);
-    return { photo: shape(db.prepare(`${SELECT} WHERE p.id = ?`).get(row.id)) };
+    return { photo: shapePhoto(db.prepare(`${SELECT} WHERE p.id = ?`).get(row.id)) };
   }
 
   /** Takes a photo away (its files too): one's own, or anyone's for reviewers and admins. */

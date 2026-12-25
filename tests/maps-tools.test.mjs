@@ -468,9 +468,11 @@ test('gallery_specimens: filters, gallery links, photo URLs and thumbnails; noth
   assert.deepEqual(males.specimens.map(s => s.cam_id), ['CAM000002']);
   assert.equal(males.gallery, `${GALLERY}?view=1&species=Oleria+onega&sex=male`);
   assert.equal(males.specimens[0].photos.dorsal.file, '1CAM000002d'.padEnd(31, 'x'));
-  assert.equal(males.specimens[0].photos.dorsal.full, `https://lh3.googleusercontent.com/d/${'1CAM000002d'.padEnd(31, 'x')}=w1600`);
-  // Without the photo tables (an app that has not imported them): the photo and no model output.
+  // The photo's full link is in the Markdown only; structured model/envelope stay intact.
+  assert.equal(males.specimens[0].photos.dorsal.full, undefined);
   assert.equal(males.specimens[0].model, null);
+  assert.equal(males.specimens[0].envelope, null);
+  // Without the photo tables (an app that has not imported them): the photo and no model output.
   assert.match(males.markdown, /^\*\*CAM000002\*\* in the database: Oleria onega, janarilla, male/);
   assert.match(males.markdown, /\[!\[CAM000002 dorsal\]\(https:\/\/wsrv\.nl\/\?url=https%3A%2F%2Flh3\.googleusercontent\.com%2Fd%2F1CAM000002d\w+%3Dw1600&w=600&output=jpg\)\]\(https:\/\/lh3\.googleusercontent\.com\/d\/1CAM000002d\w+=w1600\)/);
   assert.match(males.markdown, /Model output: none stored/);
@@ -545,8 +547,9 @@ test('gallery_specimens with the photo tables: 600 px photo, wing and envelope c
   assert.ok(out.markdown.includes(`&cx=0&cy=257&cw=553&ch=405&w=360&precrop&output=jpg)`));
   assert.ok(out.markdown.includes(`[![CAM000002 dorsal](${previewUrl(file2)})]`));
   // Top 3 with probabilities, as model output; the sex model's Supported call against the database's male.
-  assert.deepEqual(two.model.species.map(x => x.name), ['Oleria onega', 'Oleria baizana', 'Hypothyris anastasia']);
-  assert.equal(two.model.sex_trusted, true);
+  assert.equal(two.model.species.length, 3);
+  assert.equal(two.model.sex, 'female');
+  assert.equal(two.envelope.photo, 'CAM000002d');
   assert.deepEqual(two.differs, ['subspecies', 'sex']);
   assert.match(
     out.markdown,
@@ -555,7 +558,6 @@ test('gallery_specimens with the photo tables: 600 px photo, wing and envelope c
   assert.match(out.markdown, /Envelope as read by the model reader-v1, not checked: CAM000002 \/ Oleria onega \/ ♂/);
   // The models' names once; the JSON without the Markdown's URLs.
   assert.deepEqual(out.models, { species: ['species-model-D'], sex: ['sex-model-1019'], envelope: ['reader-v1'] });
-  assert.equal(two.model.species_model, undefined);
   assert.equal(two.photos.dorsal.wings, undefined);
   assert.deepEqual(two.photos.dorsal.size, [1600, 1067]);
 

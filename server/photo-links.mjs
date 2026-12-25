@@ -931,16 +931,19 @@ export function photoLinkRows(store) {
 /** A folder named by its Drive ID or link. */
 const folderIdIn = text => driveIdOf(text) ?? (/^[\w-]{20,}$/.test(String(text).trim()) ? String(text).trim() : null);
 
+/** The path of an item from `home`, by the names of its folders. */
+export const pathFrom = (items, home) => item => {
+  const parts = [];
+  for (let f = item; f && f.id !== home; f = f.parent ? items.get(f.parent) : null) parts.unshift(f.name);
+  return parts.join('/');
+};
+
 /** The folders named in `texts` (a Drive link or ID, a path from `home`, or a name no other folder has): { ids, notFound }. */
 function namedFolders(texts, items, home) {
   const ids = [];
   const notFound = [];
   const folders = [...items.values()].filter(f => f.mimeType === FOLDER && f.id !== home);
-  const pathFromHome = item => {
-    const parts = [];
-    for (let f = item; f && f.id !== home; f = f.parent ? items.get(f.parent) : null) parts.unshift(f.name);
-    return parts.join('/');
-  };
+  const pathFromHome = pathFrom(items, home);
   for (const text of texts) {
     // A link or an ID (a long name without spaces looks like one: it is then looked for by name).
     const linked = folderIdIn(text);

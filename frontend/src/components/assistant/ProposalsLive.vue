@@ -18,6 +18,7 @@ import type { PhotoSync } from '../../lib/photoLinks'
 import WhenSeen from './WhenSeen.vue'
 import { api, requestId } from '../../lib/api'
 import { errorText, notify } from '../../lib/notice'
+import { updateSpecimens } from '../../lib/specimens'
 import {
   cardHeight,
   chatOptions,
@@ -26,7 +27,10 @@ import {
   keepChoice,
   listQuery,
   pagePath,
+  placeOf,
   proposalPage,
+  wholeQuery,
+  withRows,
   type ChatChoice,
   type ChatEntry,
   type ChatScope,
@@ -156,12 +160,8 @@ const isSync = (p: Proposal) => p.kind === 'photo_links' || p.kind === 'photo_fi
  * them), then the older proposal first.
  */
 function byRows(a: Proposal, b: Proposal) {
-  const where = (p: Proposal) => {
-    const rows = p.changes.map(c => c.row ?? 0).filter(r => r > 0)
-    return { sheet: p.changes[0]?.sheet ?? '', row: rows.length ? Math.min(...rows) : Infinity }
-  }
-  const [x, y] = [where(a), where(b)]
-  return x.sheet.localeCompare(y.sheet) || x.row - y.row || String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? ''))
+  const [x, y] = [placeOf(a), placeOf(b)]
+  return x.sheet.localeCompare(y.sheet) || (x.row ?? Infinity) - (y.row ?? Infinity) || String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? ''))
 }
 const open = (p: Proposal) => p.status === 'pending' || p.status === 'partial' || p.status === 'needs_review' || p.status === 'applying' || p.status === 'queued' || p.status === 'shown'
 const mine = computed(() => (props.only ? proposals.value.filter(p => p.id === props.only) : proposals.value))
@@ -180,7 +180,7 @@ const cards = computed(() =>
   props.only ? mine.value : [...mine.value.filter(p => open(p) && isTable(p)), ...pending.value],
 )
 /** A card's room before its table is built. */
-const heightOf = (p: Proposal) => cardHeight(isTable(p) ? (p.rows?.length ?? 0) : isSync(p) ? 6 + ((p.sync as PhotoSync | undefined)?.byFolder?.length ?? 0) : p.changes.length)
+const heightOf = (p: Proposal) => cardHeight(p.lean ? p.lean.rows : isTable(p) ? (p.rows?.length ?? 0) : isSync(p) ? 6 + ((p.sync as PhotoSync | undefined)?.byFolder?.length ?? 0) : p.changes.length)
 watch(
   () => pending.value.length,
   n => emit('count', n),
@@ -213,11 +213,25 @@ function receive(next: Proposal[], first: boolean) {
     if (p.same) {
       if (old && old.digest === p.digest) return [old]
       whole = true
-      return []
+      // Its rows arrived while the list was on its way: they stay until the next one.
+      return old ? [old] : []
     }
+    // Only its head, of one whose rows are here: they stay on screen until the new ones arrive.
+    // Never overwrite the displayed rows' revision/updatedAt before replacement, so apply keeps its revision guard.
+    if (old && !old.lean && p.lean) {
+      if (old.revision !== p.revision || old.status !== p.status || old.updatedAt !== p.updatedAt) {
+        stale.add(p.id)
+        expectedHead.set(p.id, { revision: p.revision, updatedAt: p.updatedAt, status: p.status })
+      }
+      return [Object.assign(old, { status: p.status, digest: undefined })]
+    }
+    if (p.lean) expectedHead.set(p.id, { revision: p.revision, updatedAt: p.updatedAt, status: p.status })
+    else expectedHead.delete(p.id)
     return old &&
+      !old.lean === !p.lean &&
       old.revision === p.revision &&
       old.status === p.status &&
+      old.updatedAt === p.updatedAt &&
       old.applied?.length === p.applied?.length &&
       old.sheetStamp === p.sheetStamp
       ? [Object.assign(old, { digest: p.digest })]
@@ -225,6 +239,7 @@ function receive(next: Proposal[], first: boolean) {
   })
   const fresh = first ? [] : next.filter(p => open(p) && !before.has(p.id)).map(p => p.id)
   proposals.value = kept
+  loadSeen()
   if (!fresh.length) return
   emit('fresh')
   arrived.value = new Set([...arrived.value, ...fresh])
@@ -237,6 +252,77 @@ function replace(next: Proposal) {
   const list = [...proposals.value]
   list[at] = { ...list[at], ...next }
   proposals.value = list
+}
+
+// ------------------------------------------------------------ the rows of a card, once it is seen
+/** The cards seen (or opened with their photo): theirs are the rows to have. */
+const seenCards = new Set<string>()
+/** Those whose rows changed while only their head came. */
+const stale = new Set<string>()
+/** Latest revision/timestamp/status seen in a lean head, kept apart from displayed rows until hydration catches up. */
+const expectedHead = new Map<string, { revision?: number; updatedAt?: string | null; status: Proposal['status'] }>()
+const loading = new Set<string>()
+/** Cards whose rows could not be read: said in their place, and asked for again in a while. */
+const unread = ref(new Set<string>())
+function seeCard(id: string) {
+  seenCards.add(id)
+  loadSeen()
+}
+function loadSeen() {
+  for (const p of proposals.value) if ((p.lean && seenCards.has(p.id)) || stale.has(p.id)) void loadRows(p.id)
+}
+async function loadRows(id: string, attempt = 0) {
+  if (loading.has(id) || stopped) return
+  loading.add(id)
+  stale.delete(id)
+  let again = false
+  let refetch = false
+  try {
+    const out = await api<{ proposals: Proposal[] }>(wholeQuery(id))
+    const found = out.proposals.find(p => p.id === id)
+    const at = proposals.value.findIndex(p => p.id === id)
+    if (found && at >= 0) {
+      const cur = proposals.value[at]
+      const head = expectedHead.get(id)
+      const refHead = head ?? (!cur.lean ? cur : undefined)
+      const revBehind = !!refHead && (refHead.revision ?? 0) > (found.revision ?? 0)
+      const timeBehind = !!(refHead?.updatedAt && found.updatedAt && refHead.updatedAt > found.updatedAt)
+      const timeAhead = !!(refHead?.updatedAt && found.updatedAt && found.updatedAt > refHead.updatedAt)
+      const closed =
+        !!refHead &&
+        !timeAhead &&
+        (refHead.revision ?? 0) === (found.revision ?? 0) &&
+        (refHead.status === 'applied' || refHead.status === 'discarded' || refHead.status === 'closed') &&
+        found.status === 'pending'
+      const outdated = revBehind || timeBehind || closed
+      if (outdated) {
+        if (head) {
+          stale.add(id)
+          if (attempt < 2) refetch = true
+        }
+      } else {
+        if (head && expectedHead.get(id) === head) expectedHead.delete(id)
+        const list = [...proposals.value]
+        list[at] = withRows(cur, found)
+        proposals.value = list
+        // The list asked for meanwhile does not know the page has these rows: asked again.
+        asking?.abort()
+      }
+    }
+    // Gone meanwhile (closed): the next list leaves it out.
+    unread.value.delete(id)
+  } catch {
+    unread.value.add(id)
+    again = true
+  } finally {
+    loading.delete(id)
+  }
+  if (refetch) return void loadRows(id, attempt + 1)
+  if (!again) return
+  await sleep(5000)
+  const p = proposals.value.find(x => x.id === id)
+  if (p && !p.lean) stale.add(id)
+  if (p) void loadRows(id)
 }
 
 let stopped = false
@@ -311,6 +397,7 @@ async function follow() {
           revision: asked === wanted && !whole ? revision.value : '',
           stamp: stamp.value,
           have: held(),
+          rows: proposals.value.filter(p => !p.lean).map(p => p.id),
         }),
         { signal: ask.signal },
       )
@@ -358,9 +445,7 @@ async function bring() {
     if (lookedUp === id || props.only || !connected.value) return
     lookedUp = id
     try {
-      const out = await api<{ proposals: { id: string; chat?: string | null }[] }>(
-        `chat/proposals?${new URLSearchParams({ only: id, all: '1' })}`,
-      )
+      const out = await api<{ proposals: { id: string; chat?: string | null }[] }>(wholeQuery(id))
       const it = out.proposals.find(p => p.id === id)
       if (it && focusing.value === id) choose(it.chat || 'app')
     } catch {
@@ -390,6 +475,10 @@ watch([proposals, connected], () => void bring())
 
 async function apply(proposal: Proposal, indexes: number[], at: number | undefined, doubtful?: 'confirm' | 'skip', sheets?: string[]) {
   if (applying.value.has(proposal.id)) return
+  if (stale.has(proposal.id) || expectedHead.has(proposal.id)) {
+    void loadRows(proposal.id)
+    return
+  }
   applying.value.add(proposal.id)
   const key = JSON.stringify([indexes, at, doubtful, sheets])
   const prior = failures.value[proposal.id]
@@ -408,7 +497,9 @@ async function apply(proposal: Proposal, indexes: number[], at: number | undefin
     proposal.applied = out.status === 'pending' ? null : out.applied
     proposal.digest = undefined
     // A failed refresh after a successful write must never offer a second write.
-    await Promise.allSettled(Object.keys(tables.tables).map(sheet => tables.load(sheet, true)))
+    const loaded = Object.keys(tables.tables)
+    await Promise.allSettled(loaded.map(sheet => tables.load(sheet, true)))
+    if (!loaded.includes('Collection_data') && !loaded.includes('Insectary_data')) void updateSpecimens(null)
     // Google is not answering: the save waits in the app and is written on its own (server/outbox.mjs).
     if (out.status === 'queued')
       return notify(tn(out.applied.length, 'Google Sheets no responde: {n} fila espera y se escribirá sola', 'Google Sheets no responde: {n} filas esperan y se escribirán solas'))
@@ -475,6 +566,7 @@ const reviewed$ = computed(() => (reviewing.value ? (proposals.value.find(p => p
 const photosOf = (p: Proposal) => p.page?.photos ?? 0
 function review(p: Proposal, photo = 0) {
   reviewing.value = { id: p.id, photo }
+  seeCard(p.id)
   if (props.layout === 'page') emit('photo', true)
 }
 function endReview() {
@@ -648,8 +740,16 @@ const origin = (p: Proposal) =>
           <ImageIcon :size="14" class="text-emerald-700" /> {{ $t('Abierta con la foto') }}
           <button type="button" class="btn ml-auto" @click="endReview">{{ $t('Volver a la lista') }}</button>
         </p>
-        <WhenSeen v-else :height="heightOf(p)">
-          <RowsTable v-if="isTable(p)" :table="p" @close="discard(p)" @photo="n => review(p, n)" />
+        <WhenSeen v-else :height="heightOf(p)" @seen="seeCard(p.id)">
+          <p
+            v-if="p.lean"
+            data-loading-rows
+            class="mt-2 rounded-md border border-stone-200 bg-surface px-3 py-6 text-sm text-stone-500"
+            :style="{ height: `min(${heightOf(p)}px, calc(100cqh - 1rem))` }"
+          >
+            {{ unread.has(p.id) ? $t('Sin conexión; se vuelve a intentar') : $t('Cargando la tabla…') }}
+          </p>
+          <RowsTable v-else-if="isTable(p)" :table="p" @close="discard(p)" @photo="n => review(p, n)" />
           <PhotoFilesCard v-else-if="p.kind === 'photo_files'" :proposal="p" @discard="discard(p)" @started="started(p)" />
           <DrivePhotosCard v-else-if="p.kind === 'photo_review'" :proposal="p" @discard="discard(p)" />
           <PhotoGalleryCard v-else-if="p.kind === 'photo_gallery'" :proposal="p" @discard="discard(p)" />
@@ -685,8 +785,16 @@ const origin = (p: Proposal) =>
           :class="{ 'ring-2 ring-emerald-400': arrived.has(p.id) }"
         >
           <p class="mt-2 px-1 text-xs text-stone-500">{{ origin(p) }}</p>
-          <WhenSeen :height="heightOf(p)">
-            <PhotoFilesCard v-if="p.kind === 'photo_files'" :proposal="p" />
+          <WhenSeen :height="heightOf(p)" @seen="seeCard(p.id)">
+            <p
+              v-if="p.lean"
+              data-loading-rows
+              class="mt-2 rounded-md border border-stone-200 bg-surface px-3 py-6 text-sm text-stone-500"
+              :style="{ height: `min(${heightOf(p)}px, calc(100cqh - 1rem))` }"
+            >
+              {{ unread.has(p.id) ? $t('Sin conexión; se vuelve a intentar') : $t('Cargando la tabla…') }}
+            </p>
+            <PhotoFilesCard v-else-if="p.kind === 'photo_files'" :proposal="p" />
             <DrivePhotosCard v-else-if="p.kind === 'photo_review'" :proposal="p" />
             <PhotoGalleryCard v-else-if="p.kind === 'photo_gallery'" :proposal="p" />
             <PhotoCurationCard v-else-if="p.kind === 'photo_curation'" :proposal="p" />
@@ -700,7 +808,7 @@ const origin = (p: Proposal) =>
     </div>
     <Teleport to="body">
       <PhotoReview
-        v-if="reviewing && reviewed$"
+        v-if="reviewing && reviewed$ && !reviewed$.lean"
         :proposal="reviewed$"
         :busy="applying.has(reviewed$.id)"
         :failed="failures[reviewed$.id]?.message"

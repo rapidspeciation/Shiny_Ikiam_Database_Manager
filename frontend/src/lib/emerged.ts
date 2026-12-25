@@ -598,13 +598,6 @@ export function stockPlan(
   return { cells, skipped }
 }
 
-/** A count's change in short, for the save's summary: "=2+2 → =2+2+3 (7)". */
-export function countChange(before: Count, after: CellValue): string {
-  const from = before.terms.length ? (groupsValue(before.groups) as string) : '—'
-  const terms = String(after ?? '').match(/[+-]?\d+/g)?.map(Number) ?? []
-  return `${from} → ${after} (${totalOf(terms)})`
-}
-
 // --- Plausibility of the day
 
 /**

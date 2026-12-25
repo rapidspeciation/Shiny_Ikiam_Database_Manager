@@ -8,6 +8,8 @@ import { Store } from '../server/store.mjs';
 import { LocalSheets } from '../server/sheets.mjs';
 import { mcpTools } from '../server/assistant.mjs';
 import { loadPhoto, mergeReadings, readOne, wellOf } from '../server/rack-reader.mjs';
+import { lookupTubes } from '../server/rack-deposit.mjs';
+import { buildCopy } from '../server/replica.mjs';
 import { RACK_TOOL_NAMES, createRackTools, reportFile, wellName } from '../server/rack-tools.mjs';
 import { RACK_PHOTO, REAL, photoSha256, rackReading, savedReading } from './helpers/rack-reading.mjs';
 
@@ -314,4 +316,26 @@ test('rack_read_photos: a FluidX rack is confirmed by its code at A12 or H12 unl
   assert.equal(state({ confirmed: true }).newRows.length, 96);
   const turned = state({ code_beside: 'H1', confirmed: true });
   assert.deepEqual([turned.deposit.racks[0].wells.A1.t, turned.deposit.racks[0].problems], ['FS50849233', []]);
+});
+
+test("tubes_lookup by the sheets' copy: the same answer as reading every row, which it does once the copy is behind", async () => {
+  const { store } = await setup();
+  const copy = join(mkdtempSync(join(tmpdir(), 'ithomiini-copy-')), 'sheets.sqlite');
+  const asked = ['fs50849233', 'FS50849234', 'FS50849300'];
+  const scanned = lookupTubes(store, asked);
+  // No copy yet: every row read.
+  assert.deepEqual(lookupTubes(store, asked, { copy }), scanned);
+  buildCopy(store.db, copy);
+  const reads = [];
+  const prepare = store.db.prepare.bind(store.db);
+  store.db.prepare = sql => (reads.push(sql), prepare(sql));
+  assert.deepEqual(lookupTubes(store, asked, { copy }), scanned);
+  assert.ok(!reads.some(sql => sql.includes('json_each(r.values_json)')), 'by the index');
+  // A tube written since: the copy does not have it, the rows do.
+  const row = store.getRecordBySheetRow('Collection_data', 2);
+  store.db.prepare("UPDATE records SET values_json = json_set(values_json, '$.Tube_1_id', 'FS50849300'), version = version + 1 WHERE id = ?").run(row.id);
+  const after = lookupTubes(store, asked, { copy });
+  assert.deepEqual(after.not_found, ['FS50849233']);
+  assert.ok(reads.some(sql => sql.includes('json_each(r.values_json)')));
+  store.close();
 });

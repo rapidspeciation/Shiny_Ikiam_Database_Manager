@@ -86,9 +86,6 @@ export const modules = profile.sheets
   });
 export const moduleMap = new Map(modules.map(m => [m.id, m]));
 
-export function fieldFor(module, key) {
-  return moduleMap.get(module)?.fields.find(f => f.key === key);
-}
 /** A column name compared loosely: case, accents, spaces, underscores and dots aside ("pupa date" = "PUPA DATE"). */
 const looseName = name =>
   String(name ?? '')

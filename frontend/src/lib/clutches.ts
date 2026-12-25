@@ -69,60 +69,6 @@ export const termLabels = (terms: number[]) => terms.map((t, i) => (i === 0 ? St
 /** "3 +5 −2", compact, for a card. */
 export const termsText = (terms: number[]) => termLabels(terms).join(' ')
 
-export type CountResult = { ok: true; terms: number[] } | { ok: false; reason: 'empty' | 'negative' | 'unchanged' | 'first' }
-
-/**
- * One more term: +5 (hatched, pupated, emerged more) or −2 (died, missing). A
- * lone 0 is replaced (=0 then 3 hatched gives =3), the first term cannot be a
- * loss, and the total never goes below 0.
- */
-export function appendTerm(terms: number[], n: number): CountResult {
-  if (!Number.isInteger(n) || n === 0) return { ok: false, reason: 'empty' }
-  const base = terms.length === 1 && terms[0] === 0 ? [] : terms
-  if (!base.length && n < 0) return { ok: false, reason: 'first' }
-  if (totalOf(base) + n < 0) return { ok: false, reason: 'negative' }
-  return { ok: true, terms: [...base, n] }
-}
-/**
- * "Counted today: N": the difference to the total is added as a term (total 6,
- * counted 3 → −3; counted 8 → +2); the same total changes nothing; an empty
- * count starts at N.
- */
-export function countedToday(terms: number[], counted: number): CountResult {
-  if (!Number.isInteger(counted) || counted < 0) return { ok: false, reason: 'empty' }
-  if (!terms.length) return { ok: true, terms: [counted] }
-  const diff = counted - totalOf(terms)
-  if (diff === 0) return { ok: false, reason: 'unchanged' }
-  if (terms.length === 1 && terms[0] === 0) return { ok: true, terms: [counted] }
-  return { ok: true, terms: [...terms, diff] }
-}
-/**
- * The new total typed over a count's total (tapping "32" and typing 30): the
- * same as "Counted today", so the difference is added to the sum (32 → 30
- * adds −2, 32 → 35 adds +3, the same total changes nothing). Up to four digits.
- */
-export function typedTotal(terms: number[], typed: string): CountResult {
-  const text = typed.trim()
-  if (!/^\d{1,4}$/.test(text)) return { ok: false, reason: 'empty' }
-  return countedToday(terms, Number(text))
-}
-/**
- * What a result does to the count, in short, for its button: the term added
- * ("+3", "−2"), "= 5" when the count starts (or a lone 0 is replaced), "" when
- * nothing would change or the number is not valid.
- */
-export function effectLabel(terms: number[], result: CountResult): string {
-  if (!result.ok) return ''
-  const base = terms.length === 1 && terms[0] === 0 ? [] : terms
-  if (!base.length || result.terms.length <= base.length) return `= ${totalOf(result.terms)}`
-  const added = result.terms[result.terms.length - 1]
-  return added < 0 ? `−${-added}` : `+${added}`
-}
-/** Undoes the last term (yesterday's −3, when the 3 turn up again today). */
-export const removeLast = (terms: number[]) => terms.slice(0, -1)
-
-/** The value a count cell gets for its terms: the team's formula, or empty. */
-export const countValue = (terms: number[]): CellValue => formulaOf(terms)
 /** The value a count cell gets for its groups: =(6-2)+(5+3), or the plain sum for one group. */
 export const groupsValue = (groups: Groups): CellValue => formulaOfGroups(groups)
 
@@ -533,8 +479,6 @@ export const STAGE_FIELD: Record<Stage, CountField> = {
   adult: 'NUMBER OF ADULTS',
 }
 export const LOSSES: Loss[] = ['died', 'disappeared', 'preserved']
-/** The stage a count belongs to (none for the dissections). */
-export const stageOfCount = (field: string): Stage | null => STAGES.find(s => s.count === field)?.stage ?? null
 /** The stage's gain: hatched for larvae, pupated for pupae… */
 export const gainOf = (stage: Stage): EventKind => EVENT_KINDS[stage][0]
 /** A stage whose losses can be told apart (eggs, larvae, pupae: adults leave the clutch for Insectary_data). */

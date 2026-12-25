@@ -49,7 +49,7 @@ const emit = defineEmits<{ close: []; stored: [] }>()
 const MODULE = 'Collection_data'
 const session = useSession()
 const pending = usePending()
-const { table, taxa, localTaxa, options, createFormulas, walks, tracks, tracksLoaded, loadTracks, loadWalks } = useMonitoring()
+const { table, taxa, localTaxa, options, createFormulas, walks, tracks, tracksLoaded, loadTracks, loadWalks, walkLines, loadWalkLine } = useMonitoring({ whole: true })
 
 const walk = computed(() => walks.value.find(w => w.id === props.walkId) || null)
 const board = shallowRef<Board | null>(null)
@@ -214,7 +214,8 @@ const mapSelected = computed(() => {
   const i = s ? pointOf(s) : -1
   return i >= 0 ? i : hover.value && 'point' in hover.value ? hover.value.point : null
 })
-const trackLine = computed<[number, number][]>(() => (walk.value?.track || []).map(p => [p[0], p[1]]))
+watch([() => props.walkId, walks], () => void loadWalkLine(props.walkId), { immediate: true })
+const trackLine = computed<[number, number][]>(() => (walkLines.value.get(props.walkId) || []).map(p => [p[0], p[1]]))
 const photoUrl = (id: string) => `api/monitoring/photos/${id}`
 const viewer = ref<{ photos: string[]; index: number; text: string } | null>(null)
 </script>

@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { computed, markRaw, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, markRaw, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { ChevronDown, ChevronRight, ChevronUp, Maximize2 } from 'lucide-vue-next'
-import SheetGrid from '../SheetGrid.vue'
 import RowDrawer from '../RowDrawer.vue'
 import RowList from './RowList.vue'
 import { buildOptions } from '../../lib/options'
@@ -13,6 +12,9 @@ import type { HistoryTarget } from '../../lib/history'
 import { rowFromWire, toRow, useTables } from '../../stores/tables'
 import { useSession } from '../../stores/session'
 import { usePending } from '../../stores/pending'
+
+// The grid's library is read with the first grid shown: a phone's list of matches never needs it.
+const SheetGrid = defineAsyncComponent(() => import('../SheetGrid.vue'))
 
 /**
  * One sheet in the Buscador's results: its rows around a match, as an editable
@@ -44,9 +46,10 @@ const frozen = computed(() => mod.value?.identityFields.slice(0, 1) || [])
 const options = computed(() => {
   void tables.versions[module]
   void tables.versions.Lists
+  void tables.versions['Lists:options']
   const full = tables.tables[module]
   const empty = { module, revision: '', columns: columns.value, rows: [], headerProblems: [] } as Table
-  return buildOptions(full ?? empty, tables.tables.Lists)
+  return buildOptions(full ?? empty, tables.choices('Lists'))
 })
 
 const rows = shallowRef<TableRow[]>([])
@@ -54,7 +57,7 @@ let loaded: Loaded | null = null
 const current = ref(props.result.focus)
 const open = ref(false)
 const busy = ref(false)
-const grid = ref<InstanceType<typeof SheetGrid>>()
+const grid = ref<{ keepView: (above: boolean) => void }>()
 const matchRows = computed(() => new Set(props.result.matches))
 
 function take(wire: { rows: Parameters<typeof rowFromWire>[1][] }) {

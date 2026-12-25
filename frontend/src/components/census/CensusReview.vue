@@ -8,11 +8,11 @@ import {
   OLD_DAYS,
   clippedWithoutPurpose,
   disappearanceEdits,
+  findingText,
   findingsOf,
   markFinder,
   notSeen,
   type CensusSummary,
-  type Finding,
   type RosterEntry,
 } from '../../lib/census'
 import { dayLabel, formatSerial, isoToSerial, todayIso } from '../../lib/dates'
@@ -75,22 +75,6 @@ async function leaveOut(b: RosterEntry, note: string) {
 async function countAgain(b: RosterEntry) {
   const m = markOf.value(b)
   if (m) await census.unmark(m.id)
-}
-
-function findingText(f: Finding) {
-  const m = f.mark
-  if (f.kind === 'unknown') return t('{id}: no está en Insectary_data', { id: m.insectaryId })
-  if (f.kind === 'otherSpecies')
-    return t('{id}: es {species}, encontrada en esta jaula', { id: m.insectaryId, species: m.species ?? '—' })
-  if (f.kind === 'offList')
-    return t('{id}: vista viva, pero no está en la lista (figura muerta o ID repetido)', { id: m.insectaryId })
-  const what =
-    m.doubt === 'sex'
-      ? t('el sexo se ve distinto')
-      : m.doubt === 'species'
-        ? t('la especie se ve distinta')
-        : t('algo se ve distinto')
-  return `${m.insectaryId}: ${what}`
 }
 
 // --- Finish

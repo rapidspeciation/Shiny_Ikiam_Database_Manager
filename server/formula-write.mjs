@@ -14,6 +14,7 @@
 // recalculate the whole workbook after every edit (INDIRECT, OFFSET, NOW,
 // TODAY, RAND, RANDBETWEEN) are refused too, with what to use instead.
 
+import { columnLetter } from './columns.mjs';
 import { moduleMap } from './schema.mjs';
 import { parseFormula, relativeFormula } from './formula.mjs';
 
@@ -174,7 +175,7 @@ export function checkFormula(sheet, given, row, layout = null) {
   const walk = node => {
     if (!node || typeof node !== 'object') return;
     if ((node.t === 'ref' && !node.sheet && node.col > last) || (node.t === 'range' && !node.sheet && Math.max(node.c1, node.c2) > last))
-      outside.push(letters(node.t === 'ref' ? node.col : Math.max(node.c1, node.c2)));
+      outside.push(columnLetter(node.t === 'ref' ? node.col : Math.max(node.c1, node.c2)));
     for (const child of [node.a, node.b, ...(node.args ?? [])]) walk(child);
   };
   walk(tree);
@@ -183,13 +184,3 @@ export function checkFormula(sheet, given, row, layout = null) {
 }
 
 const clip = text => (text.length > 120 ? `${text.slice(0, 117)}...` : text);
-function letters(index) {
-  let n = index + 1,
-    out = '';
-  while (n) {
-    n--;
-    out = String.fromCharCode(65 + (n % 26)) + out;
-    n = Math.floor(n / 26);
-  }
-  return out;
-}

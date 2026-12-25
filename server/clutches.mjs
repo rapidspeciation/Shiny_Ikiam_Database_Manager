@@ -285,7 +285,7 @@ const EVENT_SELECT = 'SELECT e.*, u.username, u.display_name name FROM clutch_ev
 /** A clutch's photo as the day and the timeline list it (the bytes: server/clutch-photos.mjs). */
 const PHOTO_SELECT =
   'SELECT p.id, p.record_id, p.clutch, p.day, p.event_id, p.group_id, p.note, p.actor, p.width, p.height, p.bytes, p.thumb_bytes, p.created_at, u.username, u.display_name name FROM clutch_photos p LEFT JOIN users u ON u.id = p.actor';
-const shapePhoto = r => ({
+export const shapePhoto = r => ({
   id: r.id,
   recordId: r.record_id,
   clutch: r.clutch,

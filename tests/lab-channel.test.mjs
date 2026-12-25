@@ -563,6 +563,13 @@ test('the page, sw.js and version.json are never cached once the address has two
       assert.equal(answer.status, 200, path);
       assert.equal(answer.headers.get('cache-control'), 'no-store', path);
       assert.equal(answer.headers.get('vary'), 'Cookie, Accept-Encoding', path);
+      if (path === '/sw.js' || path === '/version.json') {
+        const tag = (await off.call('GET', path)).headers.get('etag');
+        assert.ok(tag);
+        const switched = await on.call('GET', path, { headers: { 'if-none-match': tag } });
+        assert.equal(switched.status, 200, path);
+        assert.equal(switched.headers.get('etag'), null, path);
+      }
     }
     assert.equal((await on.call('GET', '/assets/a-1.js')).headers.get('cache-control'), 'public, max-age=31536000, immutable');
     // Without the switch: as before.

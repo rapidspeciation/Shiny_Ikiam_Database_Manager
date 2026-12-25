@@ -65,6 +65,9 @@ export function rowIssues(index, change) {
   return out;
 }
 
+/** Said while the checks look at a row's latest change (or have not looked at the workbook yet). */
+const REFRESHING = 'The checks are still looking at the latest changes of these rows: get_proposal in a minute shows any issue they find.';
+
 /** Items with the same key as one, with the rows they are about (the first LOOK_ROWS). */
 function grouped() {
   const items = new Map();
@@ -83,15 +86,22 @@ function grouped() {
  * is nothing to say. `only`: the indexes to look at (the rows a revision changed);
  * `told`: [{ index, field }] already said in the answer (preservedWithoutSample);
  * `formulaEmpty`: [{ index, field, clutch }] formula cells that will give nothing; `found`: the
- * checks' scan the caller holds (freshIssues), else it is found here.
+ * checks' scan the caller holds (freshIssues), else it is found here; `known`: the newest scan there
+ * is, maybe of an older copy (latestIssues), used without waiting for another: when stale or absent,
+ * no issues are listed and `refreshing` says so.
  */
-export function lookAt(store, changes, { only = null, told = [], formulaEmpty = [], found = null } = {}) {
+export function lookAt(store, changes, { only = null, told = [], formulaEmpty = [], found = null, known = null } = {}) {
   const rows = changes.map((change, index) => ({ change, index })).filter(r => !r.change.placeholder && (!only || only.has(r.index)));
   if (!rows.length) return null;
   const several = new Set(rows.map(r => r.change.sheet)).size > 1;
   const where = c => (several ? { sheet: c.sheet } : {});
   const name = (c, index) => c.label || `#${index}`;
-  const index = issuesByRecord(store, { found });
+  // New rows have no issues yet: no scan is asked for them.
+  const written = rows.some(r => !r.change.create && r.change.recordId);
+  const scan = known ? known.entry : found;
+  const index = written && (!known || (known.entry && !known.stale)) ? issuesByRecord(store, { found: scan }) : null;
+  const unchecked = record => !!known && !!record && (!known.entry || known.stale);
+  let refreshing = false;
   const issues = grouped();
   const notes = grouped();
   const said = new Set(told.map(t => `${t.index}\u0000${t.field}`));
@@ -100,7 +110,9 @@ export function lookAt(store, changes, { only = null, told = [], formulaEmpty = 
   for (const { change: c, index: i } of rows) {
     const record = !c.create && c.recordId ? store.getRecord(c.recordId) : null;
     records.set(i, record);
-    for (const [field, list] of Object.entries(rowIssues(index, c)))
+    const late = unchecked(record);
+    refreshing ||= late;
+    for (const [field, list] of Object.entries(late ? {} : rowIssues(index, c)))
       for (const issue of field in (c.values ?? {}) ? [] : list) {
         said.add(`${i}\u0000${field}`);
         const value = text(issue.value);
@@ -174,6 +186,7 @@ export function lookAt(store, changes, { only = null, told = [], formulaEmpty = 
     if (list.length > LOOK_ITEMS) out[`${key}More`] = list.length - LOOK_ITEMS;
     rest ||= list.length > LOOK_ITEMS || list.some(item => item.moreRows);
   }
+  if (refreshing) out.refreshing = REFRESHING;
   if (!Object.keys(out).length) return null;
   return rest ? { ...out, rest: REST } : out;
 }

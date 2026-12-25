@@ -242,3 +242,35 @@ test('the app: T3 status names its environment, clean SPA routes serve index.htm
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test('the live list, lean: whole only the first two cards and those the page has rows of; one alone always whole', async () => {
+  const { store, call, http, stock } = await setup();
+  try {
+    const propose = (row, values) => call('propose_changes', { reason: `fila ${row}`, changes: [{ recordId: stock(row).id, values }] });
+    const third = await call('propose_changes', { reason: 'nueva', newRows: [{ sheet: 'Insectary_stocks', values: { 'CLUTCH NUMBER': 950, SPECIES: 'Mechanitis lysimnia' } }] });
+    const second = await propose(3, { NOTES: 'dos' });
+    const first = await propose(2, { NOTES: 'uno' });
+    const list = async (query = {}) => (await http('GET', '/api/chat/proposals', { query: { all: '1', chat: 'all', ...query } })).body.proposals;
+    const byId = proposals => Object.fromEntries(proposals.map(p => [p.proposalId ?? p.id, p]));
+    // A page that does not ask for it gets everything, as before.
+    assert.ok((await list()).every(p => p.changes.length === 1 && !p.lean));
+    const lean = byId(await list({ lean: '1' }));
+    // In the sheet's order: rows 2 and 3 first, the one with only a new row after them.
+    assert.ok(lean[first.proposalId].changes[0].rowValues && lean[second.proposalId].changes[0].rowValues);
+    const head = lean[third.proposalId];
+    assert.deepEqual([head.changes, head.status, head.reason, head.revision], [[], 'pending', 'nueva', 1]);
+    assert.deepEqual(head.lean, { rows: 1, sheet: 'Insectary_stocks' });
+    // Its rows on their own, or in the list once the page has them.
+    const [alone] = await list({ lean: '1', only: third.proposalId });
+    assert.deepEqual([alone.changes.length, alone.lean], [1, undefined]);
+    assert.deepEqual(byId(await list({ lean: '1', rows: third.proposalId }))[third.proposalId], alone);
+    // What the page holds is not sent again, a head neither, until it changes.
+    const have = Object.values(lean).map(p => p.digest).join(',');
+    assert.ok((await list({ lean: '1', have })).every(p => p.same && !p.changes));
+    await call('update_proposal', { proposalId: third.proposalId, reason: 'nueva, corregida' });
+    const after = await list({ lean: '1', have });
+    assert.deepEqual(after.filter(p => !p.same).map(p => [p.id, p.reason, p.lean.rows]), [[third.proposalId, 'nueva, corregida', 1]]);
+  } finally {
+    store.close?.();
+  }
+});

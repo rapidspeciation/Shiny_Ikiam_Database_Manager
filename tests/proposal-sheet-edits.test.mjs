@@ -8,6 +8,7 @@ import { Store } from '../server/store.mjs';
 import { LocalSheets } from '../server/sheets.mjs';
 import { createAssistant } from '../server/assistant.mjs';
 import { moduleMap } from '../server/schema.mjs';
+import { lastEdit, lastEditsOf } from '../server/sheet-edits.mjs';
 import { nextInSeries } from '../server/premade.mjs';
 import { signIn } from './helpers/assistant.mjs';
 
@@ -284,6 +285,28 @@ test('a new row whose pre-made row was typed into meanwhile is flagged, and left
     assert.equal(out.body.keptFromSheet[0].rowTaken.row, 4);
     assert.equal(f.store.getRecordBySheetRow('Insectary_data', 4).values.Sex, 'male');
     assert.equal(f.store.getRecordBySheetRow('Insectary_data', 5).values.Sex, 'male');
+  } finally {
+    f.close();
+  }
+});
+
+test('the last edits of many cells read at once are those read one by one', async () => {
+  const f = await fixture(insectary());
+  try {
+    const [a, b] = [2, 3].map(row => f.store.getRecordBySheetRow('Insectary_data', row).id);
+    const since = new Date(Date.now() - 1000).toISOString();
+    await f.typeInSheet('Insectary_data', 2, { Sex: 'NA' });
+    await f.typeInSheet('Insectary_data', 2, { Sex: 'female', Notes_Insectary_data: 'ala rota' });
+    const { proposalId } = await f.call('propose_changes', { reason: 'x', changes: [{ recordId: b, values: { Sex: 'NA' } }] });
+    assert.equal((await f.apply(proposalId)).status, 200);
+    for (const from of [since, '2999-01-01']) {
+      const at = lastEditsOf(f.store.db, [a, b, null], from);
+      for (const id of [a, b])
+        for (const field of ['Sex', 'Notes_Insectary_data', 'SPECIES']) assert.deepEqual(at(id, field), lastEdit(f.store.db, id, field, from), `${id} ${field} ${from}`);
+    }
+    assert.equal(lastEditsOf(f.store.db, [a], since)(a, 'Sex').source, 'sheets');
+    // A row not asked for at first is read apart.
+    assert.equal(lastEditsOf(f.store.db, [a], since)(b, 'Sex').source, 'app');
   } finally {
     f.close();
   }

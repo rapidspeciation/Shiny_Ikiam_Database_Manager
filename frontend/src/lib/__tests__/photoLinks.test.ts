@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { driveFileOf, fileCounts, pickRows, filterRows, flagText, foundChecks, handoverAccounts, progressPercent, rowsToWrite, rowsWanted, type PhotoChecks, type PhotoRow, type PhotoSync } from '../photoLinks'
+import { driveFileOf, fileCounts, pickRows, flagText, foundChecks, handoverAccounts, progressPercent, rowsToWrite, type PhotoChecks, type PhotoRow, type PhotoSync } from '../photoLinks'
 
 const none = { count: 0, examples: [] }
 const checks: PhotoChecks = {
@@ -49,7 +49,7 @@ describe('a reading of the photo folders', () => {
     expect(rowsToWrite(sync, new Set(['Guyana_2025/raw_2']))).toBe(254)
   })
 
-  it('a folder\'s new rows and its changed rows are left for later each on its own; the rows shown follow', () => {
+  it('a folder\'s new rows and its changed rows are left for later each on its own', () => {
     const sync = {
       total: 10,
       newFolders: [],
@@ -60,31 +60,12 @@ describe('a reading of the photo folders', () => {
     } as unknown as PhotoSync
     expect(rowsToWrite(sync, new Set(['A']), new Set())).toBe(7)
     expect(rowsToWrite(sync, new Set(), new Set(['A', 'B']))).toBe(3)
-    const rows = [
-      { change: 'new', folder: 'A', name: 'x.JPG' },
-      { change: 'rename', folder: 'A', name: 'y.JPG', row: 4 },
-      { change: 'remove', folder: 'B', name: 'z.JPG', row: 5 },
-    ] as PhotoRow[]
-    expect(rowsWanted(rows, new Set(['A']), new Set()).map(r => r.name)).toEqual(['y.JPG', 'z.JPG'])
-    expect(rowsWanted(rows, new Set(), new Set(['A', 'B'])).map(r => r.name)).toEqual(['x.JPG'])
-    expect(rowsWanted(rows, new Set(['A']), new Set(['A', 'B']))).toEqual([])
   })
 
   it('shows how far the writing is', () => {
     expect(progressPercent(undefined)).toBe(0)
     expect(progressPercent({ state: 'writing', written: 400, total: 1600 })).toBe(25)
     expect(progressPercent({ state: 'done', written: 1600, total: 1600 })).toBe(100)
-  })
-
-  it('filters the rows by what there is to look at', () => {
-    const rows: PhotoRow[] = [
-      { change: 'new', folder: 'A', name: 'CAM000001d.JPG' },
-      { change: 'new', folder: 'A', name: 'CAM000002_d.jpg', checks: [{ kind: 'rename', to: 'CAM000002d.JPG' }] },
-      { change: 'new', folder: 'A', name: 'IMG_1.JPG', checks: [{ kind: 'unnamed' }] },
-    ]
-    expect(filterRows(rows, 'all')).toHaveLength(3)
-    expect(filterRows(rows, 'flagged').map(r => r.name)).toEqual(['CAM000002_d.jpg', 'IMG_1.JPG'])
-    expect(filterRows(rows, 'unnamed').map(r => r.name)).toEqual(['IMG_1.JPG'])
   })
 
   it('says what a plan of file changes does, and which accounts are left a step', () => {

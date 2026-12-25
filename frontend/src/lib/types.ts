@@ -103,19 +103,6 @@ export interface Change {
   label?: string
 }
 
-export interface Action {
-  id: string
-  actor: string
-  actorName?: string
-  source: string
-  createdAt: string
-  status: string
-  reason: string | null
-  reverses: string | null
-  reversedBy?: string | null
-  changes: Change[]
-}
-
 export interface HistoryChange extends Change {
   /** The save made this row (a new row). */
   isNew?: boolean
@@ -156,7 +143,7 @@ export interface HistoryGroup {
   statuses: Record<string, number>
   undone: 'all' | 'some' | null
   undoable: boolean
-  actionIds: string[]
+  actionIds?: string[]
   matched?: string[]
   link: string
   /** Only in the detail of a group. */

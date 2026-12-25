@@ -16,7 +16,6 @@ import {
   findSection,
   hashText,
   isLocalRemote,
-  locate,
   overlaidFiles,
   overlayReader,
   replacePart,
@@ -94,15 +93,6 @@ test('sections run to the next heading of their level; the start before the firs
   assert.equal(findSection('Intro.\n\n# A\n\nx\n', '').text, 'Intro.\n\n');
   assert.equal(findSection(text, '`Datos`').heading, 'Datos', 'compared without Markdown marks');
   assert.equal(findSection(text, 'Nada'), null);
-});
-
-test('a quote is placed by its prefix and suffix, ties to the nearest offset; a quote that is gone is -1', () => {
-  const text = 'el sexo NA aquí. Otra vez el sexo NA allá.';
-  const second = text.lastIndexOf('sexo NA');
-  assert.equal(locate(text, { quote: 'sexo NA', prefix: 'Otra vez el ', suffix: ' allá' }), second);
-  assert.equal(locate(text, { quote: 'sexo NA', offset: 30 }), second);
-  assert.equal(locate(text, { quote: 'sexo NA', offset: 0 }), text.indexOf('sexo NA'));
-  assert.equal(locate(text, { quote: 'machos' }), -1);
 });
 
 test('a part replaces once; a part found twice or not at all is refused; the whole section keeps its blank line', () => {
