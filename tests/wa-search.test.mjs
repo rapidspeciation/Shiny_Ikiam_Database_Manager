@@ -217,6 +217,11 @@ test('whatsapp_search: team accounts only; observers, inactive accounts and call
   const { file } = exported();
   const { store, assistant, editor, observer } = await app(file);
   try {
+    assert.match((await observer.call('whatsapp_search', {})).error, /team accounts only/);
+    for (const chat of [[], '   ', 'both']) {
+      const invalid = await editor.call('whatsapp_search', { chat });
+      assert.ok(invalid.error && !invalid.messages);
+    }
     const refused = await observer.call('whatsapp_search', { query: 'contrato' });
     assert.match(refused.error, /team accounts only/);
     assert.doesNotMatch(JSON.stringify(refused), /contrato marco vigente/);

@@ -409,7 +409,7 @@ const TOOLS = [
           bulk: {
             type: 'array',
             description:
-              'Rows of one sheet by `filters` (as in find_records), `recordIds` or `rows`, given `set`, e.g. {"sheet": "Insectary_data", "filters": {"Sex": {"empty": true}}, "set": {"Sex": "NOT_COLLECTED"}}. Rows already holding it are left out.',
+              'One sheet: `filters` (find_records), `recordIds` or `rows`; nonempty `set`: {"sheet":"Insectary_data","filters":{"Sex":{"empty":true}},"set":{"Sex":"NOT_COLLECTED"}}. Skips unchanged.',
             items: {
               type: 'object',
               properties: {
@@ -2233,7 +2233,9 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
     for (const [i, group] of groups.entries()) {
       const at = `bulk[${i}]`;
       if (!group || typeof group !== 'object' || Array.isArray(group)) return { error: `${at}: give sheet, filters and/or recordIds, and set` };
-      if (!group.set || typeof group.set !== 'object' || Array.isArray(group.set) || !Object.keys(group.set).length || Object.keys(group.set).length > 80)
+      if (group.set && typeof group.set === 'object' && !Array.isArray(group.set) && !Object.keys(group.set).length)
+        return { error: `${at}: empty set. Give at least one intended column → value or omit this group if no edit was intended. No proposal created.` };
+      if (!group.set || typeof group.set !== 'object' || Array.isArray(group.set) || Object.keys(group.set).length > 80)
         return { error: `${at}: set must be column → value` };
       if (Object.values(group.set).every(v => v === null || v === undefined || v === ''))
         return { error: `${at}: every value in set is null, and null means no change. To empty a cell give {"clear": true}.` };
@@ -6434,8 +6436,10 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
       await sheetsCopy.rebuild();
       out = await queries.run(sql, args.limit);
     }
+    if (out.timeout && /^\s*WITH\s+RECURSIVE\b/i.test(sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, ' ')))
+      return { error: out.error, hint: 'Check the recursive stop condition and bound the working set. Do not report partial counts.' };
     if (out.timeout)
-      return { error: out.error, hint: 'Narrow it: filter on an ID column (they are indexed) or a sheet, join fewer tables, or count instead of listing.' };
+      return { error: out.error, hint: 'Narrow it: filter on an ID column (they are indexed) or a sheet, join fewer tables, or count instead of listing. Do not report partial counts.' };
     // With the query's tables' columns listed, the hint's look-up is not needed. A table named like a tool: the tool.
     if (out.error) {
       const tools = toolsNamed(out.error, (toolNames ??= mcpTools().map(t => t.name)));

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { createQueryRunner } from '../server/query-tool.mjs';
+import { createQueryRunner, nearNames } from '../server/query-tool.mjs';
 
 // A query process whose start is held up `ms` before its own code loads, as under load.
 const slowStart = ms => ['--import', `data:text/javascript,Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${ms})`];
@@ -49,5 +49,23 @@ test('a process that does not start in time is stopped with its own message', as
   } finally {
     runner.close();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('repair hints for quoted headers, aliases and aggregated expressions disclose no query literals', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    for (const [message, expected] of [
+      ['no such column: "Q" - should this be a string literal in single-quotes?', /aliases.*header/],
+      ['no such column: s.[CLUTCH NUMBER_text]', /date columns/],
+      ['no such column: "Medición_text"', /date columns/],
+      ['misuse of aliased aggregate y', /subquery/],
+    ]) {
+      const answer = nearNames(db, message, "SELECT 'private fixture'");
+      assert.match(answer.hint, expected);
+      assert.doesNotMatch(JSON.stringify(answer), /private fixture/);
+    }
+  } finally {
+    db.close();
   }
 });

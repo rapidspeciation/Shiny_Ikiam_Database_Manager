@@ -398,9 +398,20 @@ const listColumns = (db, table) => {
  * most 3), so the next query needs no look-up first.
  */
 export function nearNames(db, message, sql = '') {
+  // Target the failed expression. Never rewrite or retry a scientific query on the user's behalf.
+  if (/^misuse of (?:aliased )?aggregate/i.test(message))
+    return { hint: 'Compute the aggregate in a subquery first. Filter grouped results with HAVING, not WHERE.' };
   const out = nearOnly(db, message, sql);
   if (out.hint) return { hint: out.hint };
   const m = /no such column: (.+?)(?: - should this be a string literal|$)/.exec(message);
+  const missing = m?.[1].split('.').at(-1).replace(/^["`[]|["`\]]$/g, '') ?? '';
+  const suggestions = out.near ? { near: out.near } : {};
+  if (/^rowid$/i.test(missing))
+    return { ...suggestions, hint: 'For sheet order select _row from the sheet and project it through subqueries. Check other sources separately.' };
+  if (/^[a-z]$/i.test(missing))
+    return { ...suggestions, hint: 'Check aliases. For sheet columns use the quoted header, not a spreadsheet letter. See describe_sheet or _columns.' };
+  if (/_text$/i.test(missing))
+    return { ...suggestions, hint: 'Only date columns add a _text companion. Check the base header and type in _columns.' };
   if (!m || out.settled) return out.near ? { near: out.near } : {};
   try {
     const tables = (out.tables ?? []).filter(t => t !== '_tables' && t !== '_columns').slice(0, 3);

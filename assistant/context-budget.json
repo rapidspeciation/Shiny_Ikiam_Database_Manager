@@ -118,7 +118,7 @@
       "reason": "baseline after R15 (6-7 Nov 2026)"
     },
     "mcp:propose_changes": {
-      "bytes": 3760,
+      "bytes": 3713,
       "reason": "main's own growth since the budget was recorded: propose_changes refuses a row the app cannot insert (a5878f34, ab3715ce, +66 bytes); recorded at release rel1"
     },
     "mcp:match_notebook": {
@@ -166,7 +166,7 @@
       "reason": "baseline after R15 (6-7 Nov 2026)"
     },
     "mcp always-loaded (total)": {
-      "bytes": 24413,
+      "bytes": 24366,
       "reason": "Add scan_get tool to always-loaded assistant tools for Escáner"
     },
     "mcp deferred names": {

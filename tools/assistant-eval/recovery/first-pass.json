@@ -1,0 +1,60 @@
+{
+  "schemaBytes": 109934,
+  "passed": 9,
+  "cases": [
+    {
+      "id": "empty-search",
+      "pass": true,
+      "ms": 0.59,
+      "bytes": 74
+    },
+    {
+      "id": "aggregate",
+      "pass": true,
+      "ms": 0.78,
+      "bytes": 145
+    },
+    {
+      "id": "letter",
+      "pass": true,
+      "ms": 0.72,
+      "bytes": 149
+    },
+    {
+      "id": "id-text",
+      "pass": true,
+      "ms": 3.83,
+      "bytes": 186
+    },
+    {
+      "id": "recursive-timeout",
+      "pass": true,
+      "ms": 600.34,
+      "bytes": 154
+    },
+    {
+      "id": "empty-bulk",
+      "pass": true,
+      "ms": 0.85,
+      "bytes": 140
+    },
+    {
+      "id": "read-only",
+      "pass": true,
+      "ms": 0.11,
+      "bytes": 284
+    },
+    {
+      "id": "role",
+      "pass": true,
+      "ms": 3.73,
+      "bytes": 42
+    },
+    {
+      "id": "no-null-clear",
+      "pass": true,
+      "ms": 0.3,
+      "bytes": 114
+    }
+  ]
+}

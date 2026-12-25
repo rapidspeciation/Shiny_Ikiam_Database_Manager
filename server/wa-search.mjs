@@ -19,8 +19,8 @@ export const WA_SEARCH_TOOLS = [
     function: {
       name: 'whatsapp_search',
       description: [
-        "Search the team's WhatsApp groups «Ithomiini 🦋 (underground)» (`underground`) and «Ithomiini Ikiam» (`ikiam`, with the UK side), their whole history (from May 2026), read-only. For a document, link, decision or date someone posted («¿dónde está el contrato marco?», «¿quién dijo que…?»). Search here and on Drive before saying something does not exist.",
-        '- `query`: words that must all appear (case and accents ignored, a word also finds longer ones: «contrat» finds «contrato»); `a|b` for either; "quotes" for a phrase. Searches the text, voice-note transcripts, file names and links.',
+        "Search the team's WhatsApp groups «Ithomiini 🦋 (underground)» (`underground`) and «Ithomiini Ikiam» (`ikiam`, with the UK side), read-only, history from May 2026. Supply a filter or `around` («¿dónde está el contrato marco?», «¿quién dijo que…?»). Search here and on Drive before saying something does not exist.",
+        '- `query`: all terms, case/accent insensitive, substring matches; `a|b` for either; "quotes" for a phrase. Searches the text, voice-note transcripts, file names and links.',
         '- `chat` (`underground` or `ikiam`; both by default), `sender` (a name), `from`/`to` (dates, dd/mm/yyyy or yyyy-mm-dd), `has` (`link`, `attachment`, `document`, `image`, `audio`, `video`).',
         '- `around`: a message id: that message with the ones before and after it in its group (`limit` each side, default 6). An answer often comes in the next messages (a bare Drive link after «¿dónde está…?»): look around a hit.',
         '- Returns per message: id, chat, date (Ecuador time), sender (their app name when linked), text, links, attachment (type, file name), the message it replied to. `synced_at`: how fresh the copy is.',
@@ -156,6 +156,12 @@ export function createWhatsAppSearch({ path = null, db = null, now = () => Date.
 
   function run(args = {}, user = null) {
     if (!allowed(user)) return { error: "The team's WhatsApp groups are searchable for team accounts only (editor, reviewer or administrator)." };
+    // Reject unscoped requests before opening and indexing the entire message copy.
+    const groups = parseQuery(args.query);
+    const sender = args.sender ? fold(args.sender) : null;
+    const chatWanted = args.chat ? String(args.chat).trim().toLowerCase() : null;
+    if (!groups.length && !sender && !args.from && !args.to && !args.has && !chatWanted && !args.around)
+      return { error: 'Give a query, sender, dates, has, chat or around (message ID).' };
     const data = load();
     if (data.error) return data;
     const people = names();
@@ -176,7 +182,6 @@ export function createWhatsAppSearch({ path = null, db = null, now = () => Date.
     const synced = data.syncedAt ? { synced_at: localTime(Date.parse(data.syncedAt)) } : {};
     const stale = data.syncedAt && now() - Date.parse(data.syncedAt) > 3 * 3600_000 ? { stale: 'The copy is over 3 hours old: the latest messages may be missing.' } : {};
     const limit = Math.max(1, Math.min(Number(args.limit) || (args.around ? 6 : 20), 100));
-    const chatWanted = args.chat ? String(args.chat).toLowerCase() : null;
     if (chatWanted && !data.byChat.has(chatWanted) && !Object.keys(data.chats).includes(chatWanted))
       return { error: `chat: ${Object.keys(data.chats).join(' or ')}` };
 
@@ -193,14 +198,12 @@ export function createWhatsAppSearch({ path = null, db = null, now = () => Date.
       return { ...build(n), ...(n < limit ? { truncated: `Only ${n} messages on each side fit in one answer.` } : {}) };
     }
 
-    const groups = parseQuery(args.query);
-    const sender = args.sender ? fold(args.sender) : null;
     const from = args.from ? dayOf(args.from) : null;
     const to = args.to ? dayOf(args.to, true) : null;
     if (args.from && from === null) return { error: 'from: a date as dd/mm/yyyy or yyyy-mm-dd' };
     if (args.to && to === null) return { error: 'to: a date as dd/mm/yyyy or yyyy-mm-dd' };
     if (!groups.length && !sender && from === null && to === null && !args.has && !chatWanted)
-      return { error: 'Give a `query`, a `sender`, dates or `has`.' };
+      return { error: 'Give a query, sender, dates, has, chat or around (message ID).' };
     const has = args.has ? String(args.has) : null;
     const hasOk = r =>
       !has ||

@@ -1,0 +1,11 @@
+Syntax checked 438 JavaScript files
+Type checked the frontend (the same files as in a check that passed)
+✔ the home computer's tunnel is used only when it answers as a SOCKS proxy (99.957349ms)
+ℹ tests 1504
+ℹ suites 1
+ℹ pass 1492
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 12
+ℹ todo 0
+ℹ duration_ms 73916.627179
