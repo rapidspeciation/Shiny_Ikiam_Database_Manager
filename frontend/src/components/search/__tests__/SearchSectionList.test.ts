@@ -21,7 +21,7 @@ vi.mock('../../../lib/api', () => ({
   },
 }))
 // The grid is the other view: here a box that says it was built.
-vi.mock('../../SheetGrid.vue', () => ({ default: defineComponent({ setup: () => () => h('div', { class: 'grid-stub' }) }) }))
+vi.mock('../../SheetGrid.vue', () => ({ __esModule: true, default: defineComponent({ setup: () => () => h('div', { class: 'grid-stub' }) }) }))
 // The row's form: a box with the row it was opened for and a way to close it.
 vi.mock('../../RowDrawer.vue', () => ({
   default: defineComponent({

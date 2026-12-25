@@ -251,6 +251,50 @@ test('Monitoreo walks and tracks and a sheet’s lists answer 304 when unchanged
   assert.deepEqual(await stale.json(), { tracks: [] });
 });
 
+test('what every page asks for answers 304 when unchanged; names and parts of sheets go compressed', async () => {
+  const api = `http://127.0.0.1:${port}/ithomiini/api`;
+  for (const path of ['specimens', 'bootstrap', 'summary', 'alerts', 'history/groups', 'monitoring/wikiloc-data', 'table?module=Lists&view=options', 'table?module=Collection_data&view=monitoring', 'monitoring/tracks?summary=1', 'monitoring/wikiloc?geometry=all']) {
+    const first = await fetch(`${api}/${path}`, { headers: { cookie } });
+    assert.equal(first.status, 200, path);
+    assert.equal(first.headers.get('cache-control'), 'private, no-cache', path);
+    await first.json();
+    const etag = first.headers.get('etag');
+    // Also when the proxy that compressed it made the tag weak.
+    for (const tag of [etag, `W/${etag}`]) assert.equal((await fetch(`${api}/${path}`, { headers: { cookie, 'if-none-match': tag } })).status, 304, path);
+  }
+  const path = '/ithomiini/api/specimens';
+  const plain = await get(path);
+  const text = plain.body.toString();
+  assert.equal(JSON.parse(text).length, 200);
+  assert.equal(brotliDecompressSync((await get(path, { 'accept-encoding': 'gzip, br' })).body).toString(), text);
+  assert.equal(gunzipSync((await get(path, { 'accept-encoding': 'gzip' })).body).toString(), text);
+  const view = await (await fetch(`${api}/table?module=Lists&view=options`, { headers: { cookie } })).json();
+  assert.deepEqual(await (await fetch(`${api}/table/changes?module=Lists&view=options`, { headers: { cookie } })).json(), { revision: view.revision });
+  assert.equal((await fetch(`${api}/table?module=Lists&view=nothing`, { headers: { cookie } })).status, 404);
+  assert.equal((await fetch(`${api}/specimens`)).status, 401);
+});
+
+test('walks and tracks: the list without lines, the lines on demand, and a walk stored without its line keeps it', async () => {
+  const api = `http://127.0.0.1:${port}/ithomiini/api`;
+  const csrf = (await (await fetch(`${api}/bootstrap`, { headers: { cookie } })).json()).csrf;
+  const read = async path => (await fetch(`${api}/${path}`, { headers: { cookie } })).json();
+  const post = async (path, body) => (await fetch(`${api}/${path}`, { method: 'POST', headers: { cookie, 'x-csrf-token': csrf, 'content-type': 'application/json' }, body: JSON.stringify({ requestId: randomUUID(), ...body }) })).json();
+  const line = [[-0.95, -77.86, 600, null], [-0.951, -77.861, 601, null]];
+  await post('monitoring/wikiloc', { url: 'https://es.wikiloc.com/rutas/x-123456789', name: 'AA walk', date: '2026-09-26', collector: 'AA - Alex', track: line, waypoints: [{ lat: -0.95, lon: -77.86, text: 'Oleria', photos: [] }] });
+  const [walk] = (await read('monitoring/wikiloc')).walks;
+  assert.deepEqual(walk.track, line);
+  const { track, ...rest } = walk;
+  assert.deepEqual((await read('monitoring/wikiloc?summary=1')).walks, [rest]);
+  assert.deepEqual((await read(`monitoring/wikiloc?geometry=${walk.id}`)).walks, [{ id: walk.id, track: line }]);
+  assert.deepEqual((await read('monitoring/wikiloc?geometry=other')).walks, []);
+  // The import panel sends what the list gave it: no line.
+  await post('monitoring/tracks', { date: '2026-09-26', collector: 'AA - Alex', name: 'AA walk', track: [], wikilocWalkId: walk.id, captures: [] });
+  const { tracks } = await read('monitoring/tracks');
+  assert.deepEqual(tracks[0].track, line);
+  assert.equal('track' in (await read('monitoring/tracks?summary=1')).tracks[0], false);
+  assert.deepEqual((await read('monitoring/tracks?geometry=all')).tracks, [{ id: tracks[0].id, track: line }]);
+});
+
 // The watch itself: tests/event-loop.test.mjs.
 test('/health reports the event loop of the last minute', async () => {
   const health = await (await fetch(`http://127.0.0.1:${port}/health`)).json();

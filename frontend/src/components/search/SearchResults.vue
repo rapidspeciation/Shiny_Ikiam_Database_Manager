@@ -72,9 +72,9 @@ async function run() {
 watch([() => props.query.trim(), round], run, { immediate: true })
 onBeforeUnmount(() => controller?.abort())
 
-// The grids' dropdowns come from the Lists sheet (read once, shared with the other tabs).
+// The grids' dropdowns come from the Lists sheet (its choices, read once and shared with the other tabs).
 const tables = useTables()
-watch(reply, r => r?.sheets.length && tables.load('Lists').catch(() => {}))
+watch(reply, r => r?.sheets.length && tables.loadOptions('Lists').catch(() => {}))
 
 const sheets = computed(() => {
   const list = reply.value?.sheets || []

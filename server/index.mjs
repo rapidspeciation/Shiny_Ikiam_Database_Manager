@@ -44,7 +44,7 @@ import {
 } from './monitoring.mjs';
 import { freshCorrections, monitoringRowsCsv, pointsCsv, walksGpx } from './monitoring-export.mjs';
 import { research } from './research.mjs';
-import { specimenIndex, idSuggestions, insectaryGaps, insectaryStart, tableChanges, tableRevision, tableText } from './grid.mjs';
+import { compactSpecimens, compressedAnswer, idSuggestions, insectaryGaps, insectaryStart, specimenAnswer, specimenChanges, tableChanges, tableRevision, tableText, tableView } from './grid.mjs';
 import { holdId, releaseHold } from './holds.mjs';
 import { searchRange } from './search.mjs';
 import { serveOfflineId } from './offline-id.mjs';
@@ -184,16 +184,41 @@ function send(res, status, text, headers = {}, ready = null) {
  * A large answer that is often asked again unchanged (the walks and tracks of
  * Monitoreo, a sheet's lists): tagged with a hash of its body, so the browser
  * revalidates and an unchanged answer comes back as a 304 without the body.
+ * When the answer was made (generatedAt, computedAt, ms) is not a change.
  */
 function sendTagged(res, value) {
   const text = JSON.stringify(value);
-  const etag = `"${createHash('sha1').update(text).digest('base64url')}"`;
+  const { generatedAt, computedAt, ms, ...content } = value;
+  const same = generatedAt || computedAt ? JSON.stringify(content) : text;
+  const etag = `"${createHash('sha1').update(same).digest('base64url')}"`;
   const headers = { etag, 'cache-control': 'private, no-cache' };
-  if (res.req?.headers['if-none-match'] === etag) {
+  if (hasTag(res.req, etag)) {
     res.writeHead(304, headers);
     return res.end();
   }
   return send(res, 200, text, headers);
+}
+/** Whether the browser holds the copy `etag` names (a proxy that compressed it may have made the tag weak). */
+const hasTag = (req, etag) => (req?.headers['if-none-match'] ?? '').split(/\s*,\s*/).some(t => t.replace(/^W\//, '') === etag);
+/** An answer kept with its tag and its compressed copies (server/grid.mjs keptAnswer). */
+async function sendKept(req, res, answer) {
+  const headers = { etag: answer.etag, 'cache-control': 'private, no-cache' };
+  if (hasTag(req, answer.etag)) {
+    res.writeHead(304, headers);
+    return res.end();
+  }
+  const encoding = answer.text.length <= 8192 ? null : ['br', 'gzip'].find(e => accepts(req, e));
+  return send(res, 200, answer.text, headers, encoding ? { [encoding]: await compressedAnswer(answer, encoding) } : null);
+}
+/** A walk's or track's line is most of its size: the lists leave it out when asked (?summary=1). */
+const withoutLine = ({ track, ...rest }) => rest;
+/** The lines alone, for the walks a page draws: ?geometry=<id,id…> or ?geometry=all. */
+function linesOf(store, table, wanted) {
+  const ids = wanted === 'all' ? null : String(wanted).split(',').filter(Boolean).slice(0, 500);
+  return store.db
+    .prepare(`SELECT id, json_extract(data_json,'$.track') track FROM ${table}${ids ? ` WHERE id IN (${ids.map(() => '?').join(',')})` : ''}`)
+    .all(...(ids ?? []))
+    .map(r => ({ id: r.id, track: JSON.parse(r.track ?? '[]') }));
 }
 /**
  * A file of the Wings Gallery's photo readings (server/gallery-public.mjs): 404 until made; gzip when accepted;
@@ -905,15 +930,15 @@ export async function createApp(config = {}, options = {}) {
   const invitations = createInvitations(store, mailer, options.mail ? { send: options.mail } : {});
   // Comments on the instructions and the changes proposed for them (server/doc-review.mjs).
   const docReview = options.docReview === false ? null : await makeDocReview(store, config, options);
+  // The Revisión checks' whole scan, the suggested edits, the alerts, Inicio's summaries and the Wikiloc corrections in a worker thread where it can (server/checks-host.mjs).
+  const checks = createChecksHost({ store, config });
   const assistantFile = new URL('./assistant.mjs', import.meta.url);
   let assistant = null;
   if (existsSync(fileURLToPath(assistantFile))) {
     // The AI's tool calls and the proposals' views in worker threads where it can (server/assistant-host.mjs).
     const { createAssistantHost } = await import(new URL('./assistant-host.mjs', import.meta.url).href);
-    assistant = createAssistantHost({ store, config, invitations, docReview });
+    assistant = createAssistantHost({ store, config, invitations, docReview, checks });
   }
-  // The Revisión checks' whole scan, the suggested edits, the alerts, Inicio's summaries and the Wikiloc corrections in a worker thread where it can (server/checks-host.mjs).
-  const checks = createChecksHost({ store, config });
   // The Buscador's search in a worker thread where it can (server/search-host.mjs).
   const search = createSearchHost({ store, config });
   // Each person's own T3 project, made when missing (server/t3projects.mjs).
@@ -1209,7 +1234,7 @@ export async function createApp(config = {}, options = {}) {
       }
       // The home page is open to visitors: natural-history summaries only (the team's
       // counts are added for signed-in people).
-      if (method === 'GET' && path === '/api/summary') return json(res, 200, await freshSummary(store, { signedIn: !!session }));
+      if (method === 'GET' && path === '/api/summary') return sendTagged(res, await freshSummary(store, { signedIn: !!session }));
       // The invitation page is used before the person has an account.
       if (method === 'GET' && path === '/api/invitations/lookup')
         return json(res, 200, { invitation: invitations.lookup(url.searchParams.get('t')) });
@@ -1323,7 +1348,7 @@ export async function createApp(config = {}, options = {}) {
         );
       }
       if (method === 'GET' && path === '/api/bootstrap')
-        return json(res, 200, {
+        return sendTagged(res, {
           user,
           csrf: csrfForSession(store, session),
           modules: store.listModules(),
@@ -1433,8 +1458,10 @@ export async function createApp(config = {}, options = {}) {
         }
       }
       if (method === 'GET' && path === '/api/table') {
-        // Whole sheets are cached compressed until the local copy changes.
         const module = String(query.module || '');
+        // Only the part of the sheet the page needs (server/grid.mjs tableView).
+        if (query.view) return await sendKept(req, res, tableView(store, module, String(query.view)));
+        // Whole sheets are cached compressed until the local copy changes.
         const revision = tableRevision(store, module);
         const etag = `"${Buffer.from(`${module}:${revision}`).toString('base64url')}"`;
         if (req.headers['if-none-match'] === etag) {
@@ -1466,11 +1493,17 @@ export async function createApp(config = {}, options = {}) {
         return send(res, 200, cached.text, { etag, 'cache-control': 'no-cache' }, ready);
       }
       if (method === 'GET' && path === '/api/table/changes')
-        return json(res, 200, tableChanges(store, String(query.module || ''), query.since));
+        return json(
+          res,
+          200,
+          // A view: only whether it changed (the page then reads it again).
+          query.view ? { revision: tableView(store, String(query.module || ''), String(query.view)).revision } : tableChanges(store, String(query.module || ''), query.since),
+        );
       // The Buscador: a text in every sheet, with the rows around each sheet's match; more rows by range.
       if (method === 'GET' && path === '/api/search') return json(res, 200, await search.all(query));
       if (method === 'GET' && path === '/api/search/rows') return json(res, 200, searchRange(store, query));
-      if (method === 'GET' && path === '/api/specimens') return json(res, 200, specimenIndex(store));
+      if (method === 'GET' && path === '/api/specimens') return await sendKept(req, res, query.view === 'compact' ? compactSpecimens(store) : specimenAnswer(store));
+      if (method === 'GET' && path === '/api/specimens/changes') return json(res, 200, specimenChanges(store, query));
       if (method === 'GET' && path === '/api/ids') return json(res, 200, idSuggestions(store, query));
       // The runs of free pre-made Insectary IDs, newest first: Emergidos' «Siguiente ID».
       if (method === 'GET' && path === '/api/ids/gaps') return json(res, 200, insectaryGaps(store));
@@ -1687,7 +1720,7 @@ export async function createApp(config = {}, options = {}) {
         return json(res, 200, { ...solvedFindings(store, query), titles });
       }
       // CAM pools running out and the 30-preserved rule (server/alerts.mjs): for the team (Inicio, Revisión).
-      if (method === 'GET' && path === '/api/alerts') return json(res, 200, await freshAlerts(store));
+      if (method === 'GET' && path === '/api/alerts') return sendTagged(res, await freshAlerts(store));
       // Flash-frozen specimens per species (server/frozen-stock.mjs), for the offline identifier page: asked again by ETag.
       if (method === 'GET' && path === '/api/frozen-stock') {
         if (!config.identifierDir) throw fail('NOT_FOUND', 'The identifier is not installed on this server', 404);
@@ -1743,7 +1776,11 @@ export async function createApp(config = {}, options = {}) {
       }
       if (method === 'GET' && path === '/api/history') return json(res, 200, store.getHistory(query));
       // Saves grouped by person, purpose and time (Historial tab); a group with all its changes.
-      if (method === 'GET' && path === '/api/history/groups') return json(res, 200, historyGroups(store, query));
+      // Without the saves' ids: no page reads them in the list, and one group can have thousands.
+      if (method === 'GET' && path === '/api/history/groups') {
+        const { groups, ...rest } = historyGroups(store, query);
+        return sendTagged(res, { ...rest, groups: groups.map(({ actionIds, ...group }) => group) });
+      }
       if (method === 'GET' && /^\/api\/history\/groups\/[^/]+$/.test(path))
         return json(res, 200, { group: historyGroup(store, decodePart(path.split('/')[4])) });
       // A cell's (or row's) edits, oldest first; a window of a sheet as it was before or after a save (the Buscador).
@@ -1903,9 +1940,13 @@ export async function createApp(config = {}, options = {}) {
         if (answer?.tagged) return sendTagged(res, answer.body);
         if (answer) return json(res, answer.status, answer.body, answer.headers);
       }
-      if (method === 'GET' && path === '/api/monitoring/tracks') return sendTagged(res, { tracks: listTracks(store, user) });
+      if (method === 'GET' && path === '/api/monitoring/tracks') {
+        if (query.geometry) return sendTagged(res, { tracks: linesOf(store, 'monitoring_tracks', query.geometry) });
+        const tracks = listTracks(store, user);
+        return sendTagged(res, { tracks: query.summary ? tracks.map(withoutLine) : tracks });
+      }
       // Monitoreo → Wikiloc: what the app holds, the corrections its points suggest, and the downloads (anyone signed in).
-      if (method === 'GET' && path === '/api/monitoring/wikiloc-data') return json(res, 200, await freshCorrections(store));
+      if (method === 'GET' && path === '/api/monitoring/wikiloc-data') return sendTagged(res, await freshCorrections(store));
       if (method === 'GET' && /^\/api\/monitoring\/export\/(rows\.csv|points\.csv|walks\.gpx)$/.test(path)) {
         const kind = path.split('/')[4];
         const walk = query.walk ? String(query.walk) : null;
@@ -1922,7 +1963,9 @@ export async function createApp(config = {}, options = {}) {
       if (method === 'POST' && path === '/api/monitoring/tracks') {
         requireEditor(user);
         requireId(body);
-        const saved = saveTrack(store, body, user);
+        // The page lists the walks without their lines: a walk sent without one is stored with its own.
+        const line = body.wikilocWalkId && !body.track?.length ? linesOf(store, 'wikiloc_walks', body.wikilocWalkId)[0]?.track : null;
+        const saved = saveTrack(store, line ? { ...body, track: line } : body, user);
         return json(res, saved.duplicate ? 200 : 201, saved);
       }
       // Pairing of walk points with sheet rows: what matching again would change, and the doubts.
@@ -1973,7 +2016,11 @@ export async function createApp(config = {}, options = {}) {
         requireEditor(user);
         return json(res, 200, removeProfile(store, decodePart(path.split('/')[5])));
       }
-      if (method === 'GET' && path === '/api/monitoring/wikiloc') return sendTagged(res, { walks: listWalks(store) });
+      if (method === 'GET' && path === '/api/monitoring/wikiloc') {
+        if (query.geometry) return sendTagged(res, { walks: linesOf(store, 'wikiloc_walks', query.geometry) });
+        const walks = listWalks(store);
+        return sendTagged(res, { walks: query.summary ? walks.map(withoutLine) : walks });
+      }
       if (method === 'POST' && path === '/api/monitoring/wikiloc') {
         requireEditor(user);
         const saved = await saveWalk(store, body, user);
@@ -2114,7 +2161,7 @@ export async function createApp(config = {}, options = {}) {
         return json(res, 200, { mine: !username || username === user.username, owner: found?.display_name ?? null });
       }
       // What the assistant is told (any signed-in person): every file, the tools, each one's history.
-      if (method === 'GET' && path === '/api/instructions') return json(res, 200, await instructions.list());
+      if (method === 'GET' && path === '/api/instructions') return sendTagged(res, await instructions.list());
       if (method === 'GET' && path === '/api/instructions/diff') {
         const found = await instructions.diff(String(query.id ?? ''), String(query.commit ?? ''));
         if (!found) throw fail('NOT_FOUND', 'No such change', 404);
@@ -2478,7 +2525,21 @@ function serveStatic(req, res, path, base, frameSrc = '', root = webRoot) {
   // build makes it: frontend/vite.config.ts), a fifth smaller than what the proxy compresses on the fly.
   const compressed = existsSync(`${file}.br`);
   const br = compressed && accepts(req, 'br');
+  // Fonts, pictures and the other files whose name does not change with their content: after their hour the browser
+  // asks again by tag, and an unchanged one is not sent.
+  const { size, mtimeMs } = statSync(file);
+  const etag = `"${size.toString(36)}-${Math.floor(mtimeMs).toString(36)}${br ? '-br' : ''}"`;
+  const cacheControl = /(index\.html|\.webmanifest)$/.test(file)
+    ? 'no-cache'
+    : found && /^(assets|icons)\//.test(clean)
+      ? 'public, max-age=31536000, immutable'
+      : 'public, max-age=3600';
+  if (hasTag(req, etag)) {
+    res.writeHead(304, { etag, 'cache-control': cacheControl, ...(compressed ? { vary: 'accept-encoding' } : {}) });
+    return res.end();
+  }
   res.writeHead(200, {
+    etag,
     'content-type': mime[extname(file)] || 'application/octet-stream',
     ...(compressed ? { vary: 'accept-encoding' } : {}),
     ...(br ? { 'content-encoding': 'br', 'content-length': statSync(`${file}.br`).size } : {}),
@@ -2487,11 +2548,7 @@ function serveStatic(req, res, path, base, frameSrc = '', root = webRoot) {
     'content-security-policy': csp,
     // Built scripts and styles, and the app's icons, carry a content hash in their name: a new build or
     // icon gets new names. The manifest is checked each time: installed apps compare it to update their icon.
-    'cache-control': /(index\.html|\.webmanifest)$/.test(file)
-      ? 'no-cache'
-      : found && /^(assets|icons)\//.test(clean)
-        ? 'public, max-age=31536000, immutable'
-        : 'public, max-age=3600',
+    'cache-control': cacheControl,
   });
   if (req.method === 'HEAD') return res.end();
   createReadStream(br ? `${file}.br` : file).pipe(res);

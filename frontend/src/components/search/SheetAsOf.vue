@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, markRaw, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, markRaw, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, History, Info } from 'lucide-vue-next'
-import SheetGrid from '../SheetGrid.vue'
+const SheetGrid = defineAsyncComponent(() => import('../SheetGrid.vue'))
 import { errorText, notify } from '../../lib/notice'
 import {
   formatMoment,

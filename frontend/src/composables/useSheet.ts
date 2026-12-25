@@ -5,6 +5,7 @@ import { overlayTable } from '../lib/staged'
 import { useLive } from '../stores/live'
 import { usePending } from '../stores/pending'
 import { useTables } from '../stores/tables'
+import type { Table } from '../lib/types'
 
 /** Sheets whose choices depend on the insectary stocks (clutch numbers). */
 const USES_STOCKS = new Set(['Insectary_data', 'Collection_data', 'Melinaea_eggs', 'Life_History'])
@@ -34,9 +35,17 @@ export function useSheet(module: Ref<string>, active: Ref<boolean> = ref(true), 
     staged && module.value !== 'Insectary_stocks' ? overlayTable(snapshot('Insectary_stocks'), live.items) : null,
   )
   const table = computed(() => (own.value ? own.value.table : snapshot(module.value)))
-  const lists = computed(() => snapshot('Lists'))
+  /** A sheet read only for its choices: whole when it is here (being edited in Tablas), else its distinct values. */
+  const choices = (name: string): Table | undefined => {
+    void tables.versions[name]
+    void tables.versions[`${name}:options`]
+    const found = tables.choices(name)
+    return found ? { ...found } : undefined
+  }
+  const lists = computed(() => choices('Lists'))
+  /** The clutches' rows: whole for Emergidos and the other `staged` pages; for the rest, only their numbers. */
   const stocks = computed(() =>
-    module.value === 'Insectary_stocks' && own.value ? own.value.table : ownStocks.value ? ownStocks.value.table : snapshot('Insectary_stocks'),
+    module.value === 'Insectary_stocks' && own.value ? own.value.table : ownStocks.value ? ownStocks.value.table : staged ? snapshot('Insectary_stocks') : choices('Insectary_stocks'),
   )
   /** Cells of the entries kept in the app, per row id (both sheets), and the sums they hold. */
   const marks = computed(() => ({ ...(ownStocks.value?.marks ?? {}), ...(own.value?.marks ?? {}) }))
@@ -51,15 +60,16 @@ export function useSheet(module: Ref<string>, active: Ref<boolean> = ref(true), 
     () =>
       !!table.value &&
       !tables.loading.Lists &&
-      !(USES_STOCKS.has(module.value) && tables.loading.Insectary_stocks),
+      !tables.loading['Lists:options'] &&
+      !(USES_STOCKS.has(module.value) && (tables.loading.Insectary_stocks || tables.loading['Insectary_stocks:options'])),
   )
 
   async function load(force = false) {
     try {
       await Promise.all([
         tables.load(module.value, force),
-        tables.load('Lists'),
-        USES_STOCKS.has(module.value) ? tables.load('Insectary_stocks') : null,
+        module.value === 'Lists' ? null : tables.loadOptions('Lists'),
+        !USES_STOCKS.has(module.value) ? null : staged ? tables.load('Insectary_stocks') : tables.loadOptions('Insectary_stocks'),
       ])
     } catch (e) {
       notify(errorText(e), 'error')

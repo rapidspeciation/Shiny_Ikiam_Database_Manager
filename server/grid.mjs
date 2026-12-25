@@ -1,6 +1,10 @@
 // Read-side helpers for the spreadsheet grid: whole-sheet payloads and the
 // next-identifier suggestions the original Shiny app offered.
 
+import { createHash } from 'node:crypto';
+import { promisify } from 'node:util';
+import { brotliCompress, constants as zlib, gzip } from 'node:zlib';
+import * as monitoring from '../frontend/src/lib/monitoring.ts';
 import { REFERENCES } from './insectaryId.mjs';
 import { moduleMap } from './schema.mjs';
 import { msg, msgError, tpl } from './messages.mjs';
@@ -99,6 +103,119 @@ export function wireRow(keys, r) {
 
 function latestUpdate(store, module) {
   return store.db.prepare('SELECT max(updated_at) u FROM records WHERE sheet=?').get(module).u || '';
+}
+
+const brotliAsync = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
+const sha1 = text => createHash('sha1').update(text).digest('base64url');
+
+/**
+ * A large answer kept until the data it is made of changes (`stamp`): { text, etag, … } with what
+ * `make()` gives. Made again to the same text (the change was elsewhere in the sheet), it keeps its
+ * compressed copies (compressedAnswer).
+ */
+const keptAnswers = new WeakMap();
+function keptAnswer(store, key, stamp, make) {
+  const kept = keptAnswers.get(store) ?? keptAnswers.set(store, new Map()).get(store);
+  const hit = kept.get(key);
+  if (hit?.stamp === stamp) return hit.answer;
+  const made = make();
+  const etag = `"${sha1(made.text)}"`;
+  const answer = hit?.answer.etag === etag ? hit.answer : { ...made, etag, packed: {} };
+  kept.set(key, { stamp, answer });
+  return answer;
+}
+
+/** A kept answer's body as 'br' or 'gzip': compressed once, in zlib's threads and not the app's. */
+export function compressedAnswer(answer, encoding) {
+  if (!answer.packed[encoding]) {
+    const made =
+      encoding === 'br'
+        ? brotliAsync(answer.text, { params: { [zlib.BROTLI_PARAM_QUALITY]: 5, [zlib.BROTLI_PARAM_SIZE_HINT]: Buffer.byteLength(answer.text) } })
+        : gzipAsync(answer.text);
+    answer.packed[encoding] = made;
+    made.catch(() => delete answer.packed[encoding]);
+  }
+  return answer.packed[encoding];
+}
+
+/** The columns of the sheets that only fill other sheets' dropdowns (null: every column). */
+const OPTION_COLUMNS = { Lists: null, Insectary_stocks: ['CLUTCH NUMBER'] };
+
+/**
+ * A sheet's distinct values per column, in sheet order: what the dropdowns of the other sheets read
+ * (frontend/src/lib/options.ts listColumn; the clutches of composables/useSheet.ts), a tenth of the sheet.
+ */
+function optionsBody(store, mod) {
+  const only = OPTION_COLUMNS[mod.id];
+  const keys = only ?? [...new Set(mod.fields.map(f => f.key))];
+  const found = new Map(keys.map(k => [k, new Set()]));
+  for (const r of sheetRows(store, mod)) {
+    // Clutches: of the rows in use, written as they are.
+    if (only && !r.observed) continue;
+    const values = JSON.parse(r.values_json);
+    for (const key of keys) {
+      const text = only ? String(values[key] ?? '') : String(values[key] ?? '').trim();
+      if (text && (only || !/^(NA|N\/A)$/i.test(text))) found.get(key).add(text);
+    }
+  }
+  return { module: mod.id, choices: Object.fromEntries([...found].map(([k, v]) => [k, [...v]])) };
+}
+
+/** The columns of a row that counts only towards the 30-preserved rule. */
+const RULE_COLUMNS = ['SPECIES', 'Subspecies_Form', 'Collection_date', 'Collection_location', 'Purpose', 'Release_Collect'];
+
+/**
+ * What Monitoreo's report, map and recaptures read of Collection_data (frontend composables/useMonitoring.ts):
+ * the rows that can be of the Ikiam monitoring, whole (those without a Purpose too: whether they are depends on
+ * SamplingDay_data, which the page looks up); the other preserved butterflies of the 30-preserved rule, with a few
+ * columns; and the names and tribes of the whole sheet, by the page's own functions (lib/monitoring.ts).
+ */
+function monitoringBody(store, mod) {
+  const keys = mod.fields.map(f => f.key);
+  const all = sheetRows(store, mod).map(r => ({ raw: r, row: r.row_num, observed: Boolean(r.observed), values: JSON.parse(r.values_json), formulas: [] }));
+  const atIkiam = r => /^ikiam$/i.test(String(r.values.Collection_location ?? '').trim());
+  const rows = [];
+  const rule = [];
+  for (const r of all) {
+    if (r.observed && atIkiam(r) && (monitoring.isMonitoringRow(r) || monitoring.noPurpose(r))) rows.push(wireRow(keys, r.raw));
+    else if (monitoring.preservedForRule([r]).size) rule.push([r.row, ...RULE_COLUMNS.map(k => r.values[k] ?? null)]);
+  }
+  return {
+    ...tableHead(store, mod),
+    rows,
+    rule: { columns: RULE_COLUMNS, rows: rule },
+    taxa: [...monitoring.taxaFrom(all)],
+    localTaxa: [...monitoring.taxaFrom(all.filter(atIkiam))],
+    tribes: [...monitoring.tribesFrom(all)],
+  };
+}
+
+const sheetRows = (store, mod) =>
+  store.db
+    .prepare(
+      'SELECT id,row_num,version,observed,values_json,formulas_json FROM records WHERE sheet=? AND missing=0 AND row_num>? AND row_num<2000000000 ORDER BY row_num',
+    )
+    .all(mod.id, mod.headerRow);
+
+/**
+ * A part of a sheet for the pages that do not need all of it (/api/table?module=…&view=…): `options` (Lists,
+ * Insectary_stocks) or `monitoring` (Collection_data). Its `revision` is that of its own content, so a change
+ * elsewhere in the sheet does not send it again.
+ */
+export function tableView(store, module, view) {
+  const mod = moduleMap.get(module);
+  if (!mod) throw fail('MODULE_NOT_FOUND', 'Hoja desconocida', 404);
+  const body =
+    view === 'options' && module in OPTION_COLUMNS ? optionsBody : view === 'monitoring' && module === 'Collection_data' ? monitoringBody : null;
+  if (!body) throw fail('VIEW_NOT_FOUND', 'Vista desconocida', 404);
+  // The head too: a column missing from the live sheet shows read-only.
+  const stamp = `${tableRevision(store, module)}|${view === 'monitoring' ? sha1(JSON.stringify(tableHead(store, mod))) : ''}`;
+  return keptAnswer(store, `${module}:${view}`, stamp, () => {
+    const text = JSON.stringify(body(store, mod));
+    const revision = sha1(text);
+    return { text: `${text.slice(0, -1)},"revision":${JSON.stringify(revision)}}`, revision };
+  });
 }
 
 /**
@@ -530,7 +647,6 @@ function usedCamIds(store) {
   return used;
 }
 
-const TUBE_ID = /^Tube_\d_id(?:_LEGS)?$/;
 /** Columns that hold tube barcodes in any sheet (not their tissue, rack or manifest). */
 const TUBE_COLUMN = /tube/i;
 const NOT_TUBE_COLUMN = /tissue|rack|manifest|location|split|size|filter/i;
@@ -686,6 +802,68 @@ function withDate(text, serial) {
   if (serial === null) return text;
   const d = new Date(Date.UTC(1899, 11, 30) + Math.round(serial) * 86_400_000);
   return `${text} ${d.getUTCDate()}-${MONTHS[d.getUTCMonth()]}-${String(d.getUTCFullYear()).slice(2)}`;
+}
+
+const specimenStamp = store => `${tableRevision(store, 'Collection_data')}|${tableRevision(store, 'Insectary_data')}`;
+/** The index as the page asks for it (/api/specimens): kept, tagged and compressed until either sheet changes. */
+export const specimenAnswer = store =>
+  keptAnswer(store, 'specimens', specimenStamp(store), () => {
+    const rows = specimenIndex(store);
+    return { text: JSON.stringify(rows), byId: new Map(rows.map(r => [r[0], r])) };
+  });
+
+/** The shortest start of a record's id used for it in the compact index. */
+const SHORT_ID = 10;
+/**
+ * The same index by columns (/api/specimens?view=compact), under a third of the size: ids are random, so they do
+ * not compress; only their start is sent, as long as it takes for no two records of the workbook to share it
+ * (`idLength`). Names are listed once and pointed at. The page (frontend lib/specimens.ts) reads it back.
+ */
+export const compactSpecimens = store =>
+  keptAnswer(store, 'specimens:compact', specimenStamp(store), () => {
+    const rows = specimenIndex(store);
+    const ids = store.db.prepare('SELECT id FROM records').all().map(r => r.id);
+    const longest = ids.reduce((n, id) => Math.max(n, id.length), SHORT_ID);
+    let idLength = SHORT_ID;
+    while (idLength < longest && new Set(ids.map(id => id.slice(0, idLength))).size < ids.length) idLength++;
+    const names = new Map();
+    const at = name => names.get(name) ?? names.set(name, names.size).get(name);
+    return {
+      idLength,
+      text: JSON.stringify({
+        idLength,
+        ids: rows.map(r => r[0].slice(0, idLength)),
+        labels: rows.map(r => r[1]),
+        name: rows.map(r => at(r[2])),
+        sex: rows.map(r => at(r[3])),
+        kind: rows.map(r => at(r[4])),
+        texts: [...names.keys()],
+      }),
+    };
+  });
+
+/**
+ * The entries a save touches (/api/specimens/changes), so the page need not read the whole index again: the saved
+ * records `ids`, and the Insectary_data butterflies that take their name or sex from a saved Collection_data one by
+ * its CAM (its CAMs before the save come in `cams`). `ids` of the answer without a row have no name now. When a new
+ * record causes a short-id prefix collision past the client's `idLength`, `reload: true` tells the page to reload.
+ */
+export function specimenChanges(store, { ids, cams, idLength } = {}) {
+  const clientLength = Number(idLength);
+  if (Number.isFinite(clientLength) && clientLength > 0 && compactSpecimens(store).idLength > clientLength) {
+    return { reload: true, ids: [], rows: [] };
+  }
+  const list = value => String(value ?? '').split(',').map(v => v.trim()).filter(Boolean).slice(0, 200);
+  const clean = v => (blank(v) || v === 'NOT_COLLECTED' ? '' : String(v).trim());
+  const touched = new Set(list(ids));
+  const linked = new Set(list(cams).map(v => v.toUpperCase()));
+  for (const r of columnsOf(store, 'Collection_data', ['CAM_ID']))
+    if (touched.has(r.id) && clean(r.values.CAM_ID)) linked.add(clean(r.values.CAM_ID).toUpperCase());
+  if (linked.size)
+    for (const r of columnsOf(store, 'Insectary_data', ['CAM_ID_CollData', 'CAM_ID']))
+      if (linked.has((clean(r.values.CAM_ID_CollData) || clean(r.values.CAM_ID)).toUpperCase())) touched.add(r.id);
+  const { byId } = specimenAnswer(store);
+  return { ids: [...touched], rows: [...touched].flatMap(id => (byId.has(id) ? [byId.get(id)] : [])) };
 }
 
 /** Compact spelling/sex index. Never borrow an epithet across species or ambiguous CAM IDs. */

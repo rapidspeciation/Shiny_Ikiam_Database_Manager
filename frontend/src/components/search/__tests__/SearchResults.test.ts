@@ -9,7 +9,7 @@ vi.mock('../../../lib/search', () => ({
   MIN_QUERY: 2,
   searchSheets: (q: string) => new Promise(resolve => answers.set(q, resolve)),
 }))
-vi.mock('../../../stores/tables', () => ({ useTables: () => ({ load: async () => ({}) }) }))
+vi.mock('../../../stores/tables', () => ({ useTables: () => ({ loadOptions: async () => ({}) }) }))
 // Each sheet's grid: a stub that shows the answer it was built from and can open or close its row form.
 const sections: { query: string; form: (open: boolean) => void }[] = []
 vi.mock('../SearchSection.vue', () => ({
