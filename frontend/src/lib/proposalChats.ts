@@ -1,4 +1,5 @@
 import { t } from './i18n'
+import type { Proposal } from './proposals'
 
 /**
  * Cambios propuestos by T3 chat: the panel shows the proposals of the chat
@@ -48,6 +49,8 @@ export function listQuery(o: {
   wait?: boolean
   /** The digests of the proposals the page holds: those still the same come back as { id, digest, same }. */
   have?: string[]
+  /** The proposals whose rows the page has: they come whole again when they change, the others as heads. */
+  rows?: string[]
 }) {
   const q = new URLSearchParams({ all: '1', chat: o.chosen })
   if (o.only) q.set('only', o.only)
@@ -57,7 +60,29 @@ export function listQuery(o: {
   q.set('revision', o.revision)
   if (o.revision && o.stamp) q.set('stamp', o.stamp)
   if (o.have?.length) q.set('have', o.have.join(','))
+  if (!o.only) q.set('lean', '1')
+  if (!o.only && o.rows?.length) q.set('rows', o.rows.slice(0, ROWS_ASKED).join(','))
   return `chat/proposals?${q}`
+}
+
+/** At most this many ids in the list's address (it has a size limit); one left out comes as a head, asked for again. */
+const ROWS_ASKED = 100
+
+/** One proposal whole, its rows too. */
+export const wholeQuery = (id: string) => `chat/proposals?${new URLSearchParams({ only: id, all: '1' })}`
+
+/** A proposal whose rows arrived: it keeps the place its head had in the list. */
+export function withRows(head: Proposal, whole: Proposal): Proposal {
+  const { rows: _, ...place } = head.lean ?? { rows: 0, ...(head.place ?? placeOf(whole)) }
+  return { ...whole, place }
+}
+
+/** Where a proposal goes in the list: its sheet and the first existing row it changes (not the rows shown between them). */
+export function placeOf(p: Proposal): { sheet: string; row?: number } {
+  if (p.lean ?? p.place) return (p.lean ?? p.place)!
+  const own = p.changes.filter(c => !c.gap)
+  const rows = own.map(c => c.row ?? 0).filter(r => r > 0)
+  return { sheet: own[0]?.sheet ?? '', ...(rows.length ? { row: Math.min(...rows) } : {}) }
 }
 
 const titled = (title: string | null) => title || t('chat sin título')

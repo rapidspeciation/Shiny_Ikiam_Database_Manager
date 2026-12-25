@@ -7,6 +7,8 @@
 // Read-only; it runs in the tools' workers (server/assistant-host.mjs).
 
 import { createHash } from 'node:crypto';
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { threadId } from 'node:worker_threads';
 import { photoIndex, reviewData, wingProblem } from './photodata.mjs';
 import { binomialOf, buildLexicon, envelopeOfReadings, fold, noteCorrections } from './envelope-fields.mjs';
 import { rankComparison } from './taxonomy.mjs';
@@ -88,6 +90,43 @@ const picked = (store, sheet, fields) => {
     .map(r => ({ id: r.id, row: r.row_num, sheet, values: Object.fromEntries(fields.map((f, i) => [f, r[`c${i}`]])) }));
 };
 
+/*
+ * The envelopes read into fields, beside the database (<database>.envelopes.json): reading them all takes
+ * many seconds of CPU, and each thread that needs them (the tools' workers, the app's) would do it again.
+ * One file, for one state of the names and the import (parseStamp) and of the reader's own code.
+ */
+const READER = createHash('sha1');
+for (const file of ['envelope-fields.mjs', 'envelope-keep-words.json']) READER.update(readFileSync(new URL(file, import.meta.url)));
+const readerStamp = READER.digest('base64url');
+/** The file of a store's envelopes; null for a database in memory (tests). */
+const envelopesFile = store => {
+  const database = store.db.location?.() ?? null;
+  return database ? `${database}.envelopes.json` : null;
+};
+function keptEnvelopes(store, parseStamp) {
+  const file = envelopesFile(store);
+  if (!file) return null;
+  try {
+    const kept = JSON.parse(readFileSync(file, 'utf8'));
+    return kept.stamp === `${readerStamp}|${parseStamp}` ? new Map(kept.envelopes) : null;
+  } catch {
+    // None yet, or cut short: read again.
+    return null;
+  }
+}
+function keepEnvelopes(store, parseStamp, envelopes) {
+  const file = envelopesFile(store);
+  if (!file) return;
+  const temp = `${file}.${process.pid}-${threadId}.tmp`;
+  try {
+    writeFileSync(temp, JSON.stringify({ stamp: `${readerStamp}|${parseStamp}`, envelopes }), { mode: 0o600 });
+    renameSync(temp, file);
+  } catch (e) {
+    rmSync(temp, { force: true });
+    console.error('Envelopes read, not kept on disk:', e.message);
+  }
+}
+
 const cache = new WeakMap();
 /** The workbook's names (lexicon), its rows by CAM, and each CAM's envelope read into fields; rebuilt when the sheets or an import change. */
 export function photoFactsData(store) {
@@ -118,10 +157,14 @@ export function photoFactsData(store) {
       if (!list.includes(r)) list.push(r);
     }
   }
-  // The envelopes are read again only when the workbook's names or an import change (a few seconds), not
-  // with every save: how often a name is used (ties between names) stays as it was then.
+  // The envelopes are read again when the workbook's names, their counts (used to break ties), or an import change.
   const data = reviewData(store);
-  const names = createHash('sha1').update([...taxa.keys()].sort().join('\n')).update('\u0000').update([...places.keys()].sort().join('\n')).digest('base64url');
+  const lexiconKey = map =>
+    [...map.entries()]
+      .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+      .map(([k, n]) => `${k}\t${n}`)
+      .join('\n');
+  const names = createHash('sha1').update(lexiconKey(taxa)).update('\u0000').update(lexiconKey(places)).digest('base64url');
   const parseStamp = `${names}|${data.stamp}`;
   let { lexicon, envelopes } = hit?.parseStamp === parseStamp ? hit : {};
   if (!envelopes) {
@@ -130,10 +173,16 @@ export function photoFactsData(store) {
       localities: [...places].map(([name, n]) => ({ name, n })),
     });
     envelopes = new Map();
+    const kept = keptEnvelopes(store, parseStamp);
+    const read = [];
     for (const [cam, readings] of data.readingsByCam) {
       const usable = readings.filter(r => r.text?.length || r.camid);
-      if (usable.length) envelopes.set(cam, { ...envelopeOfReadings(usable, lexicon), readings: usable });
+      if (!usable.length) continue;
+      const fields = kept?.get(cam) ?? envelopeOfReadings(usable, lexicon);
+      if (!kept) read.push([cam, fields]);
+      envelopes.set(cam, { ...fields, readings: usable });
     }
+    if (read.length) keepEnvelopes(store, parseStamp, read);
   }
   const out = { stamp, parseStamp, lexicon, byCam, envelopes, corrections: hit?.parseStamp === parseStamp ? hit.corrections : new Map() };
   cache.set(store, out);

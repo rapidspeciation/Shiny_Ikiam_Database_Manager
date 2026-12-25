@@ -309,6 +309,10 @@ export interface Proposal {
   /** A hash of it as the server sent it: the list asks again with it and gets only { id, digest, same } while it holds. */
   digest?: string
   same?: boolean
+  /** Only its head: the list sends the rows of its first cards, the others' when they are seen (lib/proposalChats withRows). */
+  lean?: { rows: number; sheet: string; row?: number }
+  /** Where the list places it, as its head said: it stays there once its rows arrive. */
+  place?: { sheet: string; row?: number }
   applied: number[] | null
   /** Each «Aplicar» so far (a proposal applied one sheet at a time has one per sheet). */
   applies?: ProposalApply[]

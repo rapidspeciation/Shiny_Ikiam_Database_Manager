@@ -769,8 +769,11 @@ export function keepIssues(store, entry) {
   // First seen / solved (the Revisión tab's «Resueltos»): issues no longer found are solved.
   trackFindings(store, 'check', entry.issues.map(checkFinding), { at: entry.checkedAt });
   if (entry.stamp === issuesStamp(store)) cache.set(store, entry);
+  last.set(store, entry);
   return entry;
 }
+/** The newest scan of each store, out of date or not (latestIssues). */
+const last = new WeakMap();
 /** The kept result when it is still up to date, else null. */
 export function cachedIssues(store) {
   const hit = cache.get(store);
@@ -795,6 +798,20 @@ export function useChecksRunner(store, runner) {
 export async function freshIssues(store) {
   const runner = runners.get(store);
   return runner ? runner.fresh() : allIssues(store);
+}
+
+/**
+ * The newest scan there is, for answers that never wait for one (a proposal being drafted):
+ * { entry: the scan, maybe of an older copy, or null when there is none yet; stale: whether the
+ * copy changed since }; when it is stale a new scan starts in the worker thread that scans. null
+ * without such a thread (tests, everything in the app's thread): the caller finds the issues itself.
+ */
+export async function latestIssues(store) {
+  const runner = runners.get(store);
+  if (!runner) return null;
+  if (runner.latest) return runner.latest();
+  const kept = runner.ready();
+  return kept ? { entry: kept, stale: false } : { entry: last.get(store) ?? null, stale: true };
 }
 
 const scheduled = new WeakSet();

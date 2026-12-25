@@ -150,7 +150,7 @@
       "reason": "baseline after R15 (6-7 Nov 2026)"
     },
     "mcp:list_proposals": {
-      "bytes": 1191,
+      "bytes": 1096,
       "reason": "baseline after R15 (6-7 Nov 2026)"
     },
     "mcp:apply_proposal": {
@@ -166,7 +166,7 @@
       "reason": "baseline after R15 (6-7 Nov 2026)"
     },
     "mcp always-loaded (total)": {
-      "bytes": 24508,
+      "bytes": 24413,
       "reason": "Add scan_get tool to always-loaded assistant tools for Escáner"
     },
     "mcp deferred names": {

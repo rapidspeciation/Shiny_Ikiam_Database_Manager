@@ -213,15 +213,29 @@ test('find_records stays small: rows cut at the size budget, idsOnly for long li
 
     const ids = await call('find_records', { module: 'Insectary_data', filters: { SPECIES: 'Mechanitis lysimnia' }, idsOnly: true });
     assert.equal(ids.returned, 130);
-    assert.deepEqual(Object.keys(ids.found[0]).sort(), ['id', 'label', 'row']);
-    assert.equal(ids.found[0].label, store.getRecordBySheetRow('Insectary_data', 2).label);
+    assert.deepEqual(ids.columns, ['id', 'row', 'label']);
+    const second = store.getRecordBySheetRow('Insectary_data', 2);
+    assert.deepEqual(ids.rows[0], [second.id, 2, second.label]);
     assert.ok(!('formulaColumns' in ids));
-    assert.equal(findRecords(store.db, { module: 'Insectary_data', field: 'Insectary_ID', values: ['L1E'], idsOnly: true }).found[0].row, 3);
+    assert.equal(findRecords(store.db, { module: 'Insectary_data', field: 'Insectary_ID', values: ['L1E'], idsOnly: true }).rows[0][1], 3);
 
     const search = await call('search_text', { query: 'hongos' });
-    assert.ok(search.records.length >= 1 && search.records.length < 12);
+    assert.equal(search.records.length, 5);
+    assert.equal(search.total, 130);
     assert.equal(search.truncated, true);
-    assert.match(search.next, /more rows not shown \(size limit\): use find_records/);
+    assert.match(search.next, /^125 more rows not shown: offset: 5, or find_records/);
+    const rest = await call('search_text', { query: 'hongos', limit: 12, offset: 125 });
+    assert.equal(rest.records.length, 5);
+    assert.equal(rest.next, undefined);
+    assert.ok(!rest.records.some(r => search.records.some(s => s.id === r.id)));
+    // A row's own ID: that row, found by the ID index; everywhere, every cell that names it.
+    const record = store.getRecordBySheetRow('Insectary_data', 3);
+    store.db.prepare('UPDATE records SET values_json = json_set(values_json, ?, ?) WHERE id = ?').run('$.Notes_Insectary_data', 'hermana de L1E', store.getRecordBySheetRow('Insectary_data', 9).id);
+    const own = await call('search_text', { query: 'l1e' });
+    assert.deepEqual([own.total, own.records[0].id], [1, record.id]);
+    assert.match(own.matched, /everywhere: true/);
+    assert.equal((await call('search_text', { query: 'l1e', module: 'Collection_data' })).total, 0);
+    assert.ok((await call('search_text', { query: 'l1e', everywhere: true })).total >= 2);
     assert.ok(JSON.stringify(search).length < 40000);
   } finally {
     store.close();

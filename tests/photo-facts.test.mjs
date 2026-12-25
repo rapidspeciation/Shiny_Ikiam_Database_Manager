@@ -2,7 +2,8 @@
 import './helpers/sex-skip.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store } from '../server/store.mjs';
@@ -10,7 +11,7 @@ import { LocalSheets } from '../server/sheets.mjs';
 import { buildLexicon, envelopeOfReadings, isoDate, localityMatch, nameVocab, noteCorrections, parseEnvelope, similarity, snapLine } from '../server/envelope-fields.mjs';
 import { importBundle, readCuration, readGallery, readWingSides } from '../server/envelope-import.mjs';
 import { bumpReviewRevision, nameView, photoName, wingProblem } from '../server/photodata.mjs';
-import { PHOTO_FACTS_TOOLS, photoFactsData, runPhotoFacts } from '../server/photo-facts.mjs';
+import { photoFactsData, runPhotoFacts } from '../server/photo-facts.mjs';
 import { planPhotoLinks } from '../server/photo-links.mjs';
 import { FOLDER } from '../server/drive.mjs';
 
@@ -314,7 +315,6 @@ test('the wing results are read with their Drive IDs, turns and pair verdicts, a
 
 test('photo_facts: per CAM, the envelope, the workbook with its notes, the gallery, the wings and the files', async () => {
   const { store } = await fixture();
-  assert.equal(PHOTO_FACTS_TOOLS[0].function.name, 'photo_facts');
   const { cams } = runPhotoFacts(store, { cams: ['cam000105', 'CAM000107', 'CAM000999'], lines: true });
   const [a, b, none] = cams;
   assert.deepEqual(a.envelope.species, ['Mechanitis polymnia', 0.97]);
@@ -428,4 +428,45 @@ test("the reader's words are snapped to the workbook's names, the rest left as r
   assert.equal(snapLine(names, 'Mongapa'), 'Mongaguá');
   // CAM IDs, dates, short and kept words, words cut short and names split in two stay as read.
   for (const text of ['CAM077620', '24/Ago/25', 'kau', 'reference', 'Philaetria', 'Hypothyris anasta', 'Sansa huari']) assert.equal(snapLine(names, text), text);
+});
+
+test('the envelopes read are kept beside the database, for the next thread, until the names, an import or the file change', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ithomiini-envelopes-'));
+  const databasePath = join(dir, 'app.sqlite');
+  const file = `${databasePath}.envelopes.json`;
+  const open = () => new Store({ localMode: true, databasePath }, { sheets: new LocalSheets(seed) });
+  const stores = [];
+  try {
+    const first = open();
+    stores.push(first);
+    await first.sync({ sheets: Object.keys(seed) });
+    importBundle(first.db, { ...readCuration(ENVELOPES, join(ENVELOPES, 'manifest.csv')) });
+    const read = photoFactsData(first).envelopes;
+    assert.ok(read.size > 0);
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    assert.deepEqual(readdirSync(dir).filter(f => f.endsWith('.tmp')), []);
+    // Another store (a worker, the app after a restart) reads the file: the same, as JSON holds it.
+    const kept = JSON.parse(readFileSync(file, 'utf8'));
+    const second = open();
+    stores.push(second);
+    assert.deepEqual(JSON.parse(JSON.stringify([...photoFactsData(second).envelopes])), JSON.parse(JSON.stringify([...read])));
+    assert.deepEqual(runPhotoFacts(second, { cams: ['CAM000105', 'CAM000107'], lines: true }), runPhotoFacts(first, { cams: ['CAM000105', 'CAM000107'], lines: true }));
+    const [cam] = kept.envelopes[0];
+    kept.envelopes[0][1].envelope.photos = 99;
+    writeFileSync(file, JSON.stringify(kept));
+    const third = open();
+    stores.push(third);
+    assert.equal(photoFactsData(third).envelopes.get(cam).envelope.photos, 99, 'from the file');
+    // Another import, or a file cut short: read again, and kept again.
+    bumpReviewRevision(third.db);
+    assert.notEqual(photoFactsData(third).envelopes.get(cam).envelope.photos, 99);
+    writeFileSync(file, '{"stamp":');
+    const fourth = open();
+    stores.push(fourth);
+    assert.equal(photoFactsData(fourth).envelopes.size, read.size);
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).envelopes.length, read.size);
+  } finally {
+    for (const store of stores) store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -16,7 +16,7 @@ import {
   historyGroups,
   inferPurpose,
   previewEdits,
-  summaryText,
+  summaryMessage,
   undoEdits,
 } from '../server/history.mjs';
 
@@ -330,15 +330,15 @@ test('labels and summaries: runs of identifiers become ranges', () => {
     'x',
   ]);
   assert.equal(
-    summaryText({ purpose: 'colecta', rows: 12, newRows: 12, labels: Array.from({ length: 12 }, (_, i) => `CAM0${79890 + i}`) }),
+    summaryMessage({ purpose: 'colecta', rows: 12, newRows: 12, labels: Array.from({ length: 12 }, (_, i) => `CAM0${79890 + i}`) }).text,
     '12 mariposas de colecta: CAM079890–CAM079901',
   );
-  assert.equal(summaryText({ purpose: 'emergidos', rows: 1, newRows: 1, labels: ['5VB'] }), '1 emergido: 5VB');
+  assert.equal(summaryMessage({ purpose: 'emergidos', rows: 1, newRows: 1, labels: ['5VB'] }).text, '1 emergido: 5VB');
   assert.equal(
-    summaryText({ purpose: 'tablas', rows: 8, newRows: 0, labels: ['1', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] }),
+    summaryMessage({ purpose: 'tablas', rows: 8, newRows: 0, labels: ['1', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] }).text,
     '8 filas editadas: 1, b, c, d, e, f y 2 más',
   );
-  assert.equal(summaryText({ purpose: 'tablas', rows: 0 }), 'Sin cambios guardados');
+  assert.equal(summaryMessage({ purpose: 'tablas', rows: 0 }).text, 'Sin cambios guardados');
 });
 
 test('assistant tools: find a save with its link, show it, preview and undo only once confirmed, as the person', async () => {

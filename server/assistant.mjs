@@ -5,7 +5,7 @@ import { basename, dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { createReports } from './reports.mjs';
 import { MAX_BATCH, TYPED_OVER_FORMULA, TYPED_WHERE_FORMULA_FAILS, cellHolds, renamesWithSuffix, sameAsFormula, uniqueIdIndex } from './batch.mjs';
-import { checkData, freshIssues } from './checks.mjs';
+import { checkData, freshIssues, latestIssues } from './checks.mjs';
 import { agreedFixes, markApplied } from './review.mjs';
 import { CERTAINTIES, allSuggestions, suggestionPage } from './suggestions/index.mjs';
 import { formulaGroup } from './suggestions/formulas.mjs';
@@ -20,7 +20,7 @@ import { KINDS, isNone, kindByLabel, noteText, reviewColumns, show as showValue 
 import { HIDDEN_COLUMNS, NOTEBOOK_COLUMNS, isNotWritten, notWrittenWhy } from './proposal-columns.mjs';
 import { createFormulaReader, isFormulaError, sameResult } from './formula-gives.mjs';
 import { FORMULA_ROWS, checkFormula, isFormulaValue, sameFormula, withRow } from './formula-write.mjs';
-import { FILTERS_DOC, FIND_BUDGET, RECORD_TOOLS, compactRecord, countRecords, findRecords, pickRows, resolveRows, selectRecords } from './records-tool.mjs';
+import { FILTERS_DOC, FIND_BUDGET, RECORD_TOOLS, TABLE_FROM, cachedRows, compactRecord, countRecords, findRecords, pickRows, rangesOf, recordsWithId, resolveRows, selectRecords, sheetStamp, tableOf } from './records-tool.mjs';
 import { RESULT_BUDGET, fitList, fitResult } from './tool-budget.mjs';
 import { MATCH_NOTEBOOK_TOOL, createNotebookMatcher, matchSummary, proposalPage, withLinesFile, writeLinesFile } from './notebook-tool.mjs';
 import { duplicateIdRow, insectaryBaseRows, insectaryIdPlaces, insectaryIdRow, newRowFormulaFields, protectedFields, rowInsertLocked, suffixedId } from './premade.mjs';
@@ -34,7 +34,7 @@ import { proposalSampleWarnings } from './preserved.mjs';
 import { briefLookAt, issuesByRecord, lookAt, rowIssues } from './look-at.mjs';
 import { compareWithSheet, currentRecord } from './needs-review.mjs';
 import { carryChecks, dropDoubt, setChecked, uncheckedDoubts, unfilledUnreadable, withoutUnchecked } from './doubts.mjs';
-import { decide, editedInSheet, forget, lastEdit, resolveSheetEdits, sheetChangesOf, shownValue, takenRow, takenRows } from './sheet-edits.mjs';
+import { decide, editedInSheet, forget, lastEdit, lastEditsOf, resolveSheetEdits, sheetChangesOf, shownValue, takenRow, takenRows } from './sheet-edits.mjs';
 import { tellChat } from './t3tell.mjs';
 import { KNOWLEDGE_TOOLS, createKnowledge, runKnowledgeTool } from './knowledge.mjs';
 import { withInputNotes } from './tool-input.mjs';
@@ -202,10 +202,10 @@ const TOOLS = [
     function: {
       name: 'search_text',
       description:
-        "Rows of any sheet whose ID or any cell contains a text (case ignored), the most recently changed first: up to 12, each with its sheet, row, recordId and non-empty values, and `total`. For when you do not know the sheet or column. Rows of one sheet by identifiers or column conditions: `find_records`; counts: `count_records` or `query`.",
+        "Rows of any sheet whose ID or any cell contains a text (case ignored), the most recently changed first: 5 (`limit` up to 12, `offset`), each with its sheet, row, recordId and non-empty values, and `total`. A text that is a row's own ID gives only the rows with that ID; `everywhere: true`, every cell. For when you do not know the sheet or column. Rows of one sheet by identifiers or column conditions: `find_records`; counts: `count_records` or `query`.",
       parameters: {
         type: 'object',
-        properties: { query: { type: 'string', description: 'The text, e.g. a CAM, a tube, a name in the notes' }, module: { type: 'string', description: 'Only this sheet' } },
+        properties: { query: { type: 'string', description: 'The text, e.g. a CAM, a tube, a name in the notes' }, module: { type: 'string', description: 'Only this sheet' }, everywhere: { type: 'boolean' }, limit: { type: 'integer' }, offset: { type: 'integer' } },
         required: ['query'],
       },
     },
@@ -280,10 +280,11 @@ const TOOLS = [
         [
           "The Revisión tab's «Problemas» and «Alertas» (read-only): the inconsistencies the app's checks find in the workbook, the fixes people agreed on there, and the alerts. Its «Sugerencias»: `review_suggestions`.",
           '- Without `kind`: how many issues there are of each kind and sheet, how many agreed fixes wait (`agreed`) and how many alerts there are. Then ask for one kind or sheet, paging with `offset`.',
+          '- From 6 issues on they come as lists in the order of `columns` (`more`: an object with the rarer fields), what all of them share in `same`. An issue without `id` has the id `kind:recordId:field`.',
           "- Each issue: kind, sheet, row, recordId, label, field, value, problem (Spanish), related (the other rows involved), and `fix` = {recordId, values} when the checks compute the right value (`review_suggestions` source `check_fixes` gives each fix its certainty). Without a fix, the rows disagree and the data alone do not say which is right.",
           '- Photo issues add cam, strength (fuerte/media/baja/dudosa: how often such a reading was right), curation (an earlier decision), photos, envelopeText (what was read on the envelope in the photo), envelopeCamid, prediction. An issue with `task.text` is work on the photos in Drive, not a sheet change.',
           '- show "agreed": the corrections people agreed on (accepted, or another value given). fixes: {issueId, recordId, sheet, row, label, values, note, decidedBy}, made with one `propose_changes` (values merged per recordId, notes kept) given their issueIds, so Revisión marks them applied; tasks: Drive work on the photos; needsValue: accepted without a value; stale: the row changed since the verdict.',
-          '- show "alerts": camPools (per range of each CAM pool in Lists: size, used, highest, next free, left above the highest, gaps, last use; under 50 or 15 % left is an alert, PAS or AA hand out new ranges; level next: the next range is already on Lists; idle: last used over ~6 months ago, information only), preserveRule (Ithomiini species with 30 or more Collected_Preserved from Ikiam, Casa de Lin or Mariposario Ikiam, the day each reached 30, those preserved after; close = 25–29), missingSamples (insectary butterflies preserved without CAM_ID or Tube_1_id, or Killed_Preserved with NA in them; those of the last 180 days are alerts), openCensuses (censuses open in the Censo tab with no marks for more than 7 days: species, day, expected, who opened it; covered: disappearances of its species dated within 7 days of its day, entered another way, so the census was done), censusProposals (proposals with census disappearances pending more than 14 days, by chat: title, who, proposals, disappearances (each butterfly once), open (of those, still without a death date), rows/changed (rows changed since drafted), stale (do not apply: redo from the notebook), since), and `alerts`: the texts the app shows.',
+          '- show "alerts": camPools (per range of each CAM pool in Lists: size, used, highest, next free, left above the highest, gaps, last use; under 50 or 15 % left is an alert, PAS or AA hand out new ranges; level next: the next range is already on Lists; idle: last used over ~6 months ago, information only), preserveRule (Ithomiini species with 30 or more Collected_Preserved from Ikiam, Casa de Lin or Mariposario Ikiam, the day each reached 30, those preserved after; close = 25–29; by default how many reached it and those lately, all with `full: true`), missingSamples (insectary butterflies preserved without CAM_ID or Tube_1_id, or Killed_Preserved with NA in them; those of the last 180 days are alerts), openCensuses (censuses open in the Censo tab with no marks for more than 7 days: species, day, expected, who opened it; covered: disappearances of its species dated within 7 days of its day, entered another way, so the census was done), censusProposals (proposals with census disappearances pending more than 14 days, by chat: title, who, proposals, disappearances (each butterfly once), open (of those, still without a death date), rows/changed (rows changed since drafted), stale (do not apply: redo from the notebook), since), and `alerts`: the texts the app shows.',
         ].join('\n'),
       parameters: {
         type: 'object',
@@ -296,7 +297,8 @@ const TOOLS = [
               'Comma-separated: repeat (a unique ID or a tube in two rows), id_format (an ID with a digit more or less than its series, e.g. FS + 7 digits among FS + 8), cam_cross (one CAM on two butterflies across Collection_data and Insectary_data / Wing_tissue), list (outside a strict list), insectary_link (Collected_Sent2Insectary without its Insectary_data row, or the reverse), link_mismatch (the two rows of one butterfly disagree), date_order, future_date, bad_date (no date in a date column), missing_sample (preserved without CAM_ID or Tube_1_id), preserved_na (Death_cause Killed_Preserved but CAM_ID NA and no tube: the cause and the preservation cells disagree), mark_reuse (a FieldMark_ID on two species), walk_doubt (a Wikiloc point stored without a row, its pairing doubtful: row = the likeliest or null, related = the candidates; a person pairs it in Monitoreo → Dudas), photo_camid (envelope CAM ≠ photo file name: Drive task), photo_extra (another butterfly\'s photos in a CAM folder: Drive task), envelope_sex, envelope_species (ocr = {read, sheet}; group = the batch), photo_missing (preserved over 30 days, no photos), ai_species (the Wings Gallery model sees another species; a person decides)',
           },
           recordId: { type: 'string', description: 'Only the issues of this row' },
-          limit: { type: 'integer', description: '1 to 200, default 50 (agreed: 1 to 100, default 100)' },
+          limit: { type: 'integer', description: '1 to 200, default 20 (agreed: 1 to 100, default 100)' },
+          full: { type: 'boolean', description: 'alerts: the whole preserveRule' },
           offset: { type: 'integer' },
         },
       },
@@ -454,7 +456,7 @@ const TOOLS = [
       description:
         [
           "The Revisión tab's «Sugerencias» (read-only): corrections the app computes from the workbook, each with its evidence and certainty. Its «Problemas» and «Alertas»: `review_issues`.",
-          '- Without filters, the answer also lists the sources with their description and counts.',
+          '- The first page also lists the sources with their description and counts.\n- From 6 suggestions on they come as lists in the order of `columns`, what all of them share in `same`.',
           '- Each suggestion: sheet, row, recordId, label, field, current, suggested (null = a person must decide), certainty, reason (the evidence, Spanish).',
           '- certainty: certain = only the spelling changes; likely = strong evidence; check = a lead for someone who knows.',
           '- manual: true = fixed by hand in Google Sheets (`propose_changes` cannot write it).',
@@ -469,7 +471,7 @@ const TOOLS = [
           sheet: { type: 'string', description: 'Only this sheet' },
           recordId: { type: 'string', description: 'Only the suggestions for this row' },
           q: { type: 'string', description: 'Text in the row label, the values or the reason' },
-          limit: { type: 'integer', description: '1 to 200, default 50' },
+          limit: { type: 'integer', description: '1 to 200, default 20' },
           offset: { type: 'integer' },
         },
       },
@@ -557,9 +559,9 @@ const TOOLS = [
       name: 'list_proposals',
       description:
         [
-          "This chat's proposals and tables (show_rows), newest first: the open ones, then the last closed; `chatLink` shows them all on one page.",
-          "Each: status, reason, rows, sheets, chat (another chat's), createdAt, updatedAt and lastChangedBy (ai or person), personEdits and doubtfulUnchecked (cell counts), appliedAt/appliedBy or closedAt/closedBy, `link`.",
-          "allChats or any filter: all the person's chats (status default: the open ones, needs_review included). team: everyone's, with `by`, read-only for you.",
+          "This chat's proposals and tables (show_rows), newest first (open, then last closed; `chatLink` opens them together).",
+          "Fields: status, reason, rows, sheets, chat, createdAt, updatedAt, lastChangedBy, personEdits, doubtfulUnchecked, appliedAt/By, closedAt/By, `link` (6+: compact table `columns`/`same`).",
+          "allChats or any filter: all your chats (default status: open). team: everyone's, with `by`, read-only.",
         ].join('\n'),
       parameters: {
         type: 'object',
@@ -895,6 +897,10 @@ function recordSource(record) {
   };
 }
 
+/** A value of a sheet's column as the assistant reads it: dates as YYYY-MM-DD. */
+const readable = (sheet, field, value) =>
+  moduleMap.get(sheet)?.fields.find(f => f.key === field)?.type === 'date' && typeof value === 'number' ? isoDate(value) : value;
+
 /**
  * The assistant: its tools (MCP, for T3 Code's chats) and the app's routes for proposals.
  * `role`: 'main' in the app's own thread (everything); 'tools' in the tools' worker
@@ -1034,6 +1040,40 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
     return out;
   }
 
+  /** describe_sheet's latest rows, at most. */
+  const LATEST_ROWS = 10;
+  /**
+   * What the latest 1,500 rows in use of a sheet hold: how many they are, the last one's row, per column
+   * how many have a formula and the typed texts with their counts, and the latest filled rows. Kept while
+   * the sheet stays as it is.
+   */
+  const recentKept = new Map();
+  function recentRows(mod) {
+    const stamp = sheetStamp(db, mod.id);
+    const hit = recentKept.get(mod.id);
+    if (hit?.stamp === stamp) return hit;
+    const out = { stamp, rows: 0, lastRow: null, formulas: new Map(), options: new Map(), filled: [] };
+    // Typed cells: the pre-made rows hold only formulas, in some sheets also one default (Father_Split_tube "No").
+    const typed = record =>
+      Object.entries(record.values ?? {}).filter(([key, value]) => !record.formulas?.[key] && value !== null && value !== '').length;
+    for (const row of db
+      .prepare('SELECT * FROM records WHERE sheet = ? AND missing = 0 AND observed = 1 AND row_num > 0 ORDER BY row_num DESC LIMIT 1500')
+      .iterate(mod.id)) {
+      const record = store.hydrate(row);
+      out.rows++;
+      out.lastRow ??= record.row;
+      for (const key of Object.keys(record.formulas ?? {})) out.formulas.set(key, (out.formulas.get(key) ?? 0) + 1);
+      for (const [key, value] of Object.entries(record.values ?? {}))
+        if (typeof value === 'string' && value && !record.formulas?.[key]) {
+          const seen = out.options.get(key) ?? out.options.set(key, new Map()).get(key);
+          seen.set(value, (seen.get(value) ?? 0) + 1);
+        }
+      if (out.filled.length < LATEST_ROWS && typed(record) >= 2) out.filled.push(record);
+    }
+    recentKept.set(mod.id, out);
+    return out;
+  }
+
   /** describe_sheet: the sheet's columns (only `columns` when given) and, when asked, its `latestRows` filled rows. */
   function describeSheet(args) {
     const mod = moduleMap.get(String(args.module ?? args.sheet ?? ''));
@@ -1045,24 +1085,8 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
       if (named.error) return { error: `columns: ${named.error}` };
       only = new Set(named.keys);
     }
-    const latest = Math.min(Math.max(Math.trunc(Number(args.latestRows) || 0), 0), 10);
-    const recent = db
-      .prepare(
-        'SELECT id FROM records WHERE sheet = ? AND missing = 0 AND observed = 1 AND row_num > 0 ORDER BY row_num DESC LIMIT 1500',
-      )
-      .all(mod.id)
-      .map(r => store.getRecord(r.id));
-    const formulas = new Map(),
-      options = new Map();
-    for (const record of recent) {
-      for (const key of Object.keys(record.formulas ?? {})) formulas.set(key, (formulas.get(key) ?? 0) + 1);
-      for (const [key, value] of Object.entries(record.values ?? {}))
-        if (typeof value === 'string' && value && !record.formulas?.[key]) {
-          const seen = options.get(key) ?? new Map();
-          seen.set(value, (seen.get(value) ?? 0) + 1);
-          options.set(key, seen);
-        }
-    }
+    const latest = Math.min(Math.max(Math.trunc(Number(args.latestRows) || 0), 0), LATEST_ROWS);
+    const { rows, lastRow, formulas, options, filled } = recentRows(mod);
     // The sheet's own dropdown lists (from the Lists sheet): what a cell may hold. Long ID lists
     // (CAM pools, tubes) are summarised: how many, the first and the last.
     const lists = listOptions(store, mod.id);
@@ -1103,12 +1127,9 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
       const examples = [...seen].sort((a, b) => b[1] - a[1]).slice(0, 3);
       return { distinct: values.length, examples: examples.map(([v]) => (v.length > 100 ? `${v.slice(0, 100)}…` : v)) };
     };
-    // Typed cells: the pre-made rows hold only formulas, in some sheets also one default (Father_Split_tube "No").
-    const typed = record =>
-      Object.entries(record.values ?? {}).filter(([key, value]) => !record.formulas?.[key] && value !== null && value !== '').length;
     // Columns the app's Google account cannot edit (protected ranges, read with each sync), at the row a
     // new row would take; and those proposals never write (manifests, racks, the block after the notes).
-    const nextRow = (recent[0]?.row ?? 1) + 1;
+    const nextRow = (lastRow ?? 1) + 1;
     const locked = protectedFields(db, mod.id, nextRow, sheetColumns(mod.id));
     const out = {
       sheet: mod.id,
@@ -1120,15 +1141,14 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
           return {
             key: f.key,
             type: f.type,
-            ...((formulas.get(f.key) ?? 0) > recent.length / 2 ? { formula: true } : {}),
+            ...((formulas.get(f.key) ?? 0) > rows / 2 ? { formula: true } : {}),
             ...(locked.has(f.key) ? { protected: true } : isNotWritten(mod.id, f.key) ? { notWritten: true } : {}),
             ...(allowed ? { allowed } : seen && seen.size <= 30 ? inUse(seen) : {}),
           };
         }),
       ...(latest
         ? {
-            latestRows: recent
-              .filter(r => typed(r) >= 2)
+            latestRows: filled
               .slice(0, latest)
               .map(r => compact(r, { formulaColumns: false, inSheet: true, fields: only })),
           }
@@ -2398,9 +2418,10 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
   /**
    * propose_changes as the assistant calls it; `literal` for fixes built by the
    * app (the Revisión tab), whose values are taken as they are; `found`: the
-   * checks' scan the caller holds (freshIssues), for the rows' lookAt.
+   * checks' scan the caller holds (freshIssues), for the rows' lookAt; `known`: the newest one there
+   * is (latestIssues), so that drafting never waits for a scan of the whole workbook.
    */
-  function proposeChanges(input, context, { literal = false, found = null, decorate = null } = {}) {
+  function proposeChanges(input, context, { literal = false, found = null, known = null, decorate = null } = {}) {
     if (!EDITORS.includes(context.user.role)) return { error: 'Your role cannot propose edits' };
     if (!literal && Array.isArray(input.changes) && input.changes.length) {
       const named = withRecordIds(input.changes);
@@ -2447,6 +2468,7 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
       told: noSample.flatMap(n => n.missing.map(field => ({ index: n.index, field }))),
       formulaEmpty: speciesLeftEmpty(changes),
       found,
+      known,
     });
     // Formulas not the column's usual one, or looking up whole columns: said with how many rows.
     // (A SPECIES set back to its column's formula, speciesFromClutch, is the sheet's own formula: not told.)
@@ -2875,14 +2897,70 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
     return out;
   };
   /**
+   * A proposal without its rows, for a card nobody has scrolled to: what the list needs to place it
+   * and to keep its room (`lean`: its rows, their first sheet and row), from its own row alone. The
+   * page asks for the whole one (only=<id>) when it is seen.
+   */
+  function listedHead(r, titles) {
+    const sync = isSync(r) ? syncView(r) : null;
+    const spec = isTable(r) ? (parse(r.table_json) ?? {}) : null;
+    const changes = sync || spec ? [] : (parse(r.changes_json) ?? []);
+    const at = changes.reduce((min, c) => (c.row > 0 && c.row < min ? c.row : min), Infinity);
+    const page = photoPage(parse(r.page_json ?? 'null')?.photos);
+    const head = {
+      id: r.id,
+      ...(sync ? { kind: sync.kind } : spec ? { kind: 'table' } : {}),
+      reason: r.reason ?? '',
+      status: r.status,
+      fields: [],
+      types: {},
+      revision: r.revision ?? 1,
+      updatedAt: r.updated_at ?? null,
+      lastBy: r.last_by ?? null,
+      appliedAt: r.applied_at ?? null,
+      applied: null,
+      ...(page.photos ? { page: { kind: '', sheet: '', columns: [], keys: [], photos: page.photos } } : {}),
+      changes: [],
+      lean: {
+        rows: sync ? 6 + (sync.sync.byFolder?.length ?? 0) : (spec?.rows?.length ?? changes.length),
+        sheet: spec?.sheet ?? changes[0]?.sheet ?? '',
+        ...(Number.isFinite(at) ? { row: at } : {}),
+      },
+      createdAt: r.created_at,
+      source: (r.t3_thread && (titles.get(r.t3_thread)?.title ?? r.t3_title)) || r.title,
+      chat: r.t3_thread || null,
+    };
+    return { ...head, digest: createHash('sha1').update(json(head)).digest('base64url').slice(0, 12) };
+  }
+  /** The first cards of a list as the page orders it (cards and byRows in ProposalsLive.vue): the ids of those in sight as it opens. */
+  function firstCards(heads) {
+    const open = heads.filter(h => ['pending', 'partial', 'needs_review', 'applying', 'queued', 'shown'].includes(h.status));
+    const byRows = (a, b) =>
+      a.lean.sheet.localeCompare(b.lean.sheet) ||
+      (a.lean.row ?? Infinity) - (b.lean.row ?? Infinity) ||
+      String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? ''));
+    return [...open.filter(h => h.kind === 'table'), ...open.filter(h => h.kind !== 'table').sort(byRows)]
+      .slice(0, FIRST_CARDS)
+      .map(h => h.id);
+  }
+  /**
    * The proposals of a list as Cambios propuestos shows them (listedView); those whose digest the
    * page holds (`have`) only as { id, digest, same }. Built one by one, the thread answering others
-   * in between (a long proposal takes a while).
+   * in between (a long proposal takes a while). `full`: a page that asks for a card's rows when it is
+   * seen: whole only these ids and the first cards of the list, the others as heads (listedHead);
+   * null: all whole.
    */
-  async function listedViews(rows, titles = new Map(), have = new Set()) {
+  async function listedViews(rows, titles = new Map(), have = new Set(), full = null) {
     const out = [];
     let turn = performance.now();
+    const heads = full ? new Map(rows.map(r => [r.id, listedHead(r, titles)])) : null;
+    const whole = full ? new Set([...full, ...firstCards([...heads.values()])]) : null;
     for (const r of rows) {
+      if (whole && !whole.has(r.id)) {
+        const h = heads.get(r.id);
+        out.push(have.has(h.digest) ? { id: h.id, digest: h.digest, same: true } : h);
+        continue;
+      }
       if (performance.now() - turn > TURN_MS) {
         await new Promise(resolve => setImmediate(resolve));
         turn = performance.now();
@@ -2898,14 +2976,14 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
    * they are built here.
    */
   let views = null;
-  async function listedList(rows, titles, have) {
+  async function listedList(rows, titles, have, full = null) {
     if (views && rows.length)
       try {
-        return await views.list(rows, titles, have);
+        return await views.list(rows, titles, have, full);
       } catch (e) {
         console.error('Proposal views (worker):', e.message);
       }
-    return listedViews(rows, titles, have);
+    return listedViews(rows, titles, have, full);
   }
   const listedOne = async r => (await listedList([r], new Map(), new Set()))[0];
   /**
@@ -2918,6 +2996,8 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
    */
   const listed = new Map();
   const LISTED_KEPT = 120;
+  /** The cards a list sends whole to a page that asks for the others' rows when they are seen. */
+  const FIRST_CARDS = 2;
   const LISTED_ROWS = 30_000;
   const objectIds = new WeakMap();
   let objectCount = 0;
@@ -2941,22 +3021,27 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
    * What the sheet did to a pending proposal's row since it was drafted (`since`):
    * its cells edited there (server/sheet-edits.mjs) with who and when, and for a
    * new row, its pre-made row taken (`inUse`: takenRows of its proposal). Empty
-   * for a row the sheet left alone.
+   * for a row the sheet left alone. `editOf`: who edited a cell last (lastEditsOf), read for all the
+   * proposal's rows at once.
    */
-  function sheetState(change, since, inUse = null) {
+  function sheetState(change, since, inUse = null, editOf = (recordId, field) => lastEdit(db, recordId, field, since)) {
     if (change.create) {
       const taken = takenRow(store, change, inUse);
-      return taken ? { rowTaken: { row: taken.row, label: taken.label, ...lastEdit(db, taken.recordId, 'Insectary_ID', since) } } : {};
+      return taken ? { rowTaken: { row: taken.row, label: taken.label, ...editOf(taken.recordId, 'Insectary_ID') } } : {};
     }
     const record = currentRecord(store, change);
     const edited = sheetChangesOf(change, record);
     if (!Object.keys(edited).length) return {};
     return {
       sheetChanged: Object.fromEntries(
-        Object.entries(edited).map(([field, cell]) => [field, { ...cell, ...lastEdit(db, record.id, field, since) }]),
+        Object.entries(edited).map(([field, cell]) => [field, { ...cell, ...editOf(record.id, field) }]),
       ),
     };
   }
+
+  /** lastEditsOf the rows of a proposal, those its new rows' IDs are in use at included. */
+  const editsOf = (changes, since, inUse) =>
+    lastEditsOf(db, [...changes.map(c => (c.create ? null : c.recordId)), ...[...inUse.values()].map(r => r.recordId)], since);
 
   /**
    * A proposal row as the sheet has its record now: a row whose record a sync replaced (the
@@ -2970,16 +3055,15 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
 
   /** The rows of a proposal as the assistant reads them: index, values with readable dates, the person's edits. */
   function proposalTable(changes, proposal = null) {
-    const readable = (sheet, field, value) =>
-      moduleMap.get(sheet)?.fields.find(f => f.key === field)?.type === 'date' && typeof value === 'number' ? isoDate(value) : value;
     const open = proposal?.status === 'pending';
     const inUse = open ? takenRows(store, changes) : new Map();
+    const editOf = open ? editsOf(changes, proposal.created_at, inUse) : undefined;
     // Cells edited in the sheet since they were read: who and when once for the row, the cells that
     // now hold what the row proposes counted (`asProposed`), the others with what was read, what the
     // sheet has and what is proposed. Applying keeps the sheet's value unless the person chose
     // (`applying` on those cells).
     const sheetOf = c => {
-      const state = open && !c.context ? sheetState(c, proposal.created_at, inUse) : {};
+      const state = open && !c.context ? sheetState(c, proposal.created_at, inUse, editOf) : {};
       let sheetChanged = null;
       if (state.sheetChanged) {
         const edits = Object.entries(state.sheetChanged);
@@ -3087,9 +3171,12 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
     }));
   }
 
-  /** { lookAt } about a proposal's rows (`only`: these indexes), or nothing when there is nothing to say. */
-  function lookAtRows(changes, only = null) {
-    const look = lookAt(store, changes, { only, formulaEmpty: speciesLeftEmpty(changes, only) });
+  /**
+   * { lookAt } about a proposal's rows (`only`: these indexes), or nothing when there is nothing to say.
+   * `known`: the newest scan of the checks there is (latestIssues): never waited for here.
+   */
+  function lookAtRows(changes, known = null, only = null) {
+    const look = lookAt(store, changes, { only, known, formulaEmpty: speciesLeftEmpty(changes, only) });
     return look ? { lookAt: look } : {};
   }
 
@@ -3219,7 +3306,7 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
               rows: g.length,
               values: g[0].set,
               indexes: g.map(({ v }) => v.index),
-              labels: g.map(({ v }) => v.label),
+              labels: rangesOf(g.map(({ v }) => v.label)),
             })),
           }
         : {}),
@@ -3364,7 +3451,7 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
       labels: table.map(v => v.label),
       ...(contextRows ? { contextRows } : {}),
       attention,
-      ...(proposal.status === 'pending' ? lookAtRows(changes) : {}),
+      ...(proposal.status === 'pending' ? lookAtRows(changes, await latestIssues(store)) : {}),
       ...orderDiffers(proposal),
     };
   }
@@ -3387,7 +3474,7 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
       rows: table.filter(v => !grouped.has(v.index)),
       sameChange: same.map(g => {
         const { index: _index, label: _label, row: _row, recordId: _recordId, ...shared } = g[0];
-        return { rows: g.length, ...shared, indexes: g.map(v => v.index), labels: g.map(v => v.label) };
+        return { rows: g.length, ...shared, indexes: rangesOf(g.map(v => v.index)), labels: rangesOf(g.map(v => v.label)) };
       }),
     };
   }
@@ -3527,14 +3614,15 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
         ...(personEdits ? { personEdits } : {}),
         ...(doubtful ? { doubtfulUnchecked: doubtful } : {}),
         ...closedOf(r),
-        ...proposalLink(r.id, r.t3_thread),
+        link: proposalLink(r.id).link,
       };
     };
     const head = here
       ? { chat: here, chatLink: chatProposalsLink(here) }
       : { chat: text(args.chat) || 'all chats', ...(team ? { team: true } : {}), statuses, found: total };
     const more = shown => (shown < total ? { truncated: true, next: `${total - shown} more: narrow the filters (since, sheet, id), or limit up to 100` } : {});
-    return fitList({ ...head, proposals: found.map(([r, read]) => entry(r, read)), ...(here ? {} : more(found.length)) }, 'proposals', RESULT_BUDGET - 500, more).out;
+    const { rows: proposals, ...table } = tableOf(found.map(([r, read]) => entry(r, read)), { keep: ['proposalId', 'link'] });
+    return fitList({ ...head, ...table, proposals, ...(here ? {} : more(found.length)) }, 'proposals', RESULT_BUDGET - 500, more).out;
   }
 
   // ------------------------------------------------------------ tables of rows (show_rows)
@@ -4613,6 +4701,7 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
     };
     const out = proposeChanges({ reason, newRows, changes, ...(view ? { view } : {}) }, context, {
       literal: true,
+      known: await latestIssues(store),
       decorate: list => {
         // New rows first, in the order given; then the day's row when it existed.
         list.forEach((c, i) => {
@@ -4864,7 +4953,7 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
   }
 
   /** update_proposal: the assistant revises a pending proposal the person is looking at. */
-  function updateProposal(args, context) {
+  function updateProposal(args, context, known = null) {
     const proposal = ownProposal(args.proposalId, context.user);
     if (!proposal) {
       const other = readableProposal(args.proposalId, context.user);
@@ -5013,10 +5102,11 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
       ...(unchanged ? { unchanged: true } : {}),
       ...(given ? { photos: given.photos.length, ...(given.refused.length ? { photoNotShown: given.refused } : {}) } : {}),
       ...revised,
+      ...(revised.sameChange && args.full !== true ? { sameChange: revised.sameChange.map(g => ({ ...g, indexes: rangesOf(g.indexes) })) } : {}),
       // About the rows this revision changed (every row, with full).
       ...(unchanged
         ? {}
-        : lookAtRows(out.changes, revised.changed && new Set([...revised.changed, ...(revised.sameChange ?? [])].flatMap(v => v.indexes ?? [v.index])))),
+        : lookAtRows(out.changes, known, revised.changed && new Set([...revised.changed, ...(revised.sameChange ?? [])].flatMap(v => v.indexes ?? [v.index])))),
       ...formulaAnswer(
         unchanged ? [] : out.changes,
         out.leftOut,
@@ -5666,6 +5756,7 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
     };
     // The rows in use holding the Insectary IDs of its new rows (taken meanwhile), read once.
     const inUse = open ? takenRows(store, changes) : new Map();
+    const editOf = open ? editsOf(changes, row?.created_at, inUse) : undefined;
     /** The version of each row's sheet row as read now (the list's stamp of the sheet). */
     const versions = [];
     const out = rows.map(({ change, index, line, outOfOrder: after, place }) => {
@@ -5705,7 +5796,7 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
       // Dead in the sheet already, or dying through this proposal: marked on its ID.
       Object.assign(view, deathMark(change, record, open));
       // Cells edited in the sheet since they were read (or the pre-made row taken): told apart in the table.
-      if (open && !change.context && !change.applied) Object.assign(view, sheetState(change, row?.created_at, inUse));
+      if (open && !change.context && !change.applied) Object.assign(view, sheetState(change, row?.created_at, inUse, editOf));
       // The rest of the row, for columns the person adds to the table (and its formula columns).
       if (open && !change.create) {
         view.rowValues = Object.fromEntries(
@@ -6378,16 +6469,25 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
       // `text` and `q` are names chats guess for the query (failed calls in the 4 Nov eval): accept them.
       const query = clip(args.query ?? args.text ?? args.q, 100).trim();
       if (!query) return { error: 'search_text needs `query`: the text to find' };
-      const page = await store.searchRecords({
-        module: clip(args.module, 100) || undefined,
-        q: query,
-        limit: 12,
-        offset: 0,
-      });
+      const module = clip(args.module, 100) || null;
+      if (module && !moduleMap.has(module)) return { error: `Unknown sheet ${module}; the sheets: ${[...moduleMap.keys()].join(', ')}` };
+      const limit = Math.min(Math.max(Math.trunc(Number(args.limit)) || 5, 1), 12);
+      const offset = Math.max(Math.trunc(Number(args.offset)) || 0, 0);
+      // An ID some row has: those rows, without reading every cell of the workbook.
+      let ids = args.everywhere === true ? [] : recordsWithId(store, query, module);
+      const byId = ids.length > 0;
+      if (!byId)
+        ids = db
+          .prepare(
+            `SELECT id FROM records WHERE missing = 0 AND observed = 1${module ? ' AND sheet = ?' : ''} AND (label LIKE ? OR values_json LIKE ?) ORDER BY updated_at DESC, row_num DESC`,
+          )
+          .all(...(module ? [module] : []), `%${query}%`, `%${query}%`)
+          .map(r => r.id);
       // Within find_records' size budget (a Collection_data row with its lookups is a few kB).
       const records = [];
       let size = 0;
-      for (const record of page.records ?? []) {
+      for (const id of ids.slice(offset, offset + limit)) {
+        const record = store.getRecord(id);
         const row = compact(record);
         size += json(row).length + 1;
         if (size > FIND_BUDGET && records.length) break;
@@ -6395,11 +6495,12 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
         context.records.set(record.id, record);
         context.sources.set(record.id, recordSource(record));
       }
-      const cut = (page.records?.length ?? 0) - records.length;
+      const left = Math.max(ids.length - offset - records.length, 0);
       return withDateNote({
         records,
-        total: page.total,
-        ...(cut ? { truncated: true, next: `${cut} more rows not shown (size limit): use find_records with filters and fields.` } : {}),
+        total: ids.length,
+        ...(byId ? { matched: `The rows whose own ID is ${query}. Rows that name it in another cell: everywhere: true.` } : {}),
+        ...(left ? { truncated: true, next: `${left} more rows not shown: offset: ${offset + records.length}, or find_records with filters and fields.` } : {}),
       });
     }
     // The manifest's DATE_OF_COLLECTION / DATE_OF_PRESERVATION shown or asked for: with the note on which column holds the date.
@@ -6425,7 +6526,7 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
       if (response.status !== 200) return response.body;
       for (const item of response.body.sources) context.sources.set(item.id, { ...item, type: 'record' });
       // The chart's series repeats the rows: the model reads the rows.
-      const result = { ...response.body, series: undefined, sources: response.body.sources.slice(0, 30) };
+      const result = { ...response.body, series: undefined, sources: response.body.sources.slice(0, 5) };
       context.results.push(result);
       const more = kept =>
         kept < result.rows.length ? { truncated: true, next: `${result.rows.length - kept} more rows not shown: count_records with filters and groupBy gives them in parts` } : {};
@@ -6433,7 +6534,22 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
     }
     if (name === 'review_issues') {
       const show = String(args.show ?? 'issues');
-      if (show === 'alerts') return withoutMsgs(await freshAlerts(store));
+      if (show === 'alerts') {
+        const out = withoutMsgs(await freshAlerts(store));
+        if (args.full === true || !out.preserveRule) return out;
+        // The 30-preserved rule: how many species, those that reached it lately and those close to it; all of them with full.
+        const { reached, ...rule } = out.preserveRule;
+        const recent = reached.filter(s => s.recent || s.recentAfter);
+        return {
+          ...out,
+          preserveRule: {
+            ...rule,
+            reached: reached.length,
+            reachedLately: recent.map(({ species, preserved, reachedOn, after, recentAfter, lastPreserved }) => ({ species, preserved, reachedOn, after, recentAfter, lastPreserved })),
+            rest: 'Every species that reached it, with its rows: full: true.',
+          },
+        };
+      }
       if (show === 'agreed')
         return agreedFixes(store, { kind: args.kind ? clip(args.kind, 300) : undefined, limit: args.limit }, await freshIssues(store));
       if (show !== 'issues') return { error: 'show is issues (the default), agreed or alerts' };
@@ -6444,7 +6560,7 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
           sheet: args.sheet ? clip(args.sheet, 100) : undefined,
           kind: args.kind ? clip(args.kind, 300) : undefined,
           recordId: args.recordId ? clip(args.recordId, 120) : undefined,
-          limit: Math.min(Number(args.limit) || 50, 200),
+          limit: Math.min(Number(args.limit) || 20, 200),
           offset: args.offset,
         },
         found,
@@ -6458,13 +6574,17 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
         overview.agreed = { fixes: agreed.total, tasks: agreed.tasks.length, needsValue: agreed.needsValue.length, stale: agreed.stale.length };
         overview.alerts = (await freshAlerts(store)).alerts.length;
       }
-      const page = { ...out, ...overview, issues: withoutMsgs(out.issues) };
+      const { rows: issues, ...table } = tableOf(
+        withoutMsgs(out.issues).map(({ id, ...i }) => (out.issues.length >= TABLE_FROM && id === `${i.kind}:${i.recordId}:${i.field}` ? i : { id, ...i })),
+        { keep: ['recordId'] },
+      );
+      const page = { ...out, ...overview, ...table, issues };
       const more = kept =>
         kept < out.issues.length || out.offset + out.issues.length < out.total
           ? { truncated: true, next: `Issues from ${out.offset + kept} on not shown${kept < out.issues.length ? ' (size limit)' : ''}: review_issues with offset: ${out.offset + kept}, or one kind or sheet` }
           : {};
       const fitted = fitList({ ...page, ...more(page.issues.length) }, 'issues', RESULT_BUDGET - 500, more);
-      for (const issue of fitted.out.issues.filter(i => i.recordId))
+      for (const issue of out.issues.slice(0, fitted.kept).filter(i => i.recordId))
         context.sources.set(issue.recordId, { id: issue.recordId, type: 'record', sheet: issue.sheet, row: issue.row, label: issue.label });
       return fitted.out;
     }
@@ -6486,10 +6606,10 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
     if (name === 'propose_changes') {
       const missing = args.missingFormulas ? await missingFormulaChanges(args) : null;
       if (missing?.error) return missing;
-      const out = await proposeChanges(missing ? missing.args : args, context);
+      const out = proposeChanges(missing ? missing.args : args, context, { known: await latestIssues(store) });
       return withGoogle(missing?.left && !out.error ? { ...out, missingFormulasLeft: missing.left } : out);
     }
-    if (name === 'update_proposal') return updateProposal(args, context);
+    if (name === 'update_proposal') return updateProposal(args, context, await latestIssues(store));
     if (name === 'get_proposal') return getProposal(args, context);
     if (name === 'list_proposals') return listProposals(args, context);
     if (name === 'show_rows') return showRows(args, context);
@@ -6500,12 +6620,17 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
         sheet: args.sheet ? clip(args.sheet, 100) : undefined,
         recordId: args.recordId ? clip(args.recordId, 120) : undefined,
         q: args.q ? clip(args.q, 100) : undefined,
-        limit: Math.min(Number(args.limit) || 50, 200),
+        limit: Math.min(Number(args.limit) || 20, 200),
         offset: args.offset,
       });
       for (const s of out.items)
         context.sources.set(s.recordId, { id: s.recordId, type: 'record', sheet: s.sheet, row: s.row, label: s.label });
-      return { ...withoutMsgs(out), certainties: CERTAINTIES };
+      const { rows: items, ...table } = tableOf(withoutMsgs(out.items), { keep: ['recordId'] });
+      // What the sources and groups are, on the first page only.
+      const { sources, groups, ...page } = withoutMsgs({ ...out, items: [] });
+      const about = out.offset ? {} : { sources, groups, certainties: CERTAINTIES };
+      const left = out.total - out.offset - items.length;
+      return { ...page, ...about, ...table, items, ...(left > 0 ? { next: `${left} more: offset: ${out.offset + items.length}` } : {}) };
     }
     if (name === 'match_notebook') return withGoogle(await matchNotebook(args, context));
     if (HISTORY_TOOL_NAMES.has(name)) return runHistoryTool(store, name, args, context, { publicUrl: config.publicUrl });
@@ -6653,8 +6778,6 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
         // Nothing was written: the person has to look at the doubtful cells first.
         if (e.code === 'doubtful_unchecked') {
           const changes = parse(proposal.changes_json) ?? [];
-          const readable = (sheet, field, value) =>
-            moduleMap.get(sheet)?.fields.find(f => f.key === field)?.type === 'date' && typeof value === 'number' ? isoDate(value) : value;
           return {
             error: 'Not applied: doubtful cells not checked yet',
             doubtful: e.details.doubtful.slice(0, 60).map(d => ({
@@ -6698,12 +6821,7 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
     const words = name.toLowerCase().split(/\s+/).filter(Boolean);
     let known = [];
     try {
-      known = db
-        .prepare(
-          "SELECT DISTINCT json_extract(values_json, '$.Collector') c FROM records WHERE sheet = 'Collection_data' AND json_extract(values_json, '$.Collector') LIKE '% - %'",
-        )
-        .all()
-        .map(r => String(r.c));
+      known = [...new Set(cachedRows(store, 'Collection_data').map(r => String(r.values.Collector ?? '')))].filter(c => c.includes(' - '));
     } catch {
       /* No mirrored rows (tests). */
     }
@@ -6898,10 +7016,11 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
     }
     const stored = proposal ? db.prepare('SELECT * FROM ai_proposals WHERE id = ?').get(proposal.id) : null;
     const order = stored ? orderDiffers(stored) : {};
+    const known = await latestIssues(store);
     return {
       ...matchSummary(matched, proposal?.id),
       ...(() => {
-        const { lookAt: look } = lookAtRows(stored ? (parse(stored.changes_json) ?? []) : matched.changes);
+        const { lookAt: look } = lookAtRows(stored ? (parse(stored.changes_json) ?? []) : matched.changes, known);
         return look ? { lookAt: briefLookAt(look) } : {};
       })(),
       ...(proposal ? proposalLink(proposal.id, proposal.chat) : {}),
@@ -6925,6 +7044,24 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
       ...(viewLeftOut.length ? { viewLeftOut, viewLeftOutNote: VIEW_LEFT_OUT_NOTE } : {}),
       ...(!editor ? { note: 'This person can only read the workbook: nothing was proposed' } : {}),
     };
+  }
+
+  /** The photo archive's work that reads every envelope: the summary, and a new card. */
+  const curationHere = {
+    summary: query => curationSummary(store, query),
+    show: (args, context) => curation.run(args, context.user, context),
+  };
+  /** Who does it for the app's requests (server/assistant-host.mjs: a tools worker), or null: here. */
+  let curationAway = null;
+  async function curationWork(what, ...args) {
+    if (curationAway)
+      try {
+        return await curationAway[what](...args);
+      } catch (e) {
+        // A worker left aside: the work here, as before. Too long, or it stopped halfway: said, not done twice.
+        if (e.code !== 'DEGRADED') throw e;
+      }
+    return curationHere[what](...args);
   }
 
   let photoCopies = null;
@@ -7070,7 +7207,9 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
       // The proposals the page holds as they are now (their digests, `have`) are not sent again: a long
       // proposal (hundreds of rows) goes once, then only when it changes.
       const have = new Set(String(query.have ?? '').split(',').slice(0, 400).filter(d => d.length === 12));
-      const proposals = await listedList(rows, titles, have);
+      // lean=1: whole only the first cards and those whose rows the page has (`rows`: their ids); one proposal alone, always.
+      const full = query.lean && !query.only ? new Set(String(query.rows ?? '').split(',').filter(id => UUID_RE.test(id)).slice(0, 200)) : null;
+      const proposals = await listedList(rows, titles, have, full);
       // The first request of a page (no revision held): tagged, so a reload with nothing new is a 304.
       return { status: 200, tagged: !held, body: { revision, stamp, ...head, proposals } };
     }
@@ -7322,13 +7461,13 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
     // all or some of them (a card of Cambios propuestos, the person's own, applied from the tab).
     if (path === '/api/photo-curation/summary' && method === 'GET') {
       if (!EDITORS.includes(user.role)) return bad(403, 'forbidden', 'Your role cannot review the photos.');
-      const out = curationSummary(store, query);
+      const out = await curationWork('summary', { ...query });
       return out.error ? bad(400, 'invalid_filter', out.error) : { status: 200, body: { ...out, sandboxDrive: config.driveSandbox === true } };
     }
     if (path === '/api/photo-curation/show' && method === 'POST') {
       if (!EDITORS.includes(user.role)) return bad(403, 'forbidden', 'Your role cannot review the photos.');
       const context = { threadId: namedThread(user, 'Photo curation'), user, person: true };
-      const out = curation.run(body, user, context);
+      const out = await curationWork('show', { ...body }, context);
       return out.error ? bad(409, 'not_shown', out.error) : { status: 201, body: { ...out, proposalId: out.card } };
     }
     if (path === '/api/photo-links/folders' && method === 'GET') {
@@ -7714,6 +7853,12 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
       views = builder;
     },
     listedViews,
+    /** The photo archive's summary and cards, as a tools worker does them for the app. */
+    curation: curationHere,
+    /** Who does them for the app's requests (null: here). */
+    useCuration(work) {
+      curationAway = work;
+    },
     close() {
       stopWatching?.();
       renamePhotos?.close();

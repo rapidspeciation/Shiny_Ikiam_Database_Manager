@@ -5,9 +5,11 @@
 //   its proposals and their conversations, and tells the app whose proposals changed.
 // - 'views': the proposals as Cambios propuestos shows them (read-only).
 // Nothing here reaches Google: applying a proposal, the outbox and the syncs stay with the app.
-import { parentPort, workerData } from 'node:worker_threads';
+import { MessageChannel, parentPort, workerData } from 'node:worker_threads';
 import { PROPOSAL_TABLES, createStoreReader } from './store-reader.mjs';
 import { createAssistant } from './assistant.mjs';
+import { sharedChecks } from './checks-host.mjs';
+import { cachedRows } from './records-tool.mjs';
 
 const { role, path, localMode, spreadsheetId, layouts, google, config } = workerData;
 export const store = createStoreReader({
@@ -19,6 +21,10 @@ export const store = createStoreReader({
   google,
   config,
 });
+// The checks' scan, the suggested edits and the alerts: the app's own results, asked for over a port of their own.
+const { port1, port2 } = new MessageChannel();
+sharedChecks(port1, store);
+parentPort.postMessage({ type: 'checks', port: port2 }, [port2]);
 const assistant = createAssistant({
   store,
   config,
@@ -29,7 +35,19 @@ const assistant = createAssistant({
 async function answer(m) {
   if (m.type === 'mcp' && role === 'tools') return assistant.mcp(m.headers ?? {}, m.body);
   if (m.type === 'views' && role === 'views')
-    return assistant.listedViews(m.rows, new Map(m.titles ?? []), new Set(m.have ?? []));
+    return assistant.listedViews(m.rows, new Map(m.titles ?? []), new Set(m.have ?? []), m.full ? new Set(m.full) : null);
+  if (m.type === 'curation' && role === 'tools') return assistant.curation[m.what](...m.args);
+  // A chat opened: started before its first call, then the sheet most calls read, parsed once this is answered.
+  if (m.type === 'warm' && role === 'tools') {
+    setImmediate(() => {
+      try {
+        cachedRows(store, 'Collection_data');
+      } catch (e) {
+        console.error('Tools worker warm-up:', e.message);
+      }
+    });
+    return true;
+  }
   throw new Error(`The ${role} worker does not answer ${m.type}`);
 }
 

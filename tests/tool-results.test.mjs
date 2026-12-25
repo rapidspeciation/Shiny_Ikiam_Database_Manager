@@ -6,7 +6,7 @@ import { columnOf } from '../server/schema.mjs';
 import { createAssistant, mcpTools } from '../server/assistant.mjs';
 import { applyBatch } from '../server/batch.mjs';
 import { runHistoryTool } from '../server/history.mjs';
-import { FILTERS_DOC, findRecords, resolveRows } from '../server/records-tool.mjs';
+import { FILTERS_DOC, findRecords, rangesOf, resolveRows, tableOf } from '../server/records-tool.mjs';
 import { RESULT_BUDGET, fitResult } from '../server/tool-budget.mjs';
 import { signIn } from './helpers/assistant.mjs';
 
@@ -173,7 +173,7 @@ test('find_records: identifiers in one pass, any case, missing in the order give
     const values = ['a5', 'Z9', ' A7 ', 'Q1', ...Array.from({ length: 200 }, (_, i) => `A${i + 50}`)];
     const out = findRecords(store, { module: 'Insectary_data', field: 'insectary_id', values, idsOnly: true });
     assert.deepEqual(out.missing, ['Z9', 'Q1']);
-    assert.deepEqual(out.found.slice(0, 2).map(r => r.label), ['A5', 'A7']);
+    assert.deepEqual(out.rows.slice(0, 2).map(r => r[2]), ['A5', 'A7']);
     assert.equal(out.total, 202);
     const counted = await call('count_records', { sheet: 'Insectary_data', groupBy: 'species' });
     assert.deepEqual(counted.groupBy, ['SPECIES']);
@@ -195,7 +195,14 @@ test('review_issues, describe_sheet and long count groups stay within one answer
     assert.ok(text.length <= RESULT_BUDGET, String(text.length));
     const page = JSON.parse(text);
     assert.equal(page.truncated, true);
-    assert.ok(page.issues.length > 0 && page.issues.length < 200);
+    // Many issues are a table: a list each, what they all share once; an id only when it is not kind:recordId:field.
+    assert.ok(page.issues.length > 100 && page.issues.length <= 200);
+    assert.deepEqual([page.same.kind, page.same.sheet, page.same.field], ['repeat', 'Insectary_data', 'Tube_1_id']);
+    assert.equal(page.issues[0][page.columns.indexOf('row')], 261, 'the latest row first');
+    assert.equal(page.issues[0][page.columns.indexOf('recordId')], store.getRecordBySheetRow('Insectary_data', 261).id);
+    const first = await call('review_issues', { kind: 'repeat' });
+    assert.equal(first.issues.length, 20);
+    assert.match(first.next, /review_issues with offset: 20/);
     assert.match(page.next, new RegExp(`review_issues with offset: ${page.issues.length}`));
     assert.ok(!page.kinds, 'the kinds are explained only when no kind is asked');
     const notes = await raw('count_records', { sheet: 'Insectary_data', groupBy: 'Notes_Insectary_data' });
@@ -229,14 +236,20 @@ test('get_history_group and row_history: formulas as "(formula)" unless asked, s
     assert.equal(group.cells, 401);
     assert.equal(group.savesWithoutChanges, 1);
     assert.ok(group.actions.every(a => a.changes.length));
-    const lookups = group.actions.flatMap(a => a.changes).filter(c => c.field.startsWith('Lookup_'));
+    // Many changes are a table over the saves, their ids only when asked.
+    const named = out => out.actions.flatMap(a => a.changes).map(row => ({ ...out.same, ...Object.fromEntries(out.columns.map((c, i) => [c, row[i]])) }));
+    const lookups = named(group).filter(c => c.field.startsWith('Lookup_'));
+    assert.equal(lookups[0].label, 'A0A');
+    assert.ok(!group.columns.includes('id'));
+    const withIds = named(await tool({ id: action, changeIds: true }));
+    assert.equal(store.db.prepare('SELECT field FROM changes WHERE id = ?').get(withIds.at(-1).id).field, withIds.at(-1).field);
     assert.ok(lookups.length > 100);
     assert.deepEqual([lookups[0].before, lookups[0].after], ['(formula)', '(formula)']);
     assert.ok(group.next > 0 && group.next < 401);
     const texts = await tool({ id: action, formulas: true });
     assert.ok(JSON.stringify(texts).length <= RESULT_BUDGET);
     assert.equal(texts.truncated, true);
-    assert.match(texts.actions[0].changes.find(c => c.field.startsWith('Lookup_')).before, /^fórmula =IFERROR/);
+    assert.match(named(texts).find(c => c.field.startsWith('Lookup_')).before, /^fórmula =IFERROR/);
     const rest = await tool({ id: action, formulas: true, offset: texts.next });
     assert.ok(rest.actions[0].changes.length > 0);
 
@@ -246,6 +259,40 @@ test('get_history_group and row_history: formulas as "(formula)" unless asked, s
     const withTexts = await runHistoryTool(store, 'row_history', { recordId: a0, formulas: true }, {}, {});
     assert.ok(JSON.stringify(withTexts).length <= RESULT_BUDGET);
     assert.match(withTexts.saves[0].moreCells, /more cells of this save not shown/);
+  } finally {
+    store.close();
+  }
+});
+
+test('long lists: a table with what all items share said once, indexes and labels as ranges; short ones as they are', () => {
+  const items = Array.from({ length: 6 }, (_, i) => ({ sheet: 'S', row: i + 2, note: i % 2 ? `n${i}` : null, ...(i === 3 ? { rare: { a: 1 } } : {}) }));
+  assert.deepEqual(tableOf(items.slice(0, 5)), { rows: items.slice(0, 5) });
+  assert.deepEqual(tableOf(items), {
+    same: { sheet: 'S' },
+    columns: ['row', 'note', 'more'],
+    rows: [[2, null], [3, 'n1'], [4, null], [5, 'n3', { rare: { a: 1 } }], [6, null], [7, 'n5']],
+  });
+  // A field some items lack is no shared one, and `keep` stays a column.
+  assert.deepEqual(tableOf(items.map(i => ({ sheet: i.sheet, row: i.row })), { keep: ['sheet'] }).columns, ['sheet', 'row']);
+
+  const upTo = (n, name) => Array.from({ length: n }, (_, i) => name(i));
+  assert.deepEqual(rangesOf(upTo(29, i => i)), upTo(29, i => i));
+  assert.equal(rangesOf(upTo(40, i => i)), '0–39');
+  assert.equal(rangesOf([...upTo(30, i => i), 32, 40, 41, 42]), '0–29, 32, 40–42');
+  assert.equal(rangesOf(upTo(31, i => `CAM${String(79990 + i).padStart(6, '0')}`)), 'CAM079990–CAM080020');
+  assert.equal(rangesOf([...upTo(30, () => ''), 'A0A', 'A1A', 'A2A', 'B7']), '(no label) ×30, A0A–A2A, B7');
+});
+
+test('an ID looked up without its sheet, and describe_sheet, follow each change of the sheets', async () => {
+  const { store, call, row } = await setup(INSECTARY);
+  try {
+    assert.deepEqual(resolveRows(store, ['1014']).ids, [row('Insectary_stocks', 2).id]);
+    assert.equal(resolveRows(store, ['Q9Q']).problems[0].kind, 'missing');
+    const sexes = async () => (await call('describe_sheet', { module: 'Insectary_data', columns: ['Sex'] })).columns[0];
+    assert.ok(!JSON.stringify(await sexes()).includes('unusual'));
+    await applyBatch(store, { requestId: 'id-index-1', purpose: 'tablas', edits: [{ id: row('Insectary_data', 4).id, values: { Insectary_ID: 'Q9Q', Notes_Insectary_data: 'unusual' } }] }, editor);
+    assert.deepEqual(resolveRows(store, ['q9q']).ids, [row('Insectary_data', 4).id]);
+    assert.match(JSON.stringify((await call('describe_sheet', { module: 'Insectary_data', columns: ['Notes_Insectary_data'], latestRows: 5 })).columns), /unusual/);
   } finally {
     store.close();
   }

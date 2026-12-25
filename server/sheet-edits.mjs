@@ -59,6 +59,15 @@ export function sheetChangesOf(change, record) {
   return out;
 }
 
+/** How a sheet read saw an edit ('hook': its edit trigger), from its action's result_json. */
+function via(result) {
+  try {
+    return JSON.parse(result ?? 'null')?.via;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Who edited a cell last, and when, since `since` (the proposal's time): the
  * app's save (`by` its person) or the sheet as the app saw it, by its edit
@@ -76,17 +85,56 @@ export function lastEdit(db, recordId, field, since) {
       .get(recordId, field, since ?? '');
     if (!r) return {};
     if (r.source !== 'sheet_reconciliation') return { source: 'app', by: r.display_name || r.actor, at: r.created_at };
-    const via = (() => {
-      try {
-        return JSON.parse(r.result_json ?? 'null')?.via;
-      } catch {
-        return null;
-      }
-    })();
-    return { source: via === 'hook' ? 'sheets' : 'sync', at: r.created_at };
+    return { source: via(r.result_json) === 'hook' ? 'sheets' : 'sync', at: r.created_at };
   } catch {
     return {};
   }
+}
+
+/**
+ * lastEdit for the cells of many rows, read in one go when the first is asked for:
+ * (recordId, field) → what lastEdit gives. A row not among `recordIds`: read apart.
+ */
+export function lastEditsOf(db, recordIds, since) {
+  const ids = [...new Set(recordIds.filter(Boolean))];
+  let edits = null;
+  const read = () => {
+    const out = new Map(ids.map(id => [id, new Map()]));
+    const rows = db
+      .prepare(
+        `SELECT c.record_id, c.field, a.id, a.actor, a.source, a.created_at, u.display_name FROM changes c
+         JOIN actions a ON a.id = c.action_id LEFT JOIN users u ON u.id = a.actor
+         WHERE c.record_id IN (SELECT value FROM json_each(?)) AND a.status IN ('verified', 'observed') AND a.created_at >= ?
+         ORDER BY a.created_at DESC, c.rowid DESC`,
+      )
+      .all(JSON.stringify(ids), since ?? '');
+    const result = db.prepare('SELECT result_json FROM actions WHERE id = ?');
+    const vias = new Map();
+    const viaOf = id => {
+      if (!vias.has(id)) vias.set(id, via(result.get(id)?.result_json));
+      return vias.get(id);
+    };
+    for (const r of rows) {
+      const cells = out.get(r.record_id);
+      if (!cells.has(r.field))
+        cells.set(
+          r.field,
+          r.source !== 'sheet_reconciliation'
+            ? { source: 'app', by: r.display_name || r.actor, at: r.created_at }
+            : { source: viaOf(r.id) === 'hook' ? 'sheets' : 'sync', at: r.created_at },
+        );
+    }
+    return out;
+  };
+  return (recordId, field) => {
+    try {
+      edits ??= read();
+    } catch {
+      edits = new Map();
+    }
+    const cells = edits.get(recordId);
+    return cells ? (cells.get(field) ?? {}) : lastEdit(db, recordId, field, since);
+  };
 }
 
 const insectaryId = change => (change.create && change.sheet === 'Insectary_data' ? change.values?.Insectary_ID : null) || null;

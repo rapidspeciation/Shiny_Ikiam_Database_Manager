@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { Store } from '../server/store.mjs';
 import { LocalSheets } from '../server/sheets.mjs';
 import { createAssistantHost } from '../server/assistant-host.mjs';
+import { createChecksHost } from '../server/checks-host.mjs';
 import { PROPOSAL_TABLES, createStoreReader } from '../server/store-reader.mjs';
 
 // The AI's tool calls in a worker thread (server/assistant-host.mjs), on a database file: people's
@@ -328,4 +329,62 @@ test("every tool the worker answers runs there: nothing reaches for the app's me
       .prepare('SELECT p.*, t.title FROM ai_proposals p JOIN ai_threads t ON t.id = p.thread_id WHERE p.id = ?')
       .get(id);
   for (const p of listed) assert.deepEqual((await host.listedViews([row(p.id)]))[0], p, p.id);
+});
+
+test('assistant host shares checks worker and offloads photo-curation summary to worker', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'assistant-checks-'));
+  const databasePath = join(dir, 'app.sqlite');
+  const sheets = new LocalSheets({
+    Collection_data: [2, 3].map(row => ({ row, values: { ...base, FieldMark_ID: `B${row}`, Sex: 'female' } })),
+    Location_data: [{ row: 2, values: { Collection_location: 'Ikiam' } }],
+  });
+  const store = new Store({ databasePath, localMode: true }, { sheets });
+  await store.sync({ sheets: ['Collection_data', 'Location_data'] });
+  const config = { databasePath, localMode: true, proposalWaitMs: 120_000, assistantToolWorkers: 2 };
+  const checks = createChecksHost({ store, config });
+  const host = createAssistantHost({ store, config, checks });
+  store.db
+    .prepare(
+      "INSERT INTO users(id,username,display_name,role,salt,password_hash,active,created_at) VALUES('u1','franz','Franz','admin','s','h',1,'2026-01-01')",
+    )
+    .run();
+  const raw = 'tok-shared-checks';
+  store.db
+    .prepare("INSERT INTO ai_tokens(token_hash,user_id,label,created_at) VALUES(?,?,'test','2026-01-01')")
+    .run(createHash('sha256').update(raw).digest('hex'), 'u1');
+  t.after(async () => {
+    await host.close();
+    await checks.close();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const rpc = (name, args) =>
+    host.mcp(
+      { authorization: `Bearer ${raw}` },
+      { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+    );
+  const req = { headers: { authorization: `Bearer ${raw}` } };
+  const user = { id: 'u1', username: 'franz', displayName: 'Franz', role: 'admin' };
+
+  const row2 = store.getRecordBySheetRow('Collection_data', 2);
+  const proposed = await rpc('propose_changes', {
+    reason: 'shared checks test',
+    changes: [{ recordId: row2.id, values: { Sex: 'male' } }],
+  });
+  assert.ok(proposed.body.result, JSON.stringify(proposed.body));
+  assert.equal(proposed.body.result.isError, false, JSON.stringify(proposed.body.result));
+  const proposedJson = JSON.parse(proposed.body.result.content[0].text);
+  assert.equal(typeof proposedJson.proposalId, 'string');
+  assert.ok(proposedJson.proposalId.length > 0);
+  const reviewed = await rpc('review_issues', { limit: 10 });
+  assert.ok(reviewed.body.result, JSON.stringify(reviewed.body));
+  assert.equal(reviewed.body.result.isError, false, JSON.stringify(reviewed.body.result));
+  const reviewedJson = JSON.parse(reviewed.body.result.content[0].text);
+  assert.equal(typeof reviewedJson.total, 'number');
+  assert.ok(Array.isArray(reviewedJson.issues));
+  const curation = await host.handle({ method: 'GET', path: '/api/photo-curation/summary', body: {}, user, query: {}, headers: req.headers });
+  assert.equal(curation.status, 200);
+  assert.ok(curation.body && typeof curation.body === 'object');
+  assert.equal(typeof (curation.body.counts?.total ?? curation.body.total), 'number');
+  assert.equal(host.status().restarts, 0);
 });
