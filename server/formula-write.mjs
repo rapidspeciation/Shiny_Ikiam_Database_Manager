@@ -101,6 +101,9 @@ export const SPANISH_NAMES = {
   'ALEATORIO.ENTRE': 'RANDBETWEEN',
 };
 
+/** Functions that make Sheets fetch an outside address: a formula with one could send the sheet's data out. */
+const FETCHES = new Set(['IMPORTDATA', 'IMPORTXML', 'IMPORTHTML', 'IMPORTFEED']);
+
 /** Volatile functions: Sheets recalculates every cell that uses them after any edit to the workbook. */
 export const VOLATILE = {
   INDIRECT: 'a fixed range (Insectary_data!$A$2:$A$30000) or INDEX over one',
@@ -172,13 +175,16 @@ export function checkFormula(sheet, given, row, layout = null) {
   }
   const last = lastColumn(sheet, layout);
   const outside = [];
+  const fetches = new Set();
   const walk = node => {
     if (!node || typeof node !== 'object') return;
+    if (node.t === 'fn' && FETCHES.has(node.name)) fetches.add(node.name);
     if ((node.t === 'ref' && !node.sheet && node.col > last) || (node.t === 'range' && !node.sheet && Math.max(node.c1, node.c2) > last))
       outside.push(columnLetter(node.t === 'ref' ? node.col : Math.max(node.c1, node.c2)));
     for (const child of [node.a, node.b, ...(node.args ?? [])]) walk(child);
   };
   walk(tree);
+  if (fetches.size) return { error: `${[...fetches].join(', ')} fetches an outside address, not allowed in a proposal: give the values themselves (${clip(text)})` };
   if (outside.length) return { error: `column ${outside[0]} is not one of ${sheet}'s columns (${clip(text)})` };
   return { formula: text };
 }

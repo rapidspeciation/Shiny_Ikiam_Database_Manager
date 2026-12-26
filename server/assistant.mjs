@@ -62,7 +62,7 @@ import { createIdentifier } from './identifier.mjs';
 import { headSides, identifyUpload } from './identify-photos.mjs';
 import { MODELS } from './offline-id.mjs';
 import { createInvitations, mailerFromEnv } from './invitations.mjs';
-import { QUERY_HINT, QUERY_TOOL, createQueryRunner, formatRows, sqlProblem, toolsNamed } from './query-tool.mjs';
+import { QUERY_HINT, QUERY_TOOL, createQueryRunner, formatRows, isRecursive, sqlProblem, toolsNamed } from './query-tool.mjs';
 import { withDateNote, withQueryNote } from './manifest-dates.mjs';
 import { createSheetsCopy } from './replica.mjs';
 import { createT3Chats } from './t3chats.mjs';
@@ -2238,7 +2238,7 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
       if (!group.set || typeof group.set !== 'object' || Array.isArray(group.set) || Object.keys(group.set).length > 80)
         return { error: `${at}: set must be column → value` };
       if (Object.values(group.set).every(v => v === null || v === undefined || v === ''))
-        return { error: `${at}: every value in set is null, and null means no change. To empty a cell give {"clear": true}.` };
+        return { error: `${at}: every value in set is null or empty, and null means no change. To empty a cell give {"clear": true}. No proposal created.` };
       const rows = groupRows(group);
       if (rows.error) return { error: `${at}: ${rows.error}` };
       const named = sheetNames(rows.mod.id, group.set, `${at}: set`);
@@ -2437,7 +2437,10 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
     if (read.error) return read;
     const { args, ignored } = read;
     if (ignored.length && !args.changes.length && !args.newRows.length)
-      return { error: 'Every value was null, and null means no change. To empty a cell give {"clear": true}.' };
+      return { error: 'Every value was null, and null means no change. To empty a cell give {"clear": true}. No proposal created.' };
+    const isEmpty = v => v && typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length;
+    const blank = (args.changes ?? []).map(c => isEmpty(c?.values) && store.getRecord(String(c.recordId ?? ''))).find(Boolean);
+    if (blank) return { error: `${blank.label}: empty values. Give at least one intended column → value or omit this row. No proposal created.` };
     // A bulk call's rows are counted once those already holding its values are left out.
     const drafted = draftChanges(args, idsFor(), bulk ? Infinity : PROPOSAL_ROWS, { guards: !literal });
     if (drafted.error) return drafted;
@@ -6436,7 +6439,7 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
       await sheetsCopy.rebuild();
       out = await queries.run(sql, args.limit);
     }
-    if (out.timeout && /^\s*WITH\s+RECURSIVE\b/i.test(sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, ' ')))
+    if (out.timeout && isRecursive(sql))
       return { error: out.error, hint: 'Check the recursive stop condition and bound the working set. Do not report partial counts.' };
     if (out.timeout)
       return { error: out.error, hint: 'Narrow it: filter on an ID column (they are indexed) or a sheet, join fewer tables, or count instead of listing. Do not report partial counts.' };
@@ -6450,7 +6453,10 @@ export function createAssistant({ store, config = {}, role = 'main', onChanged =
         ...(out.tableColumns ? { columns: out.tableColumns } : { hint: out.hint ?? QUERY_HINT }),
       };
     }
-    return withQueryNote(formatRows(out, { limit: args.limit, pending: sheetsCopy.status().pending }), sql, out.columns);
+    // The notes added after the rows (the manifest dates here, unknown keys in executeTool) count in the answer's size.
+    const notes = withQueryNote('', sql, out.columns).length + withInputNotes('query', TOOL_SCHEMAS.get('query'), args, '').length;
+    const budget = RESULT_BUDGET - 300 - notes;
+    return withQueryNote(formatRows(out, { limit: args.limit, pending: sheetsCopy.status().pending, budget }), sql, out.columns);
   }
 
   /**

@@ -13,6 +13,7 @@ import { RESULT_BUDGET, fitList } from './tool-budget.mjs';
 /** An answer's size: a little under the tools' budget, which fitResult still checks. */
 const BUDGET = RESULT_BUDGET - 2000;
 export const WA_SEARCH_ROLES = ['editor', 'reviewer', 'admin'];
+const HAS = ['link', 'attachment', 'document', 'image', 'audio', 'video'];
 export const WA_SEARCH_TOOLS = [
   {
     type: 'function',
@@ -34,7 +35,7 @@ export const WA_SEARCH_TOOLS = [
           sender: { type: 'string' },
           from: { type: 'string' },
           to: { type: 'string' },
-          has: { type: 'string', enum: ['link', 'attachment', 'document', 'image', 'audio', 'video'] },
+          has: { type: 'string', enum: HAS },
           around: { type: 'string', description: 'A message id' },
           order: { type: 'string', enum: ['newest', 'oldest'], description: 'newest first by default' },
           limit: { type: 'integer', description: 'default 20, at most 100' },
@@ -156,12 +157,19 @@ export function createWhatsAppSearch({ path = null, db = null, now = () => Date.
 
   function run(args = {}, user = null) {
     if (!allowed(user)) return { error: "The team's WhatsApp groups are searchable for team accounts only (editor, reviewer or administrator)." };
-    // Reject unscoped requests before opening and indexing the entire message copy.
+    // Reject unscoped and malformed requests before opening and indexing the entire message copy. A blank filter is none.
     const groups = parseQuery(args.query);
     const sender = args.sender ? fold(args.sender) : null;
     const chatWanted = args.chat ? String(args.chat).trim().toLowerCase() : null;
-    if (!groups.length && !sender && !args.from && !args.to && !args.has && !chatWanted && !args.around)
+    const [fromText, toText, hasText, around] = ['from', 'to', 'has', 'around'].map(key => String(args[key] ?? '').trim());
+    if (!groups.length && !sender && !fromText && !toText && !hasText && !chatWanted && !around)
       return { error: 'Give a query, sender, dates, has, chat or around (message ID).' };
+    const from = fromText ? dayOf(fromText) : null;
+    const to = toText ? dayOf(toText, true) : null;
+    if (fromText && from === null) return { error: 'from: a date as dd/mm/yyyy or yyyy-mm-dd' };
+    if (toText && to === null) return { error: 'to: a date as dd/mm/yyyy or yyyy-mm-dd' };
+    const has = hasText.toLowerCase();
+    if (has && !HAS.includes(has)) return { error: `has: ${HAS.join(', ')} (a PDF is a document)` };
     const data = load();
     if (data.error) return data;
     const people = names();
@@ -181,14 +189,13 @@ export function createWhatsAppSearch({ path = null, db = null, now = () => Date.
     });
     const synced = data.syncedAt ? { synced_at: localTime(Date.parse(data.syncedAt)) } : {};
     const stale = data.syncedAt && now() - Date.parse(data.syncedAt) > 3 * 3600_000 ? { stale: 'The copy is over 3 hours old: the latest messages may be missing.' } : {};
-    const limit = Math.max(1, Math.min(Number(args.limit) || (args.around ? 6 : 20), 100));
+    const limit = Math.max(1, Math.min(Number(args.limit) || (around ? 6 : 20), 100));
     if (chatWanted && !data.byChat.has(chatWanted) && !Object.keys(data.chats).includes(chatWanted))
       return { error: `chat: ${Object.keys(data.chats).join(' or ')}` };
 
-    if (args.around) {
-      const id = String(args.around).trim();
-      const hit = data.rows.find(r => r.id === id && (!chatWanted || r.chat === chatWanted));
-      if (!hit) return { error: `No message ${clip(id, 80)} in the groups' copy.`, ...synced };
+    if (around) {
+      const hit = data.rows.find(r => r.id === around && (!chatWanted || r.chat === chatWanted));
+      if (!hit) return { error: `No message ${clip(around, 80)} in the groups' copy.`, ...synced };
       const list = data.byChat.get(hit.chat);
       // The asked-for message in the middle: a window too large for one answer narrows on both sides.
       const windowOf = n => list.slice(Math.max(0, hit.index - n), hit.index + n + 1);
@@ -198,13 +205,6 @@ export function createWhatsAppSearch({ path = null, db = null, now = () => Date.
       return { ...build(n), ...(n < limit ? { truncated: `Only ${n} messages on each side fit in one answer.` } : {}) };
     }
 
-    const from = args.from ? dayOf(args.from) : null;
-    const to = args.to ? dayOf(args.to, true) : null;
-    if (args.from && from === null) return { error: 'from: a date as dd/mm/yyyy or yyyy-mm-dd' };
-    if (args.to && to === null) return { error: 'to: a date as dd/mm/yyyy or yyyy-mm-dd' };
-    if (!groups.length && !sender && from === null && to === null && !args.has && !chatWanted)
-      return { error: 'Give a query, sender, dates, has, chat or around (message ID).' };
-    const has = args.has ? String(args.has) : null;
     const hasOk = r =>
       !has ||
       (has === 'link' ? r.links.length > 0 : has === 'attachment' ? !!r.media && r.media !== 'sticker' : has === 'audio' ? ['audio', 'ptt'].includes(r.media) : r.media === has);

@@ -388,6 +388,51 @@ const listColumns = (db, table) => {
 };
 
 /**
+ * The parts of the name an error gives (s."Clutch_No." → s, Clutch_No.), unquoted. SQLite drops the
+ * quotes of [a.b] and s."a.b": the statement's own quoted name says where its dots belong.
+ */
+function nameParts(name, sql) {
+  const text = name.trim();
+  for (const q of String(sql ?? '').matchAll(/"((?:[^"]|"")+)"|`([^`]+)`|\[([^\]]+)\]/g)) {
+    const quoted = q[1]?.replaceAll('""', '"') ?? q[2] ?? q[3];
+    if (!quoted.includes('.')) continue;
+    if (text === quoted) return [quoted];
+    if (text.endsWith(`.${quoted}`)) return [...text.slice(0, -quoted.length - 1).split('.'), quoted];
+  }
+  return (text.match(/"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]|[^.]+/g) ?? []).map(part => part.replace(/^["`[]|["`\]]$/g, '').replaceAll('""', '"'));
+}
+
+/** Whether a statement has a recursive query: WITH RECURSIVE anywhere, or a WITH name that reads itself (SQLite takes both). */
+export function isRecursive(sql) {
+  // Without comments and texts; quoted names stay.
+  const code = String(sql ?? '').replace(/"(?:[^"]|"")*"|--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'/g, m => (m[0] === '"' ? m : ' '));
+  if (/\bWITH\s+RECURSIVE\b/i.test(code)) return true;
+  for (const m of code.matchAll(/(?:\bWITH|,)\s*("[^"]+"|[\p{L}_][\p{L}\w$]*)\s*(?:\([^()]*\)\s*)?AS\s*(?:(?:NOT\s+)?MATERIALIZED\s*)?\(/giu)) {
+    const start = m.index + m[0].length;
+    let end = start;
+    for (let depth = 1; end < code.length && depth; end++) depth += code[end] === '(' ? 1 : code[end] === ')' ? -1 : 0;
+    const name = m[1].replace(/^"|"$/g, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`\\b(?:FROM|JOIN)\\s+(?:[\\p{L}\\w$."]+(?:\\s+(?:AS\\s+)?[\\p{L}\\w$]+)?\\s*,\\s*)*"?${name}(?![\\p{L}\\w$])`, 'iu').test(code.slice(start, end))) return true;
+  }
+  return false;
+}
+
+/** For a missing `<date column>_text`: that column in the sheets that have it as a date (Collection_date_text on Insectary_data), or []. */
+function dateTextElsewhere(db, missing, tables) {
+  const base = loose(missing.replace(/_text$/i, ''));
+  try {
+    return db
+      .prepare("SELECT sheet, column FROM _columns WHERE type = 'date'")
+      .all()
+      .filter(r => loose(r.column) === base && !tables.includes(r.sheet))
+      .slice(0, 3)
+      .map(r => `${sqlName(r.sheet)}.${sqlName(`${r.column}_text`)}`);
+  } catch {
+    return [];
+  }
+}
+
+/**
  * For "no such column/table: x", the names the query most likely meant: the
  * closest columns of the tables it names; else their columns holding the
  * values x holds in other sheets; else the other sheets with a column like x,
@@ -401,17 +446,24 @@ export function nearNames(db, message, sql = '') {
   // Target the failed expression. Never rewrite or retry a scientific query on the user's behalf.
   if (/^misuse of (?:aliased )?aggregate/i.test(message))
     return { hint: 'Compute the aggregate in a subquery first. Filter grouped results with HAVING, not WHERE.' };
+  if (/^misuse of (?:aliased )?window function/i.test(message))
+    return { hint: 'Compute the window function in a subquery first, then filter its column in the outer query.' };
   const out = nearOnly(db, message, sql);
   if (out.hint) return { hint: out.hint };
   const m = /no such column: (.+?)(?: - should this be a string literal|$)/.exec(message);
-  const missing = m?.[1].split('.').at(-1).replace(/^["`[]|["`\]]$/g, '') ?? '';
+  const parts = m ? nameParts(m[1], sql) : [];
+  const missing = parts.at(-1) ?? '';
   const suggestions = out.near ? { near: out.near } : {};
   if (/^rowid$/i.test(missing))
     return { ...suggestions, hint: 'For sheet order select _row from the sheet and project it through subqueries. Check other sources separately.' };
-  if (/^[a-z]$/i.test(missing))
-    return { ...suggestions, hint: 'Check aliases. For sheet columns use the quoted header, not a spreadsheet letter. See describe_sheet or _columns.' };
-  if (/_text$/i.test(missing))
+  // One or two letters (B, AD): a spreadsheet's column, unless a name near it has them as a word (ID: Insectary_ID).
+  if (/^[a-z]{1,2}$/i.test(missing) && !out.near?.some(n => wordsOf(n.replace(/ \(.*$/, '')).includes(missing.toLowerCase())))
+    return { hint: 'Check aliases. For sheet columns use the quoted header, not a spreadsheet letter. See describe_sheet or _columns.' };
+  if (/_text$/i.test(missing)) {
+    const near = dateTextElsewhere(db, missing, out.tables ?? []);
+    if (near.length) return { near, hint: "Its date column is in another sheet (near), not in this query's tables." };
     return { ...suggestions, hint: 'Only date columns add a _text companion. Check the base header and type in _columns.' };
+  }
   if (!m || out.settled) return out.near ? { near: out.near } : {};
   try {
     const tables = (out.tables ?? []).filter(t => t !== '_tables' && t !== '_columns').slice(0, 3);
@@ -419,7 +471,7 @@ export function nearNames(db, message, sql = '') {
     const columns = Object.fromEntries(tables.map(t => [t, listColumns(db, t)]));
     // Nothing near, one sheet, the column unqualified: its 5 closest columns.
     const sheets = tables.filter(t => !ownTable(t));
-    const near = out.near ?? (sheets.length === 1 && !m[1].includes('.') ? closestOf(db, sheets[0], m[1].replace(/^"|"$/g, ''), sql) : []);
+    const near = out.near ?? (sheets.length === 1 && parts.length === 1 ? closestOf(db, sheets[0], missing, sql) : []);
     return { ...(near.length ? { near } : {}), tableColumns: columns };
   } catch {
     return out.near ? { near: out.near } : {};
@@ -467,9 +519,8 @@ function closestOf(db, table, asked, sql) {
 function nearOnly(db, message, sql) {
   const m = /no such (column|table): (.+?)(?: - should this be a string literal|$)/.exec(message);
   if (!m) return {};
-  const parts = m[2].trim().match(/"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]|[^.]+/g) ?? [];
-  const unquote = part => part.replace(/^["`[]|["`\]]$/g, '').replaceAll('""', '"');
-  const asked = unquote(parts.at(-1) ?? '');
+  const parts = nameParts(m[2], sql);
+  const asked = parts.at(-1) ?? '';
   if (loose(asked).length < 2) return {};
   try {
     if (m[1] === 'table') {
@@ -488,7 +539,7 @@ function nearOnly(db, message, sql) {
     }
     let tables = tablesOf(db, sql);
     // A column named with its table (Collection_data.Field_ID): that table only.
-    const qualifier = parts.length > 1 ? unquote(parts.at(-2)).toLowerCase() : null;
+    const qualifier = parts.length > 1 ? parts.at(-2).toLowerCase() : null;
     if (qualifier && tables.some(t => t.toLowerCase() === qualifier)) tables = tables.filter(t => t.toLowerCase() === qualifier);
 
     const near = [];

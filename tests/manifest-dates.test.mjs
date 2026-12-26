@@ -7,6 +7,7 @@ import { Store } from '../server/store.mjs';
 import { LocalSheets } from '../server/sheets.mjs';
 import { parseDateText } from '../server/schema.mjs';
 import { createAssistant } from '../server/assistant.mjs';
+import { RESULT_BUDGET } from '../server/tool-budget.mjs';
 import { signIn, until } from './helpers/assistant.mjs';
 
 // Collection_data's DATE_OF_COLLECTION and DATE_OF_PRESERVATION are formulas of the Sanger manifest block,
@@ -137,6 +138,25 @@ test('find_records, get_record and describe_sheet: DATE_OF_COLLECTION comes with
     const searched = await ana.call('search_text', { query: 'CAM070542' });
     assert.ok(searched.records.length);
     assert.match(searched.dateNote, SAYS_COLLECTION_DATE);
+  } finally {
+    close();
+  }
+});
+
+test('query: an answer cut to the size limit stays within it with the date note and an unknown key noted', async () => {
+  const { ana, close } = await setup();
+  try {
+    // 400 rows of about 200 characters: far over the limit.
+    const sql = `WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 400) SELECT x, '${'a'.repeat(200)}' t, (SELECT max(DATE_OF_COLLECTION) FROM Collection_data) m FROM n`;
+    for (const more of [{}, { rows_please: 1, another_key_the_tool_does_not_have: 2 }]) {
+      const out = await ana.result('query', { sql, limit: 500, ...more });
+      const { text } = out.content[0];
+      assert.equal(out.isError, false, text);
+      assert.match(text, SAYS_COLLECTION_DATE);
+      assert.match(text, /\(\d+ of 400 rows shown: size limit/);
+      assert.equal(/Note: Not in query's schema/.test(text), 'rows_please' in more);
+      assert.ok(text.length <= RESULT_BUDGET && text.length > RESULT_BUDGET - 700, String(text.length));
+    }
   } finally {
     close();
   }

@@ -468,6 +468,10 @@ test('query: one read-only statement, capped, stopped after the time limit, with
     const runaway = await call('WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c');
     assert.match(runaway.error, /ran over 1 s and was stopped/);
     assert.ok(Date.now() - started < 15_000, 'stopped at the limit, not left running');
+    // SQLite takes a WITH that reads itself without RECURSIVE: the same advice.
+    const itself = await call('WITH c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c');
+    assert.match(itself.error, /ran over 1 s and was stopped/);
+    assert.match(itself.hint, /recursive stop condition/);
     assert.equal((await call('SELECT count(*) FROM Insectary_data')).split('\n')[1], '2');
 
     // Helpers: fold for matching without accents or case, km between two points.

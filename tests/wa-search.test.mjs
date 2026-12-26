@@ -246,6 +246,21 @@ test('whatsapp_search: team accounts only; observers, inactive accounts and call
   }
 });
 
+test('whatsapp_search: malformed and blank filters are refused before the copy is read; a blank one beside others is none', () => {
+  const { file } = exported();
+  const editor = { role: 'editor' };
+  // No file at this path: an answer other than «not searchable yet» came before reading it.
+  const unread = createWhatsAppSearch({ path: join(tmpdir(), 'no-such-wa-search.sqlite') });
+  for (const key of ['from', 'to', 'has', 'around', 'query', 'sender']) assert.match(unread.run({ [key]: '   ' }, editor).error, /^Give a query/, key);
+  for (const key of ['from', 'to']) assert.match(unread.run({ query: 'x', [key]: 'ayer' }, editor).error, new RegExp(`^${key}: a date as dd/mm/yyyy`));
+  assert.equal(unread.run({ has: 'pdf' }, editor).error, 'has: link, attachment, document, image, audio, video (a PDF is a document)');
+  assert.match(unread.run({ query: 'x' }, editor).error, /not searchable yet/);
+  const search = createWhatsAppSearch({ path: file });
+  assert.deepEqual(search.run({ has: ' Document ' }, editor).messages.map(m => m.id), ['A5']);
+  assert.equal(search.run({ query: 'contrato marco', from: ' 01/10/2026 ', to: ' ', has: '', around: ' ' }, editor).total, 2);
+  assert.ok(search.run({ around: ' A1 ' }, editor).messages.some(m => m.id === 'A1' && m.match));
+});
+
 test('whatsapp_search is listed for T3 chats, deferred (not always loaded)', () => {
   const tool = mcpTools().find(t => t.name === 'whatsapp_search');
   assert.ok(tool);
