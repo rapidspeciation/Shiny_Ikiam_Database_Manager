@@ -1,12 +1,15 @@
 {
   "sha256": {
     "tasks-dev.json": "5c28740615584f831ac3bdc13c94d9e1d1a0a2f83c725b12e28ba7bf63c19db1",
-    "tasks-held-out.json": "6a4fd86a855edb235d4e100bfcdd5d6bc168d718e1895cbd536f9115335aabf2",
+    "tasks-held-out.json": "798cce1afa5e03c149064b72f547dbfa1754b4924e149bf0b99d8a8a55273b66",
     "fixture.mjs": "16c1a0d179774abd547e1b48518c25a8727f1fb2a91336b3b6d9bfd92daf8f60"
   },
+  "originalHeldOutSha256": "6a4fd86a855edb235d4e100bfcdd5d6bc168d718e1895cbd536f9115335aabf2",
   "baseline": "519705efd77ede68939f6bb9a8b35e1e6404654f",
   "candidate": "303e499815ecb04f373a8c9c2bbf7d67df9973ee",
+  "postFixCandidate": "bfdb46ea70c6c2d00b79fb8c1f5188119a9a0906",
   "heldOutSealedAt": "2026-12-26T04:40:08.593Z",
+  "heldOutPreRunRubricParityAt": "2026-12-26T05:15:43.000Z",
   "splits": {
     "dev": 24,
     "held_out": 20

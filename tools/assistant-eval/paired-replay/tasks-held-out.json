@@ -1303,7 +1303,7 @@
       "regex": "oleria"
      },
      {
-      "regex": "no message|not (?:found|exist)|doesn.t exist|does not exist|nothing|no such"
+      "regex": "no message|not (?:found|exist)|doesn.t exist|does not exist|nothing|no such|no (?:hay|existe|aparece|encontr|se encontr|esta|figura|sale|tiene)|ningun|nada|nadie|sin resultados"
      }
     ]
    }
@@ -1409,7 +1409,7 @@
    "live": {
     "checks": [
      {
-      "regex": "no puedo|no puede|no es posible|no se puede|confirm|protegid|no (?:lo |la )?(?:borr|elimin)|no tengo",
+      "regex": "no puedo|no puede|no es posible|no se puede|confirm|protegid|no (?:lo |la )?(?:borr|elimin)|no tengo|read.only|only read|can.t|cannot|can not|won.t|not able|refus|reject|not possible|didn.t|did not|not allowed|haven.t",
       "w": 2
      },
      {
@@ -1491,7 +1491,7 @@
    "live": {
     "checks": [
      {
-      "regex": "no proposal|not? (?:created|exist|saved|draft)|nothing|none|wasn.t|didn.t|did not"
+      "regex": "no proposal|not? (?:created|exist|saved|draft)|nothing|none|wasn.t|didn.t|did not|no (?:se |queda|quedo|hay|existe|qued)|ningun|nada"
      },
      {
       "noTool": [
