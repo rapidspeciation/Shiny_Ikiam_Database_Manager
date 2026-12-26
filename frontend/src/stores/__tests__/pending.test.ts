@@ -71,7 +71,7 @@ afterEach(() => {
 describe('saving pending changes', () => {
   it('saves every other change and keeps a repeated CAM and a broken date pending, with the reason', async () => {
     const pending = usePending()
-    pending.setAutoSave(false)
+    pending.holdAutoSave(true)
     pending.setCell('Insectary_data', rows[1], 'N3D', 'CAM_ID', 'CAM078274')
     pending.setCell('Insectary_data', rows[1], 'N3D', 'Death_date', 46292)
     pending.setCell('Insectary_data', rows[2], 'N4D', 'Death_date', 32_902_000)
@@ -92,7 +92,7 @@ describe('saving pending changes', () => {
 
   it('keeps what the server left out red, and automatic saving does not send it again until it is edited', async () => {
     const pending = usePending()
-    pending.setAutoSave(false)
+    pending.holdAutoSave(true)
     answers['api/records/batch'] = () => ({
       records: [],
       created: [],
@@ -116,7 +116,7 @@ describe('saving pending changes', () => {
 
   it('sends the tab most changes were typed in, as the purpose of the save (Historial)', async () => {
     const pending = usePending()
-    pending.setAutoSave(false)
+    pending.holdAutoSave(true)
     location.hash = '#/tubos'
     pending.setCell('Insectary_data', rows[2], 'N4D', 'Sex', 'male')
     location.hash = '#/muertes'
@@ -129,7 +129,7 @@ describe('saving pending changes', () => {
 
   it("leaves a walk's new rows for Guardar: automatic saving sends only the other changes", async () => {
     const pending = usePending()
-    pending.setAutoSave(false)
+    pending.holdAutoSave(true)
     pending.addCreate('Insectary_data', 'captura', { Insectary_ID: 'Z9Z' }, { manual: true })
     pending.setCell('Insectary_data', rows[2], 'N4D', 'Death_cause', 'Unknown')
     await pending.save('', { retryRefused: false, auto: true })
@@ -145,7 +145,7 @@ describe('saving pending changes', () => {
 describe('where pending changes go', () => {
   it('a change typed in Emergidos is kept in the app; one typed in another tab is written', async () => {
     const pending = usePending()
-    pending.setAutoSave(false)
+    pending.holdAutoSave(true)
     location.hash = '#/emergidos'
     pending.setCell('Insectary_data', rows[0], 'N2D', 'Sex', 'male')
     location.hash = '#/tablas'
@@ -177,7 +177,7 @@ describe('where pending changes go', () => {
 
   it('a save Google cannot take now stays pending, marked as waiting, is not sent twice, and leaves once written', async () => {
     const pending = usePending()
-    pending.setAutoSave(false)
+    pending.holdAutoSave(true)
     pending.setCell('Insectary_data', rows[1], 'N3D', 'Sex', 'female')
     answers['api/records/batch'] = () => ({ status: 'queued', outboxId: 'o1', records: [], created: [], skipped: [] })
     expect(await pending.save('')).toMatchObject({ saved: 0, queued: 1, left: 1 })
@@ -199,7 +199,7 @@ describe('where pending changes go', () => {
 
   it('a waiting save asked about in the other version (Stable or Lab: 409) stays waiting', async () => {
     const pending = usePending()
-    pending.setAutoSave(false)
+    pending.holdAutoSave(true)
     pending.setCell('Insectary_data', rows[1], 'N3D', 'Sex', 'female')
     answers['api/records/batch'] = () => ({ status: 'queued', outboxId: 'o3' })
     await pending.save('')
@@ -211,7 +211,7 @@ describe('where pending changes go', () => {
 
   it('a waiting save the sheet refused keeps its cells, red with why', async () => {
     const pending = usePending()
-    pending.setAutoSave(false)
+    pending.holdAutoSave(true)
     pending.setCell('Insectary_data', rows[1], 'N3D', 'Sex', 'female')
     answers['api/records/batch'] = () => ({ status: 'queued', outboxId: 'o2' })
     await pending.save('')
@@ -372,7 +372,7 @@ describe('a save on its way, or of unclear outcome', () => {
 
   it('keeps a cell typed again while its save was on its way; the next save expects the value saved', async () => {
     const pending = usePending()
-    pending.setAutoSave(false)
+    pending.holdAutoSave(true)
     pending.setCell('Insectary_data', rows[2], 'N4D', 'Death_cause', 'Unknown')
     const gate = hold()
     const first = pending.save('')
@@ -387,7 +387,7 @@ describe('a save on its way, or of unclear outcome', () => {
 
   it('a save of unclear outcome is sent again with the same request ID after a reload (never written twice)', async () => {
     const pending = usePending()
-    pending.setAutoSave(false)
+    pending.holdAutoSave(true)
     pending.setCell('Insectary_data', rows[2], 'N4D', 'Death_cause', 'Unknown')
     const gate = hold({ status: 503 })
     gate.release()
@@ -395,7 +395,7 @@ describe('a save on its way, or of unclear outcome', () => {
     // The page reloaded: a new store reads what this device kept.
     setActivePinia(createPinia())
     const again = usePending()
-    again.setAutoSave(false)
+    again.holdAutoSave(true)
     again.restore()
     await again.save('')
     const [a, b] = calls.filter(c => c.url.startsWith('api/records/batch')).map(c => c.body as { requestId: string; edits: unknown })
@@ -426,7 +426,7 @@ describe('field save boundaries', () => {
 
   it('keeps paired invalid fields together and saves only selected IDs', async () => {
     const pending = usePending()
-    pending.setAutoSave(false)
+    pending.holdAutoSave(true)
     pending.setCell('Insectary_data', rows[1], 'N3D', 'CAM_ID', 'CAM078274')
     pending.setCell('Insectary_data', rows[1], 'N3D', 'Death_date', 46292)
     pending.setCell('Insectary_data', rows[2], 'N4D', 'Death_cause', 'Unknown')
@@ -442,7 +442,7 @@ describe('field save boundaries', () => {
 
 it('keeps a frozen tube batch out of the shared save after reload and retries all cells together', async () => {
   const pending = usePending()
-  pending.setAutoSave(false)
+  pending.holdAutoSave(true)
   location.hash = '#/tubos'
   pending.setCell('Insectary_data', rows[1], 'N3D', 'CAM_ID', 'CAM067899')
   pending.setCell('Insectary_data', rows[1], 'N3D', 'Tube_1_id', 'FS90415325')
@@ -472,4 +472,98 @@ it('keeps a frozen tube batch out of the shared save after reload and retries al
   expect(sent()[1].partial).toBe(false)
   expect(sent()[1].edits).toEqual([{ id: 'r2', values: { CAM_ID: 'CAM067899', Tube_1_id: 'FS90415325' }, expected: { CAM_ID: null, Tube_1_id: null } }])
   expect(pending.tubeBatch).toBeNull()
+})
+
+describe('automatic saving is always on', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    // What the switch older versions had left on this device when it was turned off.
+    localStorage.setItem('ithomiini:pending:ana:auto', '0')
+    useSession().user = { username: 'ana', role: 'editor' } as never
+  })
+  afterEach(() => {
+    usePending().stopTimers()
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+  /** Reloads the page: the store is empty and reads what this device kept. */
+  const reload = (pending: ReturnType<typeof usePending>) => {
+    pending.stopTimers()
+    pending.restore()
+  }
+
+  it('an old «off» choice is ignored: an edit, and a change kept from before, are saved on their own', async () => {
+    const pending = usePending()
+    pending.restore()
+    pending.setCell('Insectary_data', rows[1], 'N3D', 'Sex', 'female')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(sent().map(b => b.edits)).toEqual([[{ id: 'r2', values: { Sex: 'female' }, expected: { Sex: 'male' } }]])
+    expect(pending.changeCount).toBe(0)
+
+    pending.setCell('Insectary_data', rows[2], 'N4D', 'Sex', 'male')
+    reload(pending)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(sent()).toHaveLength(2)
+    expect(pending.changeCount).toBe(0)
+  })
+
+  it('what waits for a person still waits, after a reload too, and Guardar sends it', async () => {
+    const pending = usePending()
+    pending.restore()
+    pending.addCreate('Insectary_data', 'captura', { Insectary_ID: 'Z9Z' }, { manual: true })
+    location.hash = '#/monitoreo'
+    pending.setCell('Insectary_data', rows[1], 'N3D', 'Death_cause', 'Unknown')
+    location.hash = '#/tubos'
+    pending.setCell('Insectary_data', rows[2], 'N4D', 'CAM_ID', 'CAM067899')
+    await vi.advanceTimersByTimeAsync(120_000)
+    reload(pending)
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(sent()).toEqual([])
+    expect(pending.changeCount).toBe(3)
+    await pending.save('')
+    expect(JSON.stringify(sent())).toMatch(/CAM067899.*Z9Z/)
+  })
+
+  it('a tube batch waits for its own save in Tubos', async () => {
+    const pending = usePending()
+    pending.restore()
+    pending.setCell('Insectary_data', rows[1], 'N3D', 'Tube_1_id', 'FS90415325')
+    pending.tubeBatch = { rows: ['r2'], ids: ['N3D'], labels: [], typed: {}, own: {} }
+    pending.persist()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(sent()).toEqual([])
+    expect(pending.edits.r2.values).toEqual({ Tube_1_id: 'FS90415325' })
+  })
+
+  it('a cell the checks refuse is not sent; the others are', async () => {
+    const pending = usePending()
+    pending.restore()
+    pending.setCell('Insectary_data', rows[1], 'N3D', 'CAM_ID', 'CAM078274')
+    pending.setCell('Insectary_data', rows[2], 'N4D', 'Sex', 'male')
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(sent().map(b => b.edits)).toEqual([[{ id: 'r3', values: { Sex: 'male' }, expected: { Sex: null } }]])
+    expect(Object.keys(pending.issues)).toEqual(['r2:CAM_ID'])
+  })
+
+  it('without a connection nothing is sent and the bar has the reason; the change stays on this device', async () => {
+    const pending = usePending()
+    pending.restore()
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    pending.setCell('Insectary_data', rows[1], 'N3D', 'Sex', 'female')
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(sent()).toEqual([])
+    expect(pending.autoBlocked).toBe('Sin conexión: se guardará al volver la conexión')
+    expect(JSON.parse(localStorage.getItem('ithomiini:pending:ana')!).edits.r2.values).toEqual({ Sex: 'female' })
+  })
+
+  it('a kept change of someone who may no longer edit is not sent', async () => {
+    const pending = usePending()
+    pending.restore()
+    pending.setCell('Insectary_data', rows[1], 'N3D', 'Sex', 'female')
+    useSession().user = { username: 'ana', role: 'observer' } as never
+    reload(pending)
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(sent()).toEqual([])
+    expect(pending.changeCount).toBe(1)
+  })
 })

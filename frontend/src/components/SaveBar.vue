@@ -10,9 +10,9 @@ import { t, tn } from '../lib/i18n'
 import { pendingPlaces } from '../lib/pendingPlaces'
 
 /**
- * Pending changes and how they reach Google Sheets. With automatic saving (the
- * default) changes are written a moment after the last edit; otherwise this is
- * the "Subir cambios" step of the original app.
+ * Pending changes and how they reach Google Sheets: written a moment after the
+ * last edit, or now with «Guardar». What waits for a person (a walk's rows,
+ * the tubes given in Tubos) stays here until «Guardar».
  */
 const pending = usePending()
 const session = useSession()
@@ -76,9 +76,7 @@ const online = ref(navigator.onLine)
 const onOffline = () => (online.value = false)
 const onOnline = () => {
   online.value = true
-  if (!pending.changeCount) return
-  if (pending.autoSave) pending.runAutoSave()
-  else notify(t('Conexión recuperada: ya puedes guardar los cambios pendientes'))
+  if (pending.changeCount) pending.runAutoSave()
 }
 window.addEventListener('offline', onOffline)
 window.addEventListener('online', onOnline)
@@ -117,7 +115,7 @@ function discard() {
   <div
     v-else-if="pending.changeCount"
     class="px-2 py-1 text-sm sm:px-4 sm:py-2"
-    :class="pending.autoSave && !errorCount ? 'border-t border-stone-200 bg-surface' : 'border-t-2 border-pending-edge bg-cell-pending'"
+    :class="errorCount ? 'border-t-2 border-pending-edge bg-cell-pending' : 'border-t border-stone-200 bg-surface'"
     data-save-bar
   >
     <div class="flex w-full items-center gap-1 text-xs sm:hidden">
@@ -132,14 +130,14 @@ function discard() {
       </button>
     </div>
     <div class="hidden w-full flex-wrap items-center gap-2 sm:flex">
-    <span v-if="pending.autoSave && pending.saving" class="flex items-center gap-1.5 font-medium text-stone-700">
+    <span v-if="pending.saving" class="flex items-center gap-1.5 font-medium text-stone-700">
       <Loader2 :size="15" class="animate-spin" />
       {{ $tn(pending.changeCount, 'Guardando {n} cambio…', 'Guardando {n} cambios…') }}
     </span>
     <span v-else class="flex items-center gap-1.5 font-medium text-pending-text">
       <PencilLine :size="15" class="shrink-0" aria-hidden="true" />
       {{
-        pending.autoSave && !pending.autoBlocked && errorCount < pending.changeCount
+        !pending.autoBlocked && errorCount < pending.changeCount
           ? $tn(pending.changeCount, '{n} cambio en {rows} por guardar', '{n} cambios en {rows} por guardar', {
               rows: $tn(pending.rowCount, '{n} fila', '{n} filas'),
             })
@@ -182,7 +180,7 @@ function discard() {
       <Clock :size="13" />
       {{ $tn(pending.queuedCount, '{n} esperando a Google Sheets', '{n} esperando a Google Sheets') }}
     </span>
-    <span v-if="pending.autoSave && waitingRows" class="text-xs text-amber-900">
+    <span v-if="waitingRows" class="text-xs text-amber-900">
       {{
         $tn(
           waitingRows,
@@ -191,22 +189,8 @@ function discard() {
         )
       }}
     </span>
-    <span v-else-if="pending.autoSave && pending.autoBlocked" class="text-xs text-amber-900">{{ $t(pending.autoBlocked) }}</span>
-    <span v-else-if="!pending.autoSave" class="hint hidden md:inline">{{
-      $t('Se conservan en este dispositivo hasta que guardes.')
-    }}</span>
+    <span v-else-if="pending.autoBlocked" class="text-xs text-amber-900">{{ $t(pending.autoBlocked) }}</span>
     <div class="ml-auto flex flex-wrap items-center gap-2">
-      <label
-        class="flex items-center gap-1.5 text-xs text-stone-600"
-        :title="$t('Escribir en Google Sheets poco después de cada cambio')"
-      >
-        <input
-          type="checkbox"
-          :checked="pending.autoSave"
-          @change="pending.setAutoSave(($event.target as HTMLInputElement).checked)"
-        />
-        {{ $t('Guardar automáticamente') }}
-      </label>
       <button class="btn" @click="discard"><Undo2 :size="15" /> {{ $t('Descartar') }}</button>
       <button class="btn" @click="reviewing = true"><Eye :size="15" /> {{ $t('Revisar') }}</button>
       <button class="btn-primary" :disabled="pending.saving || !pending.savableCount" @click="save()">

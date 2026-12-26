@@ -26,7 +26,7 @@ See SKILL.md "Saving". «Revisar» opens «Revisar cambios antes de guardar»:
 every pending cell (old → new; the × on a cell drops that change, «quitar»
 drops a new row), refused cells with the reason, and «Nota para el
 historial (opcional)» (e.g. "ronda del lunes"), which appears as the note of
-the save in Historial. Untick «Guardar automáticamente» to save only by hand.
+the save in Historial. Automatic saving waits while «Revisar» is open.
 Signing out keeps unsaved changes on that device for next time.
 
 ## Historial — `#/historial`

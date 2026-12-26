@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick } from 'vue'
 import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { t, tn } from '../../lib/i18n'
+import { locale, t, tn } from '../../lib/i18n'
 import AppHeader from '../AppHeader.vue'
 import { useSession } from '../../stores/session'
 import { usePending } from '../../stores/pending'
@@ -121,6 +121,25 @@ describe('AppHeader menus', () => {
     await h.tick()
     expect(open()).toBeNull()
   })
+})
+
+describe('AppHeader user menu', () => {
+  afterEach(() => {
+    locale.value = 'es'
+  })
+
+  for (const [language, signOut] of [['es', 'Cerrar sesión'], ['en', 'Sign out']] as const)
+    it(`has no automatic-saving switch (${language})`, async () => {
+      const h = await mount()
+      locale.value = language
+      await vi.waitFor(() => expect(locale.value).toBe(language))
+      h.host.querySelector<HTMLElement>('button[aria-expanded][title="Ana"]')!.click()
+      await h.tick()
+      const menu = h.host.querySelector('[data-user-menu]')!
+      expect(menu.querySelector('input')).toBeNull()
+      expect(menu.textContent).not.toMatch(/Guardar automáticamente|Save automatically/)
+      expect(menu.textContent).toContain(signOut)
+    })
 })
 
 describe('AppHeader theme toggle', () => {

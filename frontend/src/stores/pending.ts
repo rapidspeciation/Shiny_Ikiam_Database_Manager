@@ -150,8 +150,7 @@ export const usePending = defineStore('pending', {
       revision: 0,
       /** The last save: written to Google Sheets, or kept in the app (Emergidos, Clutches) for «Guardar en Google Sheets». */
       lastSaved: null as { count: number; at: string; where?: 'sheet' | 'app'; identity?: boolean } | null,
-      /** Save automatically a moment after the last change (per person, remembered on this device). */
-      autoSave: true,
+      /** Open drawers and reviews: automatic saving waits until they all close. */
       autoHolds: 0,
       // A failed card batch may be taken out of the grid and retried after other work.
       retries: {} as Record<string, string>,
@@ -208,21 +207,20 @@ export const usePending = defineStore('pending', {
       this.autoHolds = Math.max(0, this.autoHolds + (hold ? 1 : -1))
       if (!this.autoHolds) this.scheduleAutoSave()
     },
-    setAutoSave(on: boolean) {
-      this.autoSave = on
-      localStorage.setItem(`${this.storageKey()}:auto`, on ? '1' : '0')
-      if (on) this.scheduleAutoSave(500)
-    },
-    /** Saves all pending changes shortly after the last edit (one atomic batch). */
+    /**
+     * Saves shortly after the last edit, always: there is no switch, and the "…:auto" choice older versions kept on
+     * this device is not read. What waits for a person (rows added as `manual`, Monitoreo's changes, the tubes and
+     * CAM IDs given in Tubos) is left out by save().
+     */
     scheduleAutoSave(delay = AUTO_DELAY) {
       if (autoTimer) clearTimeout(autoTimer)
       autoTimer = null
-      if (!this.autoSave || this.autoHolds || !this.changeCount) return
+      if (this.autoHolds || !this.changeCount) return
       autoTimer = setTimeout(() => this.runAutoSave(), delay)
     },
     async runAutoSave() {
       autoTimer = null
-      if (!this.autoSave || this.autoHolds || !this.changeCount) return
+      if (this.autoHolds || !this.changeCount) return
       if (this.saving) return this.scheduleAutoSave(1500)
       if (!navigator.onLine) {
         this.autoBlocked = 'Sin conexión: se guardará al volver la conexión'
@@ -254,7 +252,6 @@ export const usePending = defineStore('pending', {
       this.queued = {}
       this.tubeBatch = null
       this.retries = {}
-      this.autoSave = localStorage.getItem(`${this.storageKey()}:auto`) !== '0'
       this.autoBlocked = ''
       try {
         const saved = JSON.parse(localStorage.getItem(this.storageKey()) || 'null')

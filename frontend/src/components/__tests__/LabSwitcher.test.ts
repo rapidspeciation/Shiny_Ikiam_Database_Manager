@@ -174,7 +174,7 @@ describe('LabSwitcher', () => {
 })
 
 describe('Lab and Stable apart on this device', () => {
-  it('drafts and the automatic save: a key of their own each', () => {
+  it('drafts: a key of their own each', () => {
     mount(LabSwitcher, { labSwitchAllowed: true })
     const session = useSession()
     const pending = usePending()
@@ -184,11 +184,9 @@ describe('Lab and Stable apart on this device', () => {
     expect(pending.storageKey()).toBe('ithomiini:pending:lab:franz')
     pending.restore()
     expect(pending.changeCount).toBe(0)
-    pending.setAutoSave(false)
     session.settings = settings({ labSwitchAllowed: true })
     pending.restore()
     expect(pending.changeCount).toBe(1)
-    expect(pending.autoSave).toBe(true)
   })
 
   it('writes say which version the page is of, only where there are two', async () => {

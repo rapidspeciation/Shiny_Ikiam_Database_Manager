@@ -103,10 +103,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           </p>
         </div>
       </div>
-      <label class="flex min-h-11 items-center gap-2 px-4 text-sm">
-        <input type="checkbox" :checked="pending.autoSave" @change="pending.setAutoSave(($event.target as HTMLInputElement).checked)" />
-        {{ $t('Guardar automáticamente') }}
-      </label>
       <footer class="flex flex-wrap items-end gap-2 border-t border-stone-200 px-4 py-3">
         <label class="min-w-48 flex-1">
           <span class="field-label">{{ $t('Nota para el historial (opcional)') }}</span>

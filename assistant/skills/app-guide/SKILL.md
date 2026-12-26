@@ -64,8 +64,8 @@ Old links still work: `#/cuaderno` → Asistente,
 
 - Edits are pending cells until written. The bar at the bottom shows «N
   cambios en M filas por guardar».
-- With «Guardar automáticamente» ticked (default) they are written a moment
-  after the last edit; «Guardar ya» / «Guardar en la hoja» writes now.
+- They are written on their own a moment after the last edit (there is no
+  switch for it); «Guardar» writes now.
 - «Revisar» lists every pending change («Nota para el historial» optional);
   «Descartar» drops them.
 - Rows of a Wikiloc walk always wait for «Guardar ya».

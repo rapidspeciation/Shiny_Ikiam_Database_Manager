@@ -384,10 +384,6 @@ async function logout() {
             @click="menu = false"
           >
             <p class="px-3 py-1 text-xs text-fg-subtle">{{ session.user?.username }} · {{ session.canEdit ? session.user?.role : $t('Solo lectura') }}</p>
-            <label v-if="session.canEdit" class="flex min-h-11 items-center gap-2 px-3" @click.stop>
-              <input type="checkbox" :checked="pending.autoSave" @change="pending.setAutoSave(($event.target as HTMLInputElement).checked)" />
-              {{ $t('Guardar automáticamente') }}
-            </label>
             <a
               v-if="session.settings?.sheetUrl"
               :href="session.settings.sheetUrl"

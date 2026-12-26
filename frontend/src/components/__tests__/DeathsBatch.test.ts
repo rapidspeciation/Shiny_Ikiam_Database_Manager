@@ -91,7 +91,7 @@ it('keeps a failed whole-body assignment read-only in recorded deaths', async ()
   app.config.globalProperties.$tn = tn
   useSession().user = { id: 'u', username: 'test', displayName: 'Test', role: 'editor' } as never
   const pending = usePending()
-  pending.setAutoSave(false)
+  pending.holdAutoSave(true)
   pending.setCell('Insectary_data', row, 'F9H', 'Death_date', 46369)
   pending.setCell('Insectary_data', row, 'F9H', 'Death_cause', 'Killed_Preserved')
   pending.tubeBatch = { rows: [row.id], ids: ['F9H'], labels: [], typed: {}, own: {} }

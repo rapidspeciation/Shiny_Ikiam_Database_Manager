@@ -61,7 +61,7 @@ describe('useSpecimenLookup', () => {
 
     // Recording a pending death flips isAlive immediately without mutating the sheet row.
     const pending = usePending()
-    pending.setAutoSave(false)
+    pending.holdAutoSave(true)
     pending.setCell('Insectary_data', aliveRow, 'A1D', 'Death_date', 46100)
     expect(lookup.aliveSaved.value.has('r1')).toBe(true)
     expect(lookup.isAlive(a1Entry)).toBe(false)
