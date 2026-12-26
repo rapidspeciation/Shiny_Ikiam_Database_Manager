@@ -68,7 +68,8 @@ Old links still work: `#/cuaderno` → Asistente,
   switch for it); «Guardar» writes now.
 - «Revisar» lists every pending change («Nota para el historial» optional);
   «Descartar» drops them.
-- Rows of a Wikiloc walk always wait for «Guardar ya».
+- Rows of a Wikiloc walk, edits made in Monitoreo and the tube and CAM IDs
+  typed in Tubos always wait for «Guardar».
 - Cells refused by a check stay pending and the bar says why («N celdas sin
   guardar: …»).
 - After saving: «Guardado en Google Sheets … · se puede deshacer en

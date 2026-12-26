@@ -35,6 +35,8 @@ const sent = () => calls.filter(c => c.body).map(c => c.body as { edits: unknown
 
 beforeEach(async () => {
   setActivePinia(createPinia())
+  // Only someone who may edit has an automatic save.
+  useSession().user = { username: 'ana', role: 'editor' } as never
   // The store's check and automatic-save timers are the module's, one of each: the last test's would still fire on
   // its own store, and a store's action makes its pinia the active one again, so a usePending() after it (late on a
   // busy machine) got the last test's changes. Scheduling them on the new store replaces them first.
@@ -243,7 +245,6 @@ describe('the check and automatic-save timers after a sign-out or a disposed sto
 
   it('signing out stops both, the change is not saved, and it stays on this device for that person', async () => {
     vi.useFakeTimers()
-    useSession().user = { username: 'ana' } as never
     const pending = usePending()
     pending.restore()
     typed(pending)
@@ -394,6 +395,7 @@ describe('a save on its way, or of unclear outcome', () => {
     await expect(pending.save('')).rejects.toMatchObject({ code: 'WRITE_UNCERTAIN' })
     // The page reloaded: a new store reads what this device kept.
     setActivePinia(createPinia())
+    useSession().user = { username: 'ana', role: 'editor' } as never
     const again = usePending()
     again.holdAutoSave(true)
     again.restore()
@@ -565,5 +567,88 @@ describe('automatic saving is always on', () => {
     await vi.advanceTimersByTimeAsync(120_000)
     expect(sent()).toEqual([])
     expect(pending.changeCount).toBe(1)
+    // Nor when the bar asks for it (back online), nor after the changes are stored again.
+    await pending.runAutoSave()
+    pending.persist()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(sent()).toEqual([])
+    expect(pending.autoBlocked).toBe('')
+  })
+
+  const refused = { id: 'r2', field: 'CAM_ID', code: 'DUPLICATE_ID', message: 'CAM079001 ya está usado' }
+  const refusals = {
+    'left out of a partial save': () => ({ records: [], created: [], skipped: [refused] }),
+    'refusing the whole save (409)': () =>
+      new Response(JSON.stringify({ error: { code: 'BATCH_CONFLICT', message: 'x', details: { items: [refused] } } }), { status: 409 }),
+  }
+  for (const [how, answer] of Object.entries(refusals))
+    it(`a cell the server refused, ${how}, waits after a reload too, until it is edited or Guardar`, async () => {
+      const pending = usePending()
+      pending.restore()
+      answers['api/records/batch'] = answer
+      pending.setCell('Insectary_data', rows[1], 'N3D', 'CAM_ID', 'CAM079001')
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(sent()).toHaveLength(1)
+
+      reload(pending)
+      expect(pending.errors).toEqual({ 'r2:CAM_ID': refused.message })
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(sent()).toHaveLength(1)
+
+      // A change beside it, in the same row, is saved; the refused cell is not sent with it.
+      delete answers['api/records/batch']
+      pending.setCell('Insectary_data', rows[1], 'N3D', 'Sex', 'female')
+      reload(pending)
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(sent()[1].edits).toEqual([{ id: 'r2', values: { Sex: 'female' }, expected: { Sex: 'male' } }])
+      expect(Object.keys(pending.edits.r2.values)).toEqual(['CAM_ID'])
+
+      // Guardar tries it again.
+      answers['api/records/batch'] = answer
+      await pending.save('').catch(() => {})
+      expect(sent()).toHaveLength(3)
+      expect(pending.errors['r2:CAM_ID']).toBe(refused.message)
+
+      // Edited: no longer refused, on this device either, and saved on its own.
+      delete answers['api/records/batch']
+      pending.setCell('Insectary_data', rows[1], 'N3D', 'CAM_ID', 'CAM079002')
+      reload(pending)
+      expect(pending.errors).toEqual({})
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(sent()[3].edits).toEqual([{ id: 'r2', values: { CAM_ID: 'CAM079002' }, expected: { CAM_ID: null } }])
+      expect(pending.changeCount).toBe(0)
+    })
+
+  it('a refusal of a whole row, or of a new row, is kept over a reload until that row is edited', async () => {
+    const pending = usePending()
+    pending.restore()
+    answers['api/records/batch'] = () => ({
+      skipped: [{ id: 'r2', code: 'RECORD_NOT_FOUND', message: 'fila' }, { clientId: 'n1', code: 'CLAIMED', message: 'nueva' }],
+    })
+    pending.setCell('Insectary_data', rows[1], 'N3D', 'Sex', 'female')
+    pending.addCreate('Insectary_data', 'nueva', { Sex: 'male' }, { clientId: 'n1' })
+    await vi.advanceTimersByTimeAsync(3000)
+    reload(pending)
+    expect(pending.errors).toEqual({ 'r2:*': 'fila', 'n1:*': 'nueva' })
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(sent()).toHaveLength(1)
+    answers['api/records/batch'] = () => ({ created: [{ clientId: 'n1' }] })
+    pending.setCell('Insectary_data', rows[1], 'N3D', 'Death_cause', 'Unknown')
+    pending.updateCreate('n1', 'Death_cause', 'Unknown')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(sent()).toHaveLength(2)
+    expect(pending.changeCount).toBe(0)
+  })
+
+  it('a kept refusal of nothing still pending is dropped on loading, as is an unreadable one', () => {
+    const pending = usePending()
+    pending.setCell('Insectary_data', rows[1], 'N3D', 'Sex', 'female')
+    pending.errors = { 'r2:Sex': 'a', 'r2:CAM_ID': 'b', 'r3:*': 'c', 'gone:Sex': 'd', 'null:*': 'e', 'r2:*': 5 as never }
+    pending.persist(false)
+    reload(pending)
+    expect(pending.errors).toEqual({ 'r2:Sex': 'a' })
+    // Discarded: nothing is left on this device.
+    pending.discard()
+    expect(JSON.parse(localStorage.getItem('ithomiini:pending:ana')!)).toMatchObject({ edits: {}, creates: [], errors: {} })
   })
 })

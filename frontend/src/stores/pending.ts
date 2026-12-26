@@ -64,6 +64,12 @@ const currentPurpose = () =>
   typeof location === 'undefined' ? undefined : purposeFromHash(location.hash.startsWith('#/') ? location.hash : appPath())
 const itemKey = (item: BatchItemError) => `${item.id || item.clientId}:${item.field || '*'}`
 
+/** Whether a refusal ("rowId:field", or "rowId:*" for the whole row) is of a change that is still pending. */
+function refusesPending(key: string, edits: Record<string, PendingEdit>, creates: PendingCreate[]) {
+  const [id, field] = [key.slice(0, key.lastIndexOf(':')), key.slice(key.lastIndexOf(':') + 1)]
+  return creates.some(c => c.clientId === id) || (!!edits[id] && (field === '*' || field in edits[id].values))
+}
+
 /** What one save did: cells written, and changes still pending afterwards. */
 export interface SaveResult {
   saved: number
@@ -186,13 +192,10 @@ export const usePending = defineStore('pending', {
      * in the interface language (reasons are kept in Spanish, the key of their English).
      */
     issues(s): Record<string, string> {
-      const newRows = new Set(s.creates.map(c => c.clientId))
       const out: Record<string, string> = {}
       for (const [key, message] of [...Object.entries(s.errors), ...Object.entries(s.problems)]) {
-        const [id, field] = [key.slice(0, key.lastIndexOf(':')), key.slice(key.lastIndexOf(':') + 1)]
         // A refusal of a cell that is no longer pending (put back, or saved since) no longer counts.
-        const stillPending = newRows.has(id) || (!!s.edits[id] && (field === '*' || field in s.edits[id].values))
-        if (stillPending || !id || id === 'null' || id === 'undefined') out[key] ??= t(message)
+        if (refusesPending(key, s.edits, s.creates) || /^(null|undefined)?:[^:]*$/.test(key)) out[key] ??= t(message)
       }
       return out
     },
@@ -210,17 +213,17 @@ export const usePending = defineStore('pending', {
     /**
      * Saves shortly after the last edit, always: there is no switch, and the "…:auto" choice older versions kept on
      * this device is not read. What waits for a person (rows added as `manual`, Monitoreo's changes, the tubes and
-     * CAM IDs given in Tubos) is left out by save().
+     * CAM IDs given in Tubos) is left out by save(). Someone who may no longer edit keeps their changes, unsent.
      */
     scheduleAutoSave(delay = AUTO_DELAY) {
       if (autoTimer) clearTimeout(autoTimer)
       autoTimer = null
-      if (this.autoHolds || !this.changeCount) return
+      if (this.autoHolds || !this.changeCount || !useSession().canEdit) return
       autoTimer = setTimeout(() => this.runAutoSave(), delay)
     },
     async runAutoSave() {
       autoTimer = null
-      if (this.autoHolds || !this.changeCount) return
+      if (this.autoHolds || !this.changeCount || !useSession().canEdit) return
       if (this.saving) return this.scheduleAutoSave(1500)
       if (!navigator.onLine) {
         this.autoBlocked = 'Sin conexión: se guardará al volver la conexión'
@@ -258,6 +261,9 @@ export const usePending = defineStore('pending', {
         if (saved) {
           this.edits = saved.edits || {}
           this.creates = saved.creates || []
+          // A refused cell still waits until it is edited; a refusal of nothing still pending is dropped.
+          for (const [key, why] of Object.entries(saved.errors || {}))
+            if (typeof why === 'string' && refusesPending(key, this.edits, this.creates)) this.errors[key] = why
           this.queued = saved.queued || {}
           this.retries = saved.retries || {}
           this.tubeBatch = saved.tubeBatch ?? null
@@ -275,7 +281,7 @@ export const usePending = defineStore('pending', {
       }
       this.revision++
       this.scheduleCheck()
-      if (useSession().canEdit) this.scheduleAutoSave()
+      this.scheduleAutoSave()
     },
     /**
      * Before signing out: no check and no automatic save after it. The drafts are not saved first: the sign-out
@@ -305,6 +311,7 @@ export const usePending = defineStore('pending', {
         JSON.stringify({
           edits: this.edits,
           creates: this.creates,
+          errors: this.errors,
           queued: this.queued,
           retries: this.retries,
           tubeBatch: this.tubeBatch,
@@ -367,6 +374,7 @@ export const usePending = defineStore('pending', {
         edit.purpose = currentPurpose() ?? edit.purpose
       }
       delete this.errors[`${row.id}:${field}`]
+      delete this.errors[`${row.id}:*`]
       this.persist()
     },
     addCreate(module: string, label: string, values: Record<string, CellValue>, { manual = false, clientId = requestId() } = {}) {
@@ -393,6 +401,7 @@ export const usePending = defineStore('pending', {
       if (!item) return
       item.values[field] = value
       delete this.errors[`${clientId}:${field}`]
+      delete this.errors[`${clientId}:*`]
       this.persist()
     },
     removeCreate(clientId: string) {
@@ -581,6 +590,7 @@ export const usePending = defineStore('pending', {
         if (e instanceof ApiError && Array.isArray((e.details as { items?: unknown })?.items)) {
           this.clearSentErrors(edits, creates)
           for (const item of (e.details as { items: BatchItemError[] }).items) this.errors[itemKey(item)] = item.message
+          this.persist(false)
           this.revision++
         }
         throw e

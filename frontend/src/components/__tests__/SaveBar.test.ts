@@ -103,6 +103,18 @@ describe('SaveBar', () => {
     expect(usePending().changeCount).toBe(0)
   })
 
+  it('back online, the kept change of someone who may no longer edit is not sent', async () => {
+    mount()
+    add()
+    useSession().user!.role = 'observer'
+    window.dispatchEvent(new Event('offline'))
+    window.dispatchEvent(new Event('online'))
+    await wait(120_000)
+    expect(api).not.toHaveBeenCalled()
+    expect(usePending().changeCount).toBe(1)
+    expect(usePending().autoBlocked).toBe('')
+  })
+
   it("a walk's row waits for Guardar and the bar says so, back online too", async () => {
     vi.stubGlobal('location', { ...location, hash: '#/monitoreo' })
     const host = mount()

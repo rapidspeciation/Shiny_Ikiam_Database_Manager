@@ -53,7 +53,7 @@ track and points are kept for the map.
    below, with each point's photos on the right; edit them there («Duplicar
    fila» copies the selected row without time, mark, CAM or tube).
 6. **These rows wait for the person**: the save bar says «N filas del
-   recorrido esperan a que pulses Guardar»; press «Guardar ya».
+   recorrido esperan a que pulses Guardar»; press «Guardar».
 7. Other buttons: «Solo añadir las fotos al GPX ya subido de este día»,
    «Solo guardar el recorrido (mapa)» (rows already in the sheet), and «Pasar
    al mapa N ya registrados en la hoja» (walks whose rows are already typed:
