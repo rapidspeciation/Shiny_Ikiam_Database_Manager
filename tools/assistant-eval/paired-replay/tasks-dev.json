@@ -689,7 +689,7 @@
       "regex": "collectiondate|collection date"
      },
      {
-      "regex": "{{date:dateMin}}[^]*2022|2022[^]*{{date:dateMin}}|{{dateMin}}"
+      "regex": "{{date:dateMin}}"
      },
      {
       "okAfterErrors": [
