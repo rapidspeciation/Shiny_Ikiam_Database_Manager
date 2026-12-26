@@ -424,7 +424,7 @@ function dateTextElsewhere(db, missing, tables) {
     return db
       .prepare("SELECT sheet, column FROM _columns WHERE type = 'date'")
       .all()
-      .filter(r => loose(r.column) === base && !tables.includes(r.sheet))
+      .filter(r => loose(r.column) === base && !tables.includes(r.sheet) && !isManifestDate(r.column))
       .slice(0, 3)
       .map(r => `${sqlName(r.sheet)}.${sqlName(`${r.column}_text`)}`);
   } catch {
@@ -456,10 +456,25 @@ export function nearNames(db, message, sql = '') {
   const suggestions = out.near ? { near: out.near } : {};
   if (/^rowid$/i.test(missing))
     return { ...suggestions, hint: 'For sheet order select _row from the sheet and project it through subqueries. Check other sources separately.' };
-  // One or two letters (B, AD): a spreadsheet's column, unless a name near it has them as a word (ID: Insectary_ID).
-  if (/^[a-z]{1,2}$/i.test(missing) && !out.near?.some(n => wordsOf(n.replace(/ \(.*$/, '')).includes(missing.toLowerCase())))
-    return { hint: 'Check aliases. For sheet columns use the quoted header, not a spreadsheet letter. See describe_sheet or _columns.' };
+  if (/^[a-z]{1,2}$/i.test(missing))
+    return { ...suggestions, hint: 'Check aliases. For sheet columns use the quoted header, not a spreadsheet letter. See describe_sheet or _columns.' };
   if (/_text$/i.test(missing)) {
+    const exactMatch = out.near?.find(n => {
+      const head = n.replace(/ \(.*$/, '');
+      const col = head.slice(head.lastIndexOf('.') + 1).replace(/^["`[]|["`\]]$/g, '').replaceAll('""', '"');
+      return loose(col) === loose(missing) && / \((?:not in |in another sheet)/.test(n);
+    });
+    if (exactMatch) {
+      const head = exactMatch.replace(/ \(.*$/, '');
+      const tbl = head.slice(0, head.lastIndexOf('.')).replace(/^["`[]|["`\]]$/g, '').replaceAll('""', '"');
+      const inQuery = (out.tables ?? []).includes(tbl);
+      return {
+        near: out.near,
+        hint: inQuery
+          ? 'Its date column is in another table of this query (near), not in the table qualified here.'
+          : "Its date column is in another sheet (near), not in this query's tables.",
+      };
+    }
     const near = dateTextElsewhere(db, missing, out.tables ?? []);
     if (near.length) return { near, hint: "Its date column is in another sheet (near), not in this query's tables." };
     return { ...suggestions, hint: 'Only date columns add a _text companion. Check the base header and type in _columns.' };

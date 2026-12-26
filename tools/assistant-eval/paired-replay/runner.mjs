@@ -225,7 +225,7 @@ if (opt['write-manifest']) {
   const baseline = git('rev-parse', '--verify', `${opt.baseline ?? old.baseline}^{commit}`);
   const candidate = git('rev-parse', '--verify', `${opt.candidate ?? old.candidate}^{commit}`);
   const sealedAt = old.sha256?.['tasks-held-out.json'] === hashes['tasks-held-out.json'] ? old.heldOutSealedAt : new Date().toISOString();
-  writeFileSync(MANIFEST, `${JSON.stringify({ sha256: hashes, baseline, candidate, heldOutSealedAt: sealedAt, splits: { dev: readTasks('dev').length, held_out: readTasks('held_out').length } }, null, 2)}\n`);
+  writeFileSync(MANIFEST, `${JSON.stringify({ ...old, sha256: hashes, baseline, candidate, heldOutSealedAt: sealedAt, splits: { dev: readTasks('dev').length, held_out: readTasks('held_out').length } }, null, 2)}\n`);
 }
 const manifest = checkManifest();
 if (opt.check) {

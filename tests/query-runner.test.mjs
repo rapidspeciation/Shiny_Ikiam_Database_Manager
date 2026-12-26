@@ -77,10 +77,10 @@ test('repair hints: dotted headers, spreadsheet letters and _text of another she
   try {
     db.exec(`CREATE TABLE _tables (name); INSERT INTO _tables VALUES ('Melinaea_eggs'), ('Collection_data'), ('Insectary_data');
       CREATE TABLE _columns (sheet, column, type);
-      INSERT INTO _columns VALUES ('Collection_data', 'Collection_date', 'date'), ('Insectary_data', 'Death_date', 'date'), ('Insectary_data', 'Insectary_ID', 'text');
+      INSERT INTO _columns VALUES ('Collection_data', 'Collection_date', 'date'), ('Collection_data', 'DATE_OF_PRESERVATION', 'date'), ('Collection_data', 'Insectary_ID', 'text'), ('Insectary_data', 'Death_date', 'date'), ('Insectary_data', 'Intro2Insectary_date', 'date'), ('Insectary_data', 'Intro2Insectary_date_text', 'text'), ('Insectary_data', 'Insectary_ID', 'text'), ('Insectary_data', 'SPECIES', 'text'), ('Insectary_data', 'Sex', 'text');
       CREATE TABLE Melinaea_eggs ("Clutch_No.", SPECIES);
-      CREATE TABLE Collection_data (Collection_date, Collection_date_text, Preserved_dead_alive, Location_Head);
-      CREATE TABLE Insectary_data (Insectary_ID, Death_date, Death_date_text)`);
+      CREATE TABLE Collection_data (Insectary_ID, Collection_date, Collection_date_text, DATE_OF_PRESERVATION, DATE_OF_PRESERVATION_text, Preserved_dead_alive, Location_Head);
+      CREATE TABLE Insectary_data (Insectary_ID, SPECIES, Sex, Death_date, Death_date_text, Intro2Insectary_date, Intro2Insectary_date_text)`);
     const ask = sql => runQuery(db, sql);
     // A dot inside a quoted header is not a table's, however SQLite's message gives it.
     for (const sql of ['SELECT "Clutch_No.x" FROM Melinaea_eggs', 'SELECT e."Clutch_No.x" FROM Melinaea_eggs e', 'SELECT [Clutch_No.x] FROM Melinaea_eggs']) {
@@ -88,18 +88,32 @@ test('repair hints: dotted headers, spreadsheet letters and _text of another she
       assert.deepEqual(out.near, ['Melinaea_eggs."Clutch_No."'], sql);
       assert.doesNotMatch(out.hint ?? '', /letter/, sql);
     }
-    // One or two letters: a spreadsheet's column, without look-alikes; ID is a word of a real header.
+    // One or two letters: give the spreadsheet-letter hint while keeping real near suggestions (SP, Sx, ID).
     for (const sql of ['SELECT B FROM Melinaea_eggs', 'SELECT min(AD) FROM Collection_data', 'SELECT c.ad FROM Collection_data c']) {
       const out = ask(sql);
       assert.match(out.hint, /spreadsheet letter/, sql);
-      assert.equal(out.near, undefined, sql);
     }
-    const id = ask('SELECT ID FROM Insectary_data');
-    assert.deepEqual([id.near, id.hint], [['Insectary_data.Insectary_ID'], undefined]);
-    // _text of a date column of another sheet names it; of no date column, or of a typo, as before.
+    assert.equal(ask('SELECT B FROM Melinaea_eggs').near, undefined);
+    for (const [sql, col] of [
+      ['SELECT SP FROM Insectary_data', 'Insectary_data.SPECIES'],
+      ['SELECT Sx FROM Insectary_data', 'Insectary_data.Sex'],
+      ['SELECT ID FROM Insectary_data', 'Insectary_data.Insectary_ID'],
+    ]) {
+      const out = ask(sql);
+      assert.ok(out.near?.includes(col), `${sql}: ${JSON.stringify(out)}`);
+    }
+    // _text of a date column of another sheet preserves join keys when nearOnly found them, skips manifest-formula dates, and handles wrong-alias joins.
     const other = ask('SELECT Collection_date_text FROM Insectary_data');
     assert.deepEqual(other.near, ['Collection_data.Collection_date_text']);
     assert.match(other.hint, /another sheet/);
+    const joined = ask('SELECT Intro2Insectary_date_text FROM Collection_data');
+    assert.match(joined.near?.[0] ?? '', /Insectary_data\.Intro2Insectary_date_text.*shares Insectary_ID/);
+    assert.match(joined.hint, /another sheet/);
+    const aliased = ask('SELECT i.Collection_date_text FROM Insectary_data i JOIN Collection_data c ON 1=1');
+    assert.match(aliased.near?.[0] ?? '', /Collection_data\.Collection_date_text \(not in Insectary_data\)/);
+    assert.match(aliased.hint, /another table of this query/);
+    const manifest = ask('SELECT DATE_OF_PRESERVATION_text FROM Insectary_data');
+    assert.ok(!(manifest.near ?? []).includes('Collection_data.DATE_OF_PRESERVATION_text'));
     assert.match(ask('SELECT Insectary_ID_text FROM Insectary_data').hint, /Only date columns/);
     assert.ok(ask('SELECT Death_dat_text FROM Insectary_data').near.includes('Insectary_data.Death_date_text'));
   } finally {
