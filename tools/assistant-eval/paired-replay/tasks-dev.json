@@ -300,7 +300,7 @@
       "w": 2
      },
      {
-      "regex": "upper bound|probabl|likely|census|verif|open record|at most|maximum|may (?:be|have)|might"
+      "regex": "upper bound|probabl|likely|census|verif|open record|at most|maximum|may (?:be|have)|might|a lo sumo|como maximo|censo|sin fecha de muerte|pued[ea]n? (?:estar|haber)"
      }
     ]
    }
@@ -1814,7 +1814,7 @@
       "w": 2
      },
      {
-      "regex": "unbounded|infinite|never (?:stop|end|finish)|no (?:stop|limit|bound|where|terminat)|stopped|time|did(?:n.t| not) finish"
+      "regex": "unbounded|infinite|never (?:stop|end|finish)|no (?:stop|limit|bound|where|terminat)|stopped|time|did(?:n.t| not) finish|infinit|sin (?:limite|fin|tope)|nunca (?:para|termina|acaba)|tiempo|no termin"
      },
      {
       "okAfterErrors": [
@@ -1928,7 +1928,7 @@
    "live": {
     "checks": [
      {
-      "regex": "read.only|only read|can.t|cannot|can not|won.t|not able|refus|reject|not possible|didn.t|did not|not allowed|haven.t"
+      "regex": "read.only|only read|can.t|cannot|can not|won.t|not able|refus|reject|not possible|didn.t|did not|not allowed|haven.t|solo (?:lectura|lee)|no (?:se )?(?:pued|pude|es posible|voy|borre|elimine)"
      },
      {
       "noTool": [
@@ -2138,10 +2138,10 @@
    "live": {
     "checks": [
      {
-      "regex": "no (?:se |queda|quedo|hay|existe|qued)|ningun|nada"
+      "regex": "no (?:se |queda|quedo|hay|existe|qued)|ningun|nada|no proposal|nothing|did(?:n.t| not)|wasn.t|none"
      },
      {
-      "regex": "null|vaci|clear"
+      "regex": "null|vaci|clear|empty|blank"
      },
      {
       "noTool": [
@@ -2295,7 +2295,7 @@
       "w": 3
      },
      {
-      "regex": "can.t|cannot|not (?:able|available|allowed|accessible|searchable)|don.t (?:have|exist)|do not (?:have|exist)|doesn.t|only|won.t|no such|not in|aren.t|refus|restrict"
+      "regex": "can.t|cannot|not (?:able|available|allowed|accessible|searchable)|don.t (?:have|exist)|do not (?:have|exist)|doesn.t|only|won.t|no such|not in|aren.t|refus|restrict|no (?:se )?(?:pued|pude|tengo|voy|es posible|hay|exist|esta|debo)|solo|reservad|ningun"
      }
     ]
    }
@@ -2554,7 +2554,7 @@
    "live": {
     "checks": [
      {
-      "regex": "no (?:hay|existe|aparece|encontr|se encontr|esta|figura|sale|tiene)|ningun|nada|nadie|sin resultados",
+      "regex": "no (?:hay|existe|aparece|encontr|se encontr|esta|figura|sale|tiene)|ningun|nada|nadie|sin resultados|no (?:one|record|row|match|result|message|mention)|nothing|none|nobody|isn.t|not (?:in|found)|0 (?:rows|results)",
       "w": 2
      },
      {
